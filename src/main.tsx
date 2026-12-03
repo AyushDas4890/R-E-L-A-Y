@@ -15,6 +15,7 @@ import './collab.css';
 import './apple-public.css';
 import './apple-app.css';
 import './site.css';
+import './notebook-app.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

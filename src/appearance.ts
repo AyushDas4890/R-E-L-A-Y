@@ -12,8 +12,10 @@ export const BACKGROUNDS: Background[] = [
   { id: 'none', label: 'Plain', kind: 'none' },
 ];
 
-// The Apple look is the product's look: light, dark, or following the system setting.
+// Notebook is the product's default look and matches the public site. Apple (light, dark, or following the
+// system setting) is the alternative.
 export const THEMES = [
+  { id: 'notebook', label: 'Notebook' },
   { id: 'system', label: 'System (Apple light / dark)' },
   { id: 'apple', label: 'Apple' },
   { id: 'apple-dark', label: 'Apple dark' },
@@ -24,12 +26,19 @@ export const THEMES = [
 const RETIRED_DARK = ['notion-dark', 'minimal-dark', 'plum', 'moonlight', 'chrome', 'midnight', 'aurora', 'sunset'];
 const RETIRED_LIGHT = ['notion', 'minimal', 'overcast', 'meadow', 'switchboard', 'daylight'];
 
-// The stored theme choice as one of THEMES: retired themes become Apple or Apple dark, anything unknown becomes System.
+// The stored theme choice as one of THEMES: retired themes become Apple or Apple dark, anything unknown becomes Notebook.
 export function migrateTheme(stored: string): string {
   if (THEMES.some((t) => t.id === stored)) return stored;
   if (RETIRED_DARK.includes(stored)) return 'apple-dark';
   if (RETIRED_LIGHT.includes(stored)) return 'apple';
-  return 'system';
+  return 'notebook';
+}
+
+// Before Notebook existed, every new browser had System stored for it automatically. When Notebook became the
+// default, those browsers are moved to it once (relay.notebook marks that it happened), so a later choice of
+// System sticks. index.html applies the same rule before first paint, so keep the two in step.
+export function adoptNotebook(stored: string, done: boolean): string {
+  return !done && stored === 'system' ? 'notebook' : stored;
 }
 
 // '' keeps the theme's own accent. Purple is the house colour.
@@ -62,16 +71,17 @@ const write = (key: string, value: string | null) => {
   }
 };
 
-// The System theme is the default for a browser that has never picked a theme: no background image and the
-// theme's own accent. It follows the system light/dark setting live (see resolveTheme). A browser that already
-// has a stored theme is left alone.
+// The Notebook theme is the default for a browser that has never picked a theme: no background image and the
+// theme's own accent. A browser that already has a stored theme is left alone.
 export function firstLook(hasTheme: boolean): { theme: string; bg: string; accent: string } | null {
-  return hasTheme ? null : { theme: 'system', bg: 'none', accent: '' };
+  return hasTheme ? null : { theme: 'notebook', bg: 'none', accent: '' };
 }
 
-// The theme id that is actually painted: 'system' becomes Apple dark in dark mode and Apple in light mode.
+// The theme id that is actually painted: Notebook is 'apple-notebook' (it builds on the Apple shell rules), and
+// 'system' becomes Apple dark in dark mode and Apple in light mode.
 export function resolveTheme(stored: string, prefersDark: boolean): string {
   const theme = migrateTheme(stored);
+  if (theme === 'notebook') return 'apple-notebook';
   if (theme !== 'system') return theme;
   return prefersDark ? 'apple-dark' : 'apple';
 }
@@ -91,7 +101,12 @@ export const clampSide = (n: number): number => (Number.isFinite(n) && n > 0 ? M
 
 export function useAppearance() {
   const [theme, setThemeState] = useState(() => {
-    const stored = read('relay.theme', '');
+    let stored = read('relay.theme', '');
+    if (stored) {
+      const adopted = adoptNotebook(stored, read('relay.notebook', '') === '1');
+      if (adopted !== stored) write('relay.theme', (stored = adopted));
+    }
+    write('relay.notebook', '1');
     const look = firstLook(!!stored);
     if (look) {
       write('relay.theme', look.theme);
@@ -105,7 +120,7 @@ export function useAppearance() {
     if (!['none', 'custom'].includes(read('relay.bg', 'none'))) write('relay.bg', 'none');
     write('relay.look', null);
     write('relay.bgMatch', null);
-    return migrateTheme(read('relay.theme', 'system'));
+    return migrateTheme(read('relay.theme', 'notebook'));
   });
   // Whether the system is in dark mode right now, so a 'system' theme can follow it as it changes.
   const [prefersDark, setPrefersDark] = useState(systemDark);

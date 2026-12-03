@@ -5,7 +5,7 @@
    Themes: `apple` (light) and `apple-dark`. */
 
 /* ---------- Tokens ---------- */
-[data-theme='apple'], [data-theme='apple-dark'] {
+[data-theme='apple'], [data-theme='apple-dark'], [data-theme='apple-notebook'] {
   --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', Inter, 'Segoe UI', system-ui, sans-serif;
   --display: var(--font);
   --radius: 10px;
