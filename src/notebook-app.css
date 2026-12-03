@@ -1,7 +1,8 @@
-/* Notebook look for the workspace, so the app matches the public site (the landing repo's notebook.css).
-   The world is a team's shared notebook: squared paper, ink outlines with a flat offset shadow, sticky notes
-   with a perforated top edge, washi tape, marker highlights and hand lettering (Patrick Hand) for titles and
-   navigation. Body copy and messages stay in the body font so they read easily.
+/* Notebook theme for the workspace, matching the public site (the landing repo's notebook.css).
+   The site's rule is: the desk is a shared notebook, the product on it stays crisp. So the frame gets the
+   notebook (squared paper, torn strips of grid paper, washi tape, sticky notes, a pink marker swipe and the
+   pen asterisk), and the UI itself reads like the site's demo window: white sheets with an ink outline,
+   Figtree for every control and message, black buttons, and Patrick Hand only for titles and labels on tape.
    It is its own theme, Notebook (the default), painted as data-theme="apple-notebook" so it keeps the Apple
    shell's layout rules ([data-theme^='apple'] in apple-shell.css and apple-app.css) and repaints them here.
    Apple and Apple dark are untouched. */
@@ -9,7 +10,8 @@
 /* ---------- Tokens ---------- */
 [data-theme='apple-notebook'] {
   --nb-paper: #fbf9f4;
-  --nb-sheet: #fffdf8;
+  --nb-sheet: #fff;
+  --nb-side: #f5f4f0;
   --nb-grid: rgba(64, 120, 190, .13);
   --nb-cell: 24px;
   --nb-ink: #1b1b1b;
@@ -19,47 +21,51 @@
   --nb-pin: #e8578c;
   --nb-yellow: #fae19e; --nb-pink: #ffc0d7; --nb-green: #bce0bb; --nb-blue: #b9d7ff; --nb-purple: #f7d5ff;
   --nb-edge: 2px solid var(--nb-ink);
-  --nb-drop: 5px 6px 0 rgba(27, 27, 27, .08);
+  --nb-drop: 5px 6px 0 rgba(27, 27, 27, .07);
   --nb-perf: radial-gradient(circle, rgba(255, 255, 255, .95) 2.6px, transparent 3px) 0 0 / 13px 8px repeat-x;
   --nb-tape-cut: polygon(3% 0, 97% 6%, 100% 100%, 0 94%);
   --nb-tear: polygon(0% 4%, 5% .5%, 10% 1.8%, 15% 2.3%, 20% 2.4%, 25% 1.1%, 30% 4.6%, 35% 2%, 40% 2.7%, 45% 4.2%, 50% .7%, 55% 3.8%, 60% 2.5%, 65% 3.8%, 70% 1.7%, 75% 4.7%, 80% .7%, 85% 1.8%, 90% 4.2%, 95% .6%, 100% 1.4%, 100% 96.6%, 95% 96.3%, 90% 94.5%, 85% 99.1%, 80% 96.4%, 75% 97.4%, 70% 97.1%, 65% 99.6%, 60% 96.4%, 55% 97.4%, 50% 96.7%, 45% 98%, 40% 94.6%, 35% 98.2%, 30% 97.1%, 25% 99.5%, 20% 94.9%, 15% 96.1%, 10% 94.6%, 5% 97.4%, 0% 97.9%);
+  /* The pen asterisk, drawn as three uneven strokes (the site's signature mark). */
+  --nb-cross: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M20 3 L19 37'/%3E%3Cpath d='M4 13 L36 27'/%3E%3Cpath d='M6 29 L34 10'/%3E%3C/svg%3E");
 
-  /* The app's own tokens, repainted in paper and ink. */
+  /* The app's own tokens, repainted in paper and ink. Type is Figtree, like the site. */
+  --font: Figtree, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --display: var(--font);
   --surface: var(--nb-sheet); --bg: var(--nb-sheet); --panel: var(--nb-sheet); --chrome: var(--nb-sheet);
-  --raised: #f5f1e6; --rail-bg: var(--nb-paper); --side-bg: var(--nb-sheet);
-  --text: var(--nb-ink); --muted: #5c574f; --line: rgba(27, 27, 27, .14); --hover: rgba(250, 225, 158, .35);
+  --raised: #f5f4f0; --rail-bg: var(--nb-paper); --side-bg: var(--nb-side);
+  --text: var(--nb-ink); --muted: #5f5b55; --line: rgba(27, 27, 27, .12); --hover: rgba(27, 27, 27, .05);
   --accent: var(--nb-ink); --accent-2: #2457a6; --on-accent: #fff; --danger: #d63b3b;
   --scrim: rgba(27, 27, 27, .25); color-scheme: light;
-  --t1: rgba(250, 225, 158, .18); --t2: rgba(27, 27, 27, .05); --t3: rgba(250, 225, 158, .55); --t4: rgba(27, 27, 27, .12);
-  --edge: rgba(27, 27, 27, .4); --hair-c: rgba(27, 27, 27, .16); --shadow: rgba(27, 27, 27, .12);
-  --menu-bg: var(--nb-sheet); --input-line: rgba(27, 27, 27, .3);
-  --side-text: var(--nb-ink); --side-muted: #5c574f; --side-hover: rgba(250, 225, 158, .4); --side-active: var(--nb-yellow);
-  --tag-bg: rgba(185, 215, 255, .55);
-  --ring: 0 0 0 3px rgba(250, 225, 158, .9);
-  --lift: 0 0 0 2px var(--nb-ink), 4px 5px 0 rgba(27, 27, 27, .1);
-  --pop: 0 0 0 2px var(--nb-ink), 7px 8px 0 rgba(27, 27, 27, .12);
+  --t1: rgba(27, 27, 27, .03); --t2: rgba(27, 27, 27, .05); --t3: rgba(27, 27, 27, .08); --t4: rgba(27, 27, 27, .12);
+  --edge: rgba(27, 27, 27, .3); --hair-c: rgba(27, 27, 27, .12); --shadow: rgba(27, 27, 27, .12);
+  --menu-bg: var(--nb-sheet); --input-line: rgba(27, 27, 27, .22);
+  --side-text: var(--nb-ink); --side-muted: #5f5b55; --side-hover: rgba(27, 27, 27, .05); --side-active: var(--nb-sheet);
+  --tag-bg: rgba(185, 215, 255, .5);
+  --ring: 0 0 0 3px rgba(250, 225, 158, .95);
+  --lift: 0 0 0 1px rgba(27, 27, 27, .12), 0 8px 24px -10px rgba(27, 27, 27, .25);
+  --pop: 0 0 0 2px var(--nb-ink), 6px 7px 0 rgba(27, 27, 27, .1);
   --wall:
     linear-gradient(var(--nb-grid) 1px, transparent 1px) -1px -1px / var(--nb-cell) var(--nb-cell),
     linear-gradient(90deg, var(--nb-grid) 1px, transparent 1px) -1px -1px / var(--nb-cell) var(--nb-cell),
     var(--nb-paper);
 }
 
-/* Hand lettering for headings. */
-[data-theme='apple-notebook'] :is(h1, h2, h3) { font-family: var(--nb-hand); font-weight: 400; letter-spacing: 0; }
+/* Titles are hand lettered; the UI's small headings stay in Figtree. */
+[data-theme='apple-notebook'] :is(h1, h2, h3) { letter-spacing: -.01em; }
 
-/* ---------- Desktop shell: squared paper, a torn strip, the sidebar and page as sheets on the desk ---------- */
+/* ---------- Desktop shell: squared paper, two torn strips, the workspace as the site's demo window ---------- */
 @media (min-width: 769px) {
   [data-theme='apple-notebook'] .shell { background: var(--wall); overflow: clip; }
-  /* A torn strip of yellow grid paper in the top right corner, behind the toolbar. */
+  /* Torn strips of grid paper: yellow in the top right, behind the toolbar; blue along the bottom left. */
   [data-theme='apple-notebook'] .shell::before {
-    content: ''; position: absolute; z-index: 0; right: -4vw; top: -36px; width: 30vw; max-width: 460px; height: 96px;
+    content: ''; position: absolute; z-index: 0; right: -4vw; top: -40px; width: 30vw; max-width: 460px; height: 100px;
     transform: rotate(3deg); clip-path: var(--nb-tear); pointer-events: none;
     background:
       linear-gradient(rgba(75, 57, 0, .2) 1px, transparent 1px) 0 0 / 28px 28px,
       linear-gradient(90deg, rgba(75, 57, 0, .2) 1px, transparent 1px) 0 0 / 28px 28px,
       var(--nb-yellow);
   }
-  /* Washi tape holding the page's top right corner, clear of the sidebar and the toolbar buttons. */
+  /* Washi tape holding the page's top right corner, clear of the toolbar buttons. */
   [data-theme='apple-notebook'] .shell::after {
     content: ''; position: absolute; z-index: 7; pointer-events: none;
     right: calc(var(--gap) - 34px); top: calc(var(--gap) + var(--topbar) + 4px);
@@ -68,190 +74,221 @@
   }
   [data-theme='apple-notebook'] .shell > .app { position: relative; z-index: 1; }
 
+  /* Sidebar and page are sheets of the same window: ink outline, soft corners, a flat offset shadow. */
   [data-theme='apple-notebook'] .shell .sidebar {
-    background: var(--nb-sheet); border-radius: 3px; border: var(--nb-edge);
+    background: var(--nb-side); border-radius: 10px; border: var(--nb-edge);
     backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: var(--nb-drop);
-  }
-  /* The perforated top edge every note on the site has. */
-  [data-theme='apple-notebook'] .shell .sidebar::before {
-    content: ''; position: absolute; left: 12px; right: 12px; top: 6px; height: 8px; pointer-events: none;
-    background: radial-gradient(circle, var(--nb-paper) 2.6px, rgba(27, 27, 27, .18) 3px, transparent 3.6px) 0 0 / 13px 8px repeat-x;
   }
   [data-theme='apple-notebook'] .sidebar .menu { background: var(--nb-sheet); }
   [data-theme='apple-notebook'] .shell .main, [data-theme='apple-notebook'] .shell .panel {
-    border-radius: 3px; background: var(--nb-sheet); box-shadow: none; border: var(--nb-edge);
-    box-shadow: 6px 6px 0 rgba(27, 27, 27, .08);
+    border-radius: 10px; background: var(--nb-sheet); border: var(--nb-edge); box-shadow: 6px 6px 0 rgba(27, 27, 27, .07);
   }
-  [data-theme='apple-notebook'] .shell.has-panel .main { border-radius: 3px; }
+  [data-theme='apple-notebook'] .shell.has-panel .main { border-radius: 10px; }
 }
-[data-theme='apple-notebook'] .side-scroll, [data-theme='apple-notebook'] .message-list { scrollbar-color: rgba(27, 27, 27, .25) transparent; }
+[data-theme='apple-notebook'] .side-scroll, [data-theme='apple-notebook'] .message-list { scrollbar-color: rgba(27, 27, 27, .22) transparent; }
 
-/* ---------- Toolbar: the breadcrumb is written by hand ---------- */
-[data-theme='apple-notebook'] .crumbs { font-family: var(--nb-hand); font-size: 20px; font-weight: 400; color: var(--muted); }
-[data-theme='apple-notebook'] .crumbs span:last-child { font-weight: 400; letter-spacing: 0; color: var(--nb-ink); }
+/* ---------- Toolbar ---------- */
+[data-theme='apple-notebook'] .crumbs { font-size: 14px; font-weight: 500; color: var(--muted); }
+[data-theme='apple-notebook'] .crumbs span:last-child { font-weight: 600; color: var(--nb-ink); }
 [data-theme='apple-notebook'] .topbar .icon-btn { color: var(--nb-ink); }
-[data-theme='apple-notebook'] .topbar .icon-btn:hover { background: var(--nb-tape); }
+[data-theme='apple-notebook'] .topbar .icon-btn:hover { background: rgba(27, 27, 27, .06); }
 
-/* ---------- Sidebar: hand-lettered rows, a marker swipe on the open one ---------- */
-[data-theme='apple-notebook'] .sidebar > header { padding-top: 20px; }
+/* ---------- Sidebar: the demo window's sidebar, with notes for the favourites ---------- */
 [data-theme='apple-notebook'] .sidebar h2, [data-theme='apple-notebook'] .ws-name h2 { font-family: var(--nb-hand); font-size: 24px; font-weight: 400; letter-spacing: 0; line-height: 1; }
-[data-theme='apple-notebook'] .side-item { font-family: var(--nb-hand); font-size: 18px; font-weight: 400; letter-spacing: 0; color: var(--nb-ink); border-radius: 3px; }
-[data-theme='apple-notebook'] .side-item.unread { font-weight: 400; text-decoration: underline 2px var(--nb-pin); text-underline-offset: 4px; }
+[data-theme='apple-notebook'] .side-item { font-size: 14px; font-weight: 500; letter-spacing: 0; color: var(--nb-ink); border-radius: 6px; }
 [data-theme='apple-notebook'] .side-item:hover { background: var(--side-hover); }
-[data-theme='apple-notebook'] .side-item:active { background: var(--nb-tape); }
+[data-theme='apple-notebook'] .side-item:active { background: rgba(27, 27, 27, .08); }
+[data-theme='apple-notebook'] .side-item.unread { font-weight: 700; }
+/* The open row is a sheet laid on the sidebar, like the site's selected cards. */
 [data-theme='apple-notebook'] .side-item.active, [data-theme='apple-notebook'] .side-quick button.on {
-  background: linear-gradient(transparent 12%, var(--nb-yellow) 12% 88%, transparent 88%) !important;
-  color: var(--nb-ink); font-weight: 400; box-shadow: none; border-radius: 2px 6px 3px 8px;
+  background: var(--nb-sheet) !important; color: var(--nb-ink) !important; font-weight: 700;
+  box-shadow: 0 0 0 1.5px var(--nb-ink), 2px 3px 0 rgba(27, 27, 27, .1);
 }
 [data-theme='apple-notebook'] .side-item.active .hash { color: var(--nb-ink); }
-[data-theme='apple-notebook'] .side-item .count, [data-theme='apple-notebook'] .count { background: var(--nb-pin); color: #fff; font-family: var(--font); }
-[data-theme='apple-notebook'] .side-item.active .count { background: var(--nb-pin); }
+[data-theme='apple-notebook'] .side-item .count, [data-theme='apple-notebook'] .count { background: var(--nb-pin); color: #fff; }
 [data-theme='apple-notebook'] .pip { background: var(--nb-pin); }
-[data-theme='apple-notebook'] .side-section, [data-theme='apple-notebook'] .side-toggle { font-family: var(--nb-hand); font-size: 17px; font-weight: 400; letter-spacing: .02em; color: var(--muted); text-transform: none; }
-[data-theme='apple-notebook'] .side-hint { font-family: var(--nb-hand); font-size: 16px; }
-[data-theme='apple-notebook'] .side-bottom { border-top: 2px dashed rgba(27, 27, 27, .22); }
+[data-theme='apple-notebook'] .side-section, [data-theme='apple-notebook'] .side-toggle { font-size: 12px; font-weight: 600; letter-spacing: .02em; color: var(--muted); }
+[data-theme='apple-notebook'] .side-bottom { border-top: 2px dashed rgba(27, 27, 27, .18); }
 
-/* Icon tiles become little squares of sticky note with an ink outline. */
+/* Icon tiles are squares of sticky note with an ink outline. */
 [data-theme='apple-notebook'] :is(.side-top, .side-bottom) .side-item .hash,
 [data-theme='apple-notebook'] .side-scroll > .side-item:nth-child(-n+3) .hash {
-  color: var(--nb-ink); background: var(--tile); border: 1.5px solid var(--nb-ink); border-radius: 3px; box-shadow: 1.5px 2px 0 rgba(27, 27, 27, .15);
+  color: var(--nb-ink); background: var(--tile); border: 1.5px solid var(--nb-ink); border-radius: 4px; box-shadow: none;
 }
-[data-theme='apple-notebook'] .side-item.active :is(.hash) { background: var(--nb-sheet) !important; box-shadow: none !important; }
+[data-theme='apple-notebook'] .side-item.active :is(.hash) { box-shadow: none !important; }
 [data-theme='apple-notebook'] .side-top .side-item:nth-child(2), [data-theme='apple-notebook'] .side-scroll > .side-item:nth-child(2), [data-theme='apple-notebook'] .side-bottom .side-item:nth-child(1) { --tile: var(--nb-blue); }
 [data-theme='apple-notebook'] .side-top .side-item:nth-child(3), [data-theme='apple-notebook'] .side-bottom .side-item:nth-last-child(2) { --tile: var(--nb-pink); }
 [data-theme='apple-notebook'] .side-top .side-item:nth-child(4), [data-theme='apple-notebook'] .side-bottom .side-item:nth-child(2) { --tile: var(--nb-yellow); }
 [data-theme='apple-notebook'] .side-scroll > .side-item:nth-child(1) { --tile: var(--nb-green); }
 [data-theme='apple-notebook'] .side-scroll > .side-item:nth-child(3), [data-theme='apple-notebook'] .side-bottom .side-item:nth-child(3) { --tile: var(--nb-purple); }
 [data-theme='apple-notebook'] .side-bottom .side-item:last-child { --tile: var(--nb-sheet); }
-/* Search reads as a field drawn in pen. */
-[data-theme='apple-notebook'] .side-top .side-item:first-child { background: var(--nb-sheet); border: 1.5px solid var(--nb-ink); color: var(--muted); }
-[data-theme='apple-notebook'] .side-top .side-item:first-child:hover { background: var(--nb-paper); }
-[data-theme='apple-notebook'] .side-top .side-item:first-child .hash { border: 0; }
-[data-theme='apple-notebook'] .search-trigger { background: var(--nb-sheet); border: 1.5px solid var(--nb-ink); border-radius: 3px; font-family: var(--nb-hand); font-size: 18px; }
-[data-theme='apple-notebook'] .search-trigger kbd, [data-theme='apple-notebook'] .omnibar kbd { font-family: var(--font); }
-/* Quick buttons (home, inbox, calendar) are three sticky notes. */
+[data-theme='apple-notebook'] .side-top .side-item:first-child { background: var(--nb-sheet); box-shadow: inset 0 0 0 1.5px rgba(27, 27, 27, .2); color: var(--muted); }
+[data-theme='apple-notebook'] .side-top .side-item:first-child .hash { border: 0; background: transparent; }
+[data-theme='apple-notebook'] .search-trigger { background: var(--nb-sheet); border: 1.5px solid rgba(27, 27, 27, .2); border-radius: 8px; }
+
+/* Search, the three favourite tiles and the user bar (the Arc / Discord-style sidebar parts). */
+[data-theme='apple-notebook'] .arc-search { background: var(--nb-sheet); border: 1.5px solid rgba(27, 27, 27, .2); border-radius: 8px; color: var(--muted); }
+[data-theme='apple-notebook'] .arc-search:hover { background: var(--nb-sheet); border-color: var(--nb-ink); color: var(--nb-ink); }
+[data-theme='apple-notebook'] .arc-search-kbd { background: var(--nb-tape); border-color: transparent; color: var(--nb-ink); border-radius: 3px; }
+/* The favourites are three sticky notes with a perforated top edge, each tilted a little. */
+[data-theme='apple-notebook'] .arc-fav-tile {
+  height: 46px; padding-top: 6px; border: 1.5px solid var(--nb-ink); border-radius: 3px; color: var(--nb-ink);
+  box-shadow: 2px 3px 0 rgba(27, 27, 27, .1);
+  transition: rotate .25s cubic-bezier(.16, 1, .3, 1), translate .25s cubic-bezier(.16, 1, .3, 1), box-shadow .2s;
+}
+[data-theme='apple-notebook'] .arc-fav-tile::before {
+  content: ''; position: absolute; left: 6px; right: 6px; top: 4px; height: 6px; pointer-events: none;
+  background: radial-gradient(circle, rgba(255, 255, 255, .95) 2px, transparent 2.4px) 0 0 / 10px 6px repeat-x;
+}
+[data-theme='apple-notebook'] .arc-fav-tile:nth-child(1) { background: var(--nb-blue); rotate: -1.2deg; }
+[data-theme='apple-notebook'] .arc-fav-tile:nth-child(2) { background: var(--nb-pink); rotate: .9deg; }
+[data-theme='apple-notebook'] .arc-fav-tile:nth-child(3) { background: var(--nb-yellow); rotate: -.7deg; }
+[data-theme='apple-notebook'] .arc-fav-tile:hover { rotate: 0deg; translate: 0 -2px; transform: none; box-shadow: 3px 4px 0 rgba(27, 27, 27, .14); }
+[data-theme='apple-notebook'] .arc-fav-tile.active { border-color: var(--nb-ink); box-shadow: 0 0 0 1.5px var(--nb-ink), 3px 4px 0 rgba(27, 27, 27, .14); rotate: 0deg; }
+[data-theme='apple-notebook'] .arc-fav-tile :is(.tile-home, .tile-inbox, .tile-calendar), [data-theme='apple-notebook'] .arc-fav-icon { color: var(--nb-ink); }
+[data-theme='apple-notebook'] .arc-fav-badge { background: var(--nb-pin); border: 1.5px solid var(--nb-ink); box-shadow: none; }
+[data-theme='apple-notebook'] .discord-user-info:hover, [data-theme='apple-notebook'] .discord-ctrl-btn:hover { background: rgba(27, 27, 27, .06); color: var(--nb-ink); }
+[data-theme='apple-notebook'] .discord-ctrl-btn { border-radius: 6px; color: var(--nb-ink); }
+[data-theme='apple-notebook'] .discord-status-dot { border-color: var(--nb-side); }
+/* Quick buttons in older markup (home, inbox, calendar) get the same notes. */
 [data-theme='apple-notebook'] .side-quick button { border: 1.5px solid var(--nb-ink); border-radius: 3px; box-shadow: 2px 3px 0 rgba(27, 27, 27, .1); color: var(--nb-ink); }
 [data-theme='apple-notebook'] .side-quick button:nth-child(1) { background: var(--nb-blue); }
 [data-theme='apple-notebook'] .side-quick button:nth-child(2) { background: var(--nb-pink); }
 [data-theme='apple-notebook'] .side-quick button:nth-child(3) { background: var(--nb-yellow); }
-[data-theme='apple-notebook'] .side-quick button.on { background: var(--nb-sheet) !important; }
 
-/* ---------- Page header: a hand-lettered title, index tabs cut from tape ---------- */
-[data-theme='apple-notebook'] .channel-title h2 { font-size: 34px; font-weight: 400; letter-spacing: 0; line-height: 1.05; color: var(--nb-ink); }
-[data-theme='apple-notebook'] .channel-tabs { background: transparent; padding: 0 0 4px; gap: 6px; border-radius: 0; border-bottom: 2px dashed rgba(27, 27, 27, .2); width: 100%; }
-[data-theme='apple-notebook'] .channel-tabs button { font-family: var(--nb-hand); font-size: 18px; font-weight: 400; color: var(--muted); border-radius: 2px; padding: 3px 12px; }
-[data-theme='apple-notebook'] .channel-tabs button:hover { background: var(--t1); color: var(--nb-ink); }
+/* ---------- Page header: the channel name in hand lettering on a pink marker swipe, the pen asterisk ---------- */
+[data-theme='apple-notebook'] .channel-head { background: var(--nb-sheet); backdrop-filter: none; -webkit-backdrop-filter: none; border-bottom: 1px solid var(--line); }
+[data-theme='apple-notebook'] .topic-divider { background: rgba(27, 27, 27, .2); }
+[data-theme='apple-notebook'] .channel-title h2 { font-family: var(--nb-hand); font-size: 30px; font-weight: 400; letter-spacing: 0; line-height: 1.1; color: var(--nb-ink); }
+[data-theme='apple-notebook'] :is(.channel-prefix, .channel-name) { font-family: var(--nb-hand); font-size: inherit; font-weight: 400; color: var(--nb-ink); }
+[data-theme='apple-notebook'] .channel-prefix { color: var(--muted); }
+[data-theme='apple-notebook'] .channel-name {
+  padding: 0 .12em; margin: 0 -.06em;
+  background: linear-gradient(transparent 56%, var(--nb-pink) 56% 92%, transparent 92%);
+}
+[data-theme='apple-notebook'] .channel-title h2::after {
+  content: ''; display: inline-block; flex: none; width: .5em; height: .5em; margin-inline-start: 0;
+  background: var(--nb-ink); -webkit-mask: var(--nb-cross) center / contain no-repeat; mask: var(--nb-cross) center / contain no-repeat;
+  transform: rotate(8deg);
+}
+[data-theme='apple-notebook'] .channel-title .topic { color: var(--muted); }
+/* Tabs: plain Figtree labels; the open one is a scrap of yellow tape. */
+[data-theme='apple-notebook'] .channel-tabs { background: transparent; padding: 0; gap: 4px; border-radius: 0; }
+[data-theme='apple-notebook'] .channel-tabs button { font-size: 13.5px; font-weight: 500; color: var(--muted); border-radius: 6px; padding: 4px 12px; }
+[data-theme='apple-notebook'] .channel-tabs button:hover { background: rgba(27, 27, 27, .05); color: var(--nb-ink); }
 [data-theme='apple-notebook'] .channel-tabs button.on {
-  background: var(--nb-tape); color: var(--nb-ink); font-weight: 400; box-shadow: none;
+  background: var(--nb-tape); color: var(--nb-ink); font-weight: 600; box-shadow: none; border-radius: 0;
   clip-path: var(--nb-tape-cut); transform: rotate(-1.5deg);
 }
 [data-theme='apple-notebook'] .star-btn { color: var(--nb-ink); }
-[data-theme='apple-notebook'] .huddle-btn, [data-theme='apple-notebook'] .member-stack, [data-theme='apple-notebook'] .invite-btn {
-  background: var(--nb-sheet); border: 1.5px solid var(--nb-ink); border-radius: 3px; box-shadow: 2px 3px 0 rgba(27, 27, 27, .1);
+/* Secondary buttons are the site's grey "Follow a day in Relay" button. */
+[data-theme='apple-notebook'] :is(.huddle-btn, .member-stack, .invite-btn) {
+  background: rgba(27, 27, 27, .05); border: 0; border-radius: 8px; box-shadow: none; color: var(--nb-ink);
 }
-[data-theme='apple-notebook'] .huddle-btn:hover, [data-theme='apple-notebook'] .member-stack:hover, [data-theme='apple-notebook'] .invite-btn:hover { background: var(--nb-tape); box-shadow: 2px 3px 0 rgba(27, 27, 27, .1); }
+[data-theme='apple-notebook'] :is(.huddle-btn, .member-stack, .invite-btn):hover { background: rgba(27, 27, 27, .09); box-shadow: none; }
 
-/* ---------- Buttons: ink outlines, a flat offset shadow, no pills ---------- */
-[data-theme='apple-notebook'] .icon-btn { border-radius: 3px; }
-[data-theme='apple-notebook'] .icon-btn:hover { background: var(--nb-tape); }
-[data-theme='apple-notebook'] .icon-btn.lit { background: var(--nb-tape-blue); color: var(--nb-ink); }
-[data-theme='apple-notebook'] .ghost-btn { background: var(--nb-sheet); border-radius: 3px; box-shadow: inset 0 0 0 1.5px var(--nb-ink), 2px 3px 0 rgba(27, 27, 27, .1); color: var(--nb-ink); }
-[data-theme='apple-notebook'] .ghost-btn:hover:not(:disabled), [data-theme='apple-notebook'] .ghost-btn.on { background: var(--nb-tape); box-shadow: inset 0 0 0 1.5px var(--nb-ink), 2px 3px 0 rgba(27, 27, 27, .1); }
-[data-theme='apple-notebook'] .chip-btn { background: var(--nb-ink); color: #fff; border-radius: 3px; }
-[data-theme='apple-notebook'] .send-btn {
-  background: var(--nb-ink); color: #fff; border-radius: 3px; font-family: var(--nb-hand); font-size: 18px; font-weight: 400;
-  box-shadow: 3px 3px 0 var(--nb-pin);
-}
-[data-theme='apple-notebook'] .send-btn:hover:not(:disabled) { background: #333; }
-[data-theme='apple-notebook'] .send-btn:disabled { opacity: .35; box-shadow: none; }
+/* ---------- Buttons: the site's black primary and grey secondary ---------- */
+[data-theme='apple-notebook'] .icon-btn { border-radius: 6px; }
+[data-theme='apple-notebook'] .icon-btn:hover { background: rgba(27, 27, 27, .06); }
+[data-theme='apple-notebook'] .icon-btn.lit { background: var(--nb-tape); color: var(--nb-ink); }
+[data-theme='apple-notebook'] .ghost-btn { background: rgba(27, 27, 27, .05); border-radius: 8px; box-shadow: none; color: var(--nb-ink); }
+[data-theme='apple-notebook'] .ghost-btn:hover:not(:disabled), [data-theme='apple-notebook'] .ghost-btn.on { background: rgba(27, 27, 27, .09); box-shadow: none; }
+[data-theme='apple-notebook'] :is(.chip-btn, .send-btn) { background: var(--nb-ink); color: #fff; border-radius: 8px; font-weight: 600; box-shadow: none; }
+[data-theme='apple-notebook'] .send-btn:hover:not(:disabled) { background: #3a3a3a; }
+[data-theme='apple-notebook'] .send-btn:disabled { background: rgba(27, 27, 27, .12); color: rgba(27, 27, 27, .45); opacity: 1; }
 [data-theme='apple-notebook'] .link-btn, [data-theme='apple-notebook'] .alert-banner .link-btn { color: var(--accent-2); }
 
-/* ---------- Messages ---------- */
-[data-theme='apple-notebook'] .msg { border-radius: 3px; }
-[data-theme='apple-notebook'] .msg:hover { background: var(--t1); }
-[data-theme='apple-notebook'] .msg.pinned { background: rgba(255, 192, 215, .25); box-shadow: inset 3px 0 var(--nb-pin); }
-[data-theme='apple-notebook'] .avatar { border-radius: 4px; }
-[data-theme='apple-notebook'] .msg .actions { background: var(--nb-sheet); backdrop-filter: none; -webkit-backdrop-filter: none; border-radius: 3px; box-shadow: var(--lift); }
-[data-theme='apple-notebook'] .mention, [data-theme='apple-notebook'] .mention.group {
-  background: linear-gradient(transparent 40%, var(--nb-blue) 40% 92%, transparent 92%); color: var(--nb-ink); border-radius: 0;
-}
+/* ---------- Messages: crisp, like the demo window ---------- */
+[data-theme='apple-notebook'] .msg { border-radius: 8px; }
+[data-theme='apple-notebook'] .msg:hover { background: rgba(27, 27, 27, .03); }
+[data-theme='apple-notebook'] .msg.pinned { background: rgba(250, 225, 158, .28); box-shadow: inset 3px 0 var(--nb-yellow); }
+[data-theme='apple-notebook'] .avatar { border-radius: 50%; }
+[data-theme='apple-notebook'] .msg .actions { background: var(--nb-sheet); backdrop-filter: none; -webkit-backdrop-filter: none; border-radius: 8px; box-shadow: 0 0 0 1.5px var(--nb-ink), 3px 3px 0 rgba(27, 27, 27, .08); }
+[data-theme='apple-notebook'] :is(.mention, .mention.group) { background: rgba(185, 215, 255, .55); color: var(--nb-ink); border-radius: 3px; }
 [data-theme='apple-notebook'] .badge { background: var(--nb-tape-blue); color: var(--nb-ink); }
-[data-theme='apple-notebook'] .day-divider::before, [data-theme='apple-notebook'] .day-divider::after { height: 0; background: none; border-top: 2px dashed rgba(27, 27, 27, .2); }
+/* Day dividers: a dashed pen line with the day on a scrap of tape, like the site's time chips. */
+[data-theme='apple-notebook'] .day-divider::before, [data-theme='apple-notebook'] .day-divider::after { height: 0; background: none; border-top: 2px dashed rgba(27, 27, 27, .18); }
 [data-theme='apple-notebook'] .day-divider span {
-  background: var(--nb-tape); color: var(--nb-ink); border-radius: 0; padding: 2px 14px;
-  font-family: var(--nb-hand); font-size: 17px; font-weight: 400; clip-path: var(--nb-tape-cut); transform: rotate(-2deg);
+  background: var(--nb-tape); color: var(--nb-ink); border-radius: 2px; padding: 1px 12px;
+  font-family: var(--nb-hand); font-size: 17px; font-weight: 400; transform: rotate(-2deg);
 }
-[data-theme='apple-notebook'] .reactions button { background: var(--nb-sheet); border-radius: 3px; box-shadow: inset 0 0 0 1.5px rgba(27, 27, 27, .25); }
-[data-theme='apple-notebook'] .reactions button:hover { background: var(--nb-tape); }
+[data-theme='apple-notebook'] .reactions button { background: rgba(27, 27, 27, .05); border-radius: 999px; box-shadow: none; }
+[data-theme='apple-notebook'] .reactions button:hover { background: rgba(27, 27, 27, .09); }
 [data-theme='apple-notebook'] .reactions button.mine { background: var(--nb-tape-blue); box-shadow: inset 0 0 0 1.5px var(--nb-ink); }
-[data-theme='apple-notebook'] .link-card, [data-theme='apple-notebook'] .attach-file, [data-theme='apple-notebook'] .pin-item {
-  border-radius: 3px; background: var(--nb-sheet); box-shadow: 0 0 0 1.5px var(--nb-ink), 3px 4px 0 rgba(27, 27, 27, .08);
-}
-[data-theme='apple-notebook'] .link-card:hover { box-shadow: 0 0 0 1.5px var(--nb-ink), 4px 5px 0 rgba(27, 27, 27, .12); }
-[data-theme='apple-notebook'] .typing-dots b { background: var(--nb-ink); }
+/* Cards inside the page are the site's white demo cards: soft corners, a quiet shadow, no outline. */
+[data-theme='apple-notebook'] :is(.link-card, .attach-file, .pin-item) { border-radius: 10px; background: var(--nb-sheet); box-shadow: var(--lift); }
+[data-theme='apple-notebook'] .link-card:hover { box-shadow: 0 0 0 1px rgba(27, 27, 27, .18), 0 10px 26px -10px rgba(27, 27, 27, .3); }
+[data-theme='apple-notebook'] code { background: var(--nb-sheet); border: 1px solid rgba(27, 27, 27, .4); border-radius: 4px; }
+[data-theme='apple-notebook'] .typing-dots b { background: #a78bfa; }
 
-/* Welcome cards are sticky notes: tint, ink outline, perforated top, a slight tilt. */
-[data-theme='apple-notebook'] .starter-head h3, [data-theme='apple-notebook'] .starter h3 { font-size: 34px; font-weight: 400; letter-spacing: 0; }
+/* Welcome cards are the site's chapter notes: tint, ink outline, perforated top, tape, a slight tilt. */
+[data-theme='apple-notebook'] :is(.starter-head h3, .starter h3) { font-family: var(--nb-hand); font-size: 36px; font-weight: 400; letter-spacing: 0; }
 [data-theme='apple-notebook'] .starter-card {
   position: relative; border-radius: 3px; border: var(--nb-edge); box-shadow: var(--nb-drop); color: var(--nb-ink);
   padding-top: 26px; overflow: visible;
   transition: rotate .25s cubic-bezier(.16, 1, .3, 1), translate .25s cubic-bezier(.16, 1, .3, 1);
 }
 [data-theme='apple-notebook'] .starter-card::before { content: ''; position: absolute; left: 12px; right: 12px; top: 9px; height: 8px; background: var(--nb-perf); pointer-events: none; }
-[data-theme='apple-notebook'] .starter-card.c1 { background: var(--nb-yellow); border: var(--nb-edge); rotate: -.8deg; }
-[data-theme='apple-notebook'] .starter-card.c2 { background: var(--nb-blue); border: var(--nb-edge); rotate: .6deg; }
-[data-theme='apple-notebook'] .starter-card.c3 { background: var(--nb-green); border: var(--nb-edge); rotate: -.4deg; }
+[data-theme='apple-notebook'] .starter-card::after {
+  content: ''; position: absolute; top: -13px; left: 50%; width: 84px; height: 24px; margin-left: -42px; pointer-events: none;
+  background: var(--nb-tape-blue); clip-path: var(--nb-tape-cut); transform: rotate(-3deg);
+}
+[data-theme='apple-notebook'] .starter-card.c1 { background: var(--nb-purple); border: var(--nb-edge); rotate: -.8deg; }
+[data-theme='apple-notebook'] .starter-card.c2 { background: var(--nb-green); border: var(--nb-edge); rotate: .6deg; }
+[data-theme='apple-notebook'] .starter-card.c3 { background: var(--nb-yellow); border: var(--nb-edge); rotate: -.4deg; }
 [data-theme='apple-notebook'] .starter-card:hover { rotate: 0deg; translate: 0 -3px; transform: none; box-shadow: 6px 8px 0 rgba(27, 27, 27, .1); }
-[data-theme='apple-notebook'] .starter-card strong { font-family: var(--nb-hand); font-size: 22px; font-weight: 400; }
+[data-theme='apple-notebook'] .starter-card strong { font-family: var(--nb-hand); font-size: 23px; font-weight: 400; }
 [data-theme='apple-notebook'] .starter-card small { color: #3a3a3a; }
-[data-theme='apple-notebook'] .starter-art { background: var(--nb-sheet); border-radius: 2px; box-shadow: 0 0 0 1.5px var(--nb-ink); }
+/* The preview inside each note is a white demo card sitting inside the note, as on the site. */
+[data-theme='apple-notebook'] .starter-art { left: 14px; right: 14px; bottom: 14px; height: 96px; background: var(--nb-sheet); border-radius: 8px; box-shadow: var(--lift); }
+[data-theme='apple-notebook'] .starter-art.people { padding-bottom: 18px; }
 [data-theme='apple-notebook'] .empty-mark { background: var(--nb-yellow); color: var(--nb-ink); border: var(--nb-edge); border-radius: 3px; }
 
-/* ---------- Composer: a sheet held down with tape ---------- */
+/* ---------- Composer: a white field held down with a strip of tape ---------- */
 [data-theme='apple-notebook'] .composer-box {
-  position: relative; overflow: visible; border-radius: 3px; background: var(--nb-sheet);
-  box-shadow: 0 0 0 2px var(--nb-ink), 5px 6px 0 rgba(27, 27, 27, .08);
+  position: relative; overflow: visible; border-radius: 10px; background: var(--nb-sheet);
+  box-shadow: 0 0 0 1.5px var(--nb-ink), 4px 5px 0 rgba(27, 27, 27, .07);
 }
 [data-theme='apple-notebook'] .composer-box::before {
   content: ''; position: absolute; z-index: 1; top: -13px; left: 50%; width: 96px; height: 24px; margin-left: -48px; pointer-events: none;
   background: var(--nb-tape); clip-path: var(--nb-tape-cut); transform: rotate(-2deg);
 }
-[data-theme='apple-notebook'] .composer-box:focus-within { box-shadow: 0 0 0 2px var(--nb-ink), 5px 6px 0 var(--nb-yellow); }
-[data-theme='apple-notebook'] .format-bar { border-radius: 3px 3px 0 0; border-bottom: 2px dashed rgba(27, 27, 27, .14); }
+[data-theme='apple-notebook'] .composer-box:focus-within { box-shadow: 0 0 0 2px var(--nb-ink), 4px 5px 0 var(--nb-yellow); }
+[data-theme='apple-notebook'] .format-bar { border-radius: 10px 10px 0 0; border-bottom: 1px dashed rgba(27, 27, 27, .16); }
 
 /* ---------- Floating surfaces: sheets of paper, no frosted glass ---------- */
-[data-theme='apple-notebook'] .menu, [data-theme='apple-notebook'] .popover {
-  background: var(--nb-sheet); border-radius: 3px; box-shadow: var(--pop); backdrop-filter: none; -webkit-backdrop-filter: none;
+[data-theme='apple-notebook'] :is(.menu, .popover) {
+  background: var(--nb-sheet); border-radius: 8px; box-shadow: var(--pop); backdrop-filter: none; -webkit-backdrop-filter: none;
 }
-[data-theme='apple-notebook'] .menu button, [data-theme='apple-notebook'] .menu a, [data-theme='apple-notebook'] .popover button { border-radius: 2px; }
-[data-theme='apple-notebook'] .menu button:hover { background: var(--nb-tape); color: var(--nb-ink); }
-[data-theme='apple-notebook'] .modal, [data-theme='apple-notebook'] .palette {
-  background: var(--nb-sheet); border-radius: 4px; box-shadow: var(--pop); backdrop-filter: none; -webkit-backdrop-filter: none;
+[data-theme='apple-notebook'] :is(.menu button, .menu a, .popover button) { border-radius: 5px; }
+[data-theme='apple-notebook'] .menu button:hover { background: rgba(27, 27, 27, .06); color: var(--nb-ink); }
+[data-theme='apple-notebook'] :is(.modal, .palette) {
+  background: var(--nb-sheet); border-radius: 12px; box-shadow: var(--pop); backdrop-filter: none; -webkit-backdrop-filter: none;
 }
-[data-theme='apple-notebook'] .scrim, [data-theme='apple-notebook'] .modal-scrim { background: rgba(27, 27, 27, .25); backdrop-filter: none; }
+[data-theme='apple-notebook'] :is(.modal, .palette) :is(h2, h3) { font-family: var(--nb-hand); font-weight: 400; font-size: 26px; letter-spacing: 0; }
+[data-theme='apple-notebook'] :is(.scrim, .modal-scrim) { background: rgba(27, 27, 27, .22); backdrop-filter: none; }
 [data-theme='apple-notebook'] .palette-results .answer { background: var(--nb-tape); }
-[data-theme='apple-notebook'] .alert-banner, [data-theme='apple-notebook'] .link-card { border-radius: 3px; }
+[data-theme='apple-notebook'] :is(.alert-banner, .link-card) { border-radius: 10px; }
 [data-theme='apple-notebook'] .alert-banner { background: var(--nb-yellow); box-shadow: 0 0 0 1.5px var(--nb-ink); }
 [data-theme='apple-notebook'] :is(.workflow, .stat, .list-item, .feed-item, .person-card, .huddle-card, .plan-card) {
-  background: var(--nb-sheet); border-radius: 3px; box-shadow: 0 0 0 1.5px var(--nb-ink), 3px 4px 0 rgba(27, 27, 27, .08);
+  background: var(--nb-sheet); border-radius: 10px; box-shadow: var(--lift);
 }
-[data-theme='apple-notebook'] :is(.feed-item, .person-card):hover { box-shadow: 0 0 0 1.5px var(--nb-ink), 4px 5px 0 rgba(27, 27, 27, .12); }
+[data-theme='apple-notebook'] :is(.feed-item, .person-card):hover { box-shadow: 0 0 0 1.5px var(--nb-ink), 3px 4px 0 rgba(27, 27, 27, .1); }
 @layer app-base {
-  [data-theme='apple-notebook'] input:not([type='checkbox']):not([type='radio']), [data-theme='apple-notebook'] select, [data-theme='apple-notebook'] textarea { border-radius: 3px; }
+  [data-theme='apple-notebook'] input:not([type='checkbox']):not([type='radio']), [data-theme='apple-notebook'] select, [data-theme='apple-notebook'] textarea { border-radius: 8px; }
   [data-theme='apple-notebook'] input:focus, [data-theme='apple-notebook'] select:focus, [data-theme='apple-notebook'] textarea:focus { border-color: var(--nb-ink); }
 }
 
-/* ---------- Phone: plain paper, a hand-lettered tab bar ---------- */
+/* ---------- Phone: plain paper, the same sheets ---------- */
 @media (max-width: 768px) {
   [data-theme='apple-notebook'] .shell { background: var(--wall); }
-  [data-theme='apple-notebook'] .topbar { background: var(--nb-paper); backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: 0 2px 0 var(--nb-ink); }
-  [data-theme='apple-notebook'] .shell .sidebar { background: var(--nb-sheet); border-radius: 0 3px 3px 0; box-shadow: 2px 0 0 var(--nb-ink), 6px 0 0 rgba(27, 27, 27, .08); backdrop-filter: none; -webkit-backdrop-filter: none; }
-  [data-theme='apple-notebook'] .shell .tabbar { background: var(--nb-paper); box-shadow: 0 -2px 0 var(--nb-ink); backdrop-filter: none; -webkit-backdrop-filter: none; }
-  [data-theme='apple-notebook'] .tabbar button span { font-family: var(--nb-hand); font-size: 15px; font-weight: 400; }
+  [data-theme='apple-notebook'] .topbar { background: var(--nb-sheet); backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: 0 1px 0 var(--line); }
+  [data-theme='apple-notebook'] .shell .sidebar { background: var(--nb-side); border-radius: 0 10px 10px 0; box-shadow: 2px 0 0 var(--nb-ink), 6px 0 0 rgba(27, 27, 27, .07); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  [data-theme='apple-notebook'] .shell .tabbar { background: var(--nb-sheet); box-shadow: 0 -1px 0 var(--line); backdrop-filter: none; -webkit-backdrop-filter: none; }
   [data-theme='apple-notebook'] .tabbar button.on { color: var(--nb-ink); }
-  [data-theme='apple-notebook'] .channel-title h2 { font-size: 28px; }
+  [data-theme='apple-notebook'] .channel-title h2 { font-size: 26px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-theme='apple-notebook'] .starter-card:hover { translate: none; }
+  [data-theme='apple-notebook'] :is(.starter-card, .arc-fav-tile):hover { translate: none; }
 }
