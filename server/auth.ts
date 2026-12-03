@@ -4,6 +4,7 @@ export interface SupabaseUser {
   id: string;
   email: string | null;
   email_confirmed_at?: string | null;
+  is_anonymous?: boolean;
   user_metadata: { full_name?: string; name?: string; user_name?: string; avatar_url?: string; picture?: string; email_verified?: boolean };
 }
 
@@ -20,10 +21,15 @@ export interface Identity {
   emailVerified: boolean;
 }
 
+// People can set their own avatar address in Supabase, so it is only ever an https image link.
+const safeAvatar = (url: string | undefined): string | undefined =>
+  typeof url === 'string' && url.length <= 1000 && /^https:\/\/[^\s"'<>\\]+$/i.test(url) ? url : undefined;
+
 export async function verifyToken(token: string, client: AuthClient): Promise<Identity | null> {
   if (!token) return null;
   const { data, error } = await client.auth.getUser(token);
-  if (error || !data.user) return null;
+  // An anonymous Supabase user has no email anyone vouched for, so it can't stand for a person here.
+  if (error || !data.user || data.user.is_anonymous) return null;
   return identityFromUser(data.user);
 }
 
@@ -41,7 +47,7 @@ export function identityFromUser(u: SupabaseUser): Identity {
     name: name.slice(0, 40),
     email: u.email,
     // GitHub sends avatar_url; Google sends picture (Supabase usually copies it to avatar_url too).
-    avatarUrl: meta.avatar_url ?? meta.picture,
+    avatarUrl: safeAvatar(meta.avatar_url ?? meta.picture),
     // Only email_confirmed_at counts: Supabase sets it server-side. user_metadata is writable by the
     // signed-in user (auth.updateUser), so an email_verified flag there could be spoofed.
     emailVerified: !!u.email_confirmed_at,

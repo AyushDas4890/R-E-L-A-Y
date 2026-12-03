@@ -54,9 +54,9 @@ export function InboxView({ onOpen }: { onOpen: (id: string) => void }) {
           {items.length === 0 && <div className="empty-card"><p><b>You’re all caught up</b></p><p className="muted">Mentions, comments, replies, shares and assignments on pages show up here.</p></div>}
           {items.map((i) => (
             <div key={i.id} className={`inbox-item ${i.read ? '' : 'unread'}`}>
-              <button className="inbox-main" disabled={!i.pageId} onClick={() => { if (!i.read) send({ t: 'inboxRead', id: i.id }); if (i.pageId) onOpen(i.pageId); }}>
+              <button className="inbox-main" disabled={!i.pageId && !!i.read} onClick={() => { if (!i.read) send({ t: 'inboxRead', id: i.id }); if (i.pageId) onOpen(i.pageId); }}>
                 <span className="inbox-dot" aria-hidden />
-                <span><b>{snap.users[i.by]?.name ?? 'Someone'}</b> {VERB[i.kind]} <b>{title(i.pageId)}</b>{i.text && i.kind !== 'share' && i.kind !== 'assigned' ? <small className="inbox-text">{i.text.replace(/@\[([A-Za-z0-9_-]+)\]/g, (_m, id: string) => `@${snap.users[id]?.name ?? 'someone'}`)}</small> : i.text && (i.kind === 'share' || i.kind === 'assigned') && !i.pageId ? <small className="inbox-text">{i.text}</small> : null}</span>
+                <span><b>{snap.users[i.by]?.name ?? 'Someone'}</b> {i.pageId ? <>{VERB[i.kind]} <b>{title(i.pageId)}</b></> : i.text}{i.text && i.kind !== 'share' && i.kind !== 'assigned' ? <small className="inbox-text">{i.text.replace(/@\[([A-Za-z0-9_-]+)\]/g, (_m, id: string) => `@${snap.users[id]?.name ?? 'someone'}`)}</small> : null}</span>
                 <time className="muted">{ago(i.at)}</time>
               </button>
               <button className="icon-btn" aria-label="Archive" onClick={() => send({ t: 'inboxArchive', id: i.id })}>✕</button>

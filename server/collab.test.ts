@@ -63,6 +63,61 @@ async function makeDb(r: Awaited<ReturnType<typeof room>>, tab: Tab, preset = 't
   return { id, data };
 }
 
+test('nobody hears the id of a page they were never shown', async () => {
+  const r = await room();
+  const a = r.join('ann');
+  const b = r.join('bob');
+  const g = r.join('gus');
+  for (const who of ['ann', 'bob', 'gus']) r.rt.nodesFor(who);
+  // Ann's private page, with a page in it that she shares with Bob by name.
+  await r.say(a, { t: 'pageCreate', parentId: null, title: 'Secret plan' });
+  const secret = r.last(a, 'pageCreated')!.id;
+  await r.say(a, { t: 'pageCreate', parentId: secret, title: 'For Bob' });
+  const child = r.last(a, 'pageCreated')!.id;
+  await r.say(a, { t: 'pageShare', id: child, entries: [{ who: { kind: 'user', id: 'bob' }, level: 'full' }], restricted: false });
+  assert.ok(JSON.stringify(b.got).includes(child));
+  await r.say(b, { t: 'pageGet', id: child });
+  await r.say(b, { t: 'pageUpdate', id: child, patch: { title: 'For Bob, renamed' } });
+  await r.say(b, { t: 'search', q: 'renamed' });
+  assert.ok(JSON.stringify(r.last(b, 'searchResults')).includes(child));
+  r.rt.resync('bob');
+  r.rt.resync('gus');
+  await r.say(a, { t: 'pageTrash', id: secret });
+  await r.say(a, { t: 'pageRestore', id: secret });
+  assert.ok(!JSON.stringify([b.got, r.rt.nodesFor('bob')]).includes(secret), 'bob');
+  assert.ok(!JSON.stringify([g.got, r.rt.nodesFor('gus')]).includes(secret), 'gus');
+  assert.ok(!JSON.stringify(g.got).includes(child), 'gus, child');
+  // The child still counts as having a parent, so it stays where it was in the sidebar and the share menu.
+  assert.ok(r.rt.nodesFor('bob').find((n) => n.id === child)!.parentId);
+  assert.equal(r.rt.nodesFor('ann').find((n) => n.id === child)!.parentId, secret);
+});
+
+test('a page that really goes away still leaves every tab that had it', async () => {
+  const r = await room();
+  const a = r.join('ann');
+  const b1 = r.join('bob');
+  const b2 = r.join('bob');
+  for (const who of ['ann', 'bob']) r.rt.nodesFor(who);
+  await r.say(a, { t: 'pageCreate', parentId: null, shared: true, title: 'Open' });
+  const id = r.last(a, 'pageCreated')!.id;
+  await r.say(b1, { t: 'pageGet', id });
+  for (const [on, reply] of [['pageTrash', 1], ['pageDelete', 0]] as const) {
+    b1.got.length = 0;
+    b2.got.length = 0;
+    await r.say(a, { t: on, id });
+    // Trashing hides it from Bob, who then has nothing left to be told about when it is deleted.
+    for (const t of [b1, b2]) assert.equal(t.got.filter((e) => e.t === 'pageNodes' && e.gone.includes(id)).length, reply, on);
+    if (reply) assert.ok(b1.got.some((e) => e.t === 'pageRevoked' && e.id === id));
+  }
+  // Someone who was shown it at sign-in hears about a later change of their role too.
+  await r.say(a, { t: 'pageCreate', parentId: null, shared: true, title: 'Second' });
+  const second = r.last(a, 'pageCreated')!.id;
+  users.bob.role = 'guest';
+  r.rt.resync('bob');
+  users.bob.role = 'member';
+  assert.ok(r.last(b2, 'pageNodes')!.gone.includes(second));
+});
+
 test('a database is a page whose body holds the schema and rows; the tree never carries them', async () => {
   const r = await room();
   const a = r.join('ann');
@@ -169,6 +224,41 @@ test('two-way relations keep both sides in step', async () => {
   await r.say(a, { t: 'rowUpdate', id: t1.id, rowId: taskRow, props: { [rel.id]: null } });
   await r.rt.flush();
   assert.equal((await r.store.loadBody(t2.id)).db!.rows[0].props[rev.id], undefined);
+});
+
+test('a relation from a database to itself works in both directions, also when saved without its link back', async () => {
+  const r = await room();
+  const a = r.join('ann');
+  const { id, data } = await makeDb(r, a);
+  await r.say(a, { t: 'dbSchema', id, ops: [{ op: 'addProp', prop: { name: 'Blocks', type: 'relation', relation: { dbId: id, twoWay: 'create' } } }] });
+  await r.say(a, { t: 'dbGet', id });
+  const rel = data().props.find((p) => p.name === 'Blocks')!;
+  const rev = data().props.find((p) => p.id === rel.relation!.twoWay)!;
+  assert.equal(rev.relation!.twoWay, rel.id);
+  // How older versions saved it.
+  delete rev.relation!.twoWay;
+  for (let i = 0; i < 2; i++) await r.say(a, { t: 'rowCreate', id });
+  await r.say(a, { t: 'dbGet', id });
+  const [one, two] = data().rows.map((x) => x.id);
+  await r.say(a, { t: 'rowUpdate', id, rowId: one, props: { [rel.id]: [two] } });
+  await r.say(a, { t: 'dbGet', id });
+  assert.deepEqual(data().rows.find((x) => x.id === two)!.props[rev.id], [one]);
+  // The link back is repaired, so the other side can be edited as well.
+  await r.say(a, { t: 'rowUpdate', id, rowId: two, props: { [rev.id]: null } });
+  await r.say(a, { t: 'dbGet', id });
+  assert.equal(data().rows.find((x) => x.id === one)!.props[rel.id], undefined);
+});
+
+test('being added to a teamspace is announced to that person, once', async () => {
+  const r = await room();
+  const a = r.join('ann');
+  r.join('bob');
+  await r.say(a, { t: 'teamspace', op: 'create', name: 'Design', kind: 'private' });
+  const id = Object.keys(r.index.teamspaces)[0];
+  await r.say(a, { t: 'teamspace', op: 'setMember', id, userId: 'bob', role: 'member' });
+  await r.say(a, { t: 'teamspace', op: 'setMember', id, userId: 'bob', role: 'owner' });
+  assert.deepEqual(r.rt.inboxFor('bob').map((i) => [i.by, i.text]), [['ann', 'added you to Design']]);
+  assert.equal(r.rt.inboxFor('ann').length, 0);
 });
 
 test('a relation to a database you cannot see is refused', async () => {

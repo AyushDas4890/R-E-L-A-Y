@@ -1,6 +1,6 @@
 // The date-based and visual layouts: calendar, timeline and chart.
 import { useMemo, useState } from 'react';
-import { addDays, aggregate, cellValue, groupRows, isoDay, titleOf, weekStart } from '../../dbquery.ts';
+import { addDays, aggregate, cellValue, groupRows, titleOf, todayFor, weekStart } from '../../dbquery.ts';
 import type { DateValue, PropValue, Row } from '../../types.ts';
 import { tintOf, titleProp, type ViewProps } from './Views.tsx';
 
@@ -13,7 +13,7 @@ const span = (v: PropValue): { start: string; end: string } | null => (isDate(v)
 
 export function CalendarView({ api, db, view, rows, onOpen, addRow, readOnly }: ViewProps) {
   const dateProp = db.props.find((p) => p.id === view.dateProp);
-  const today = isoDay(api.ctx.now);
+  const today = todayFor(api.ctx);
   const [month, setMonth] = useState(today.slice(0, 7));
   if (!dateProp) return <p className="muted db-empty">Choose a date property to show on the calendar (Layout).</p>;
   const editable = dateProp.type === 'date' && !readOnly;
@@ -92,7 +92,7 @@ const DAYS_SHOWN = 84;
 export function TimelineView({ api, db, view, rows, onOpen }: ViewProps) {
   const startProp = db.props.find((p) => p.id === view.dateProp);
   const endProp = db.props.find((p) => p.id === view.endProp);
-  const today = isoDay(api.ctx.now);
+  const today = todayFor(api.ctx);
   const dated = useMemo(() => {
     if (!startProp) return [];
     return rows.flatMap((row) => {

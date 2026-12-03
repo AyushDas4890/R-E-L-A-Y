@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Role, UserGroup } from '../types.ts';
 import { useRelayCtx } from '../ctx.ts';
 import { channelLabel, timeLabel } from '../format.tsx';
+import { inviteEnds, inviteWorks } from '../premium.ts';
 import { Modal } from './Modals.tsx';
 
 type Tab = 'analytics' | 'members' | 'invites' | 'groups' | 'policies' | 'flags' | 'audit';
@@ -318,18 +319,18 @@ function InvitesTab() {
       <SignUpPolicyCard />
       <h4>Invites</h4>
       <div className="row-between">
-        <p className="muted">{inviteOnly ? 'Send these links to people you want to add.' : 'Invite links still work, and pre-fill the code if you turn invites on later.'}</p>
+        <p className="muted">{inviteOnly ? 'Send these links to people you want to add.' : 'Invite links still work, and pre-fill the code if you turn invites on later.'} Each one lasts a week.</p>
         <button className="send-btn" onClick={() => send({ t: 'inviteCreate' })}>Generate invite link</button>
       </div>
       {invites.length === 0 && <p className="muted">No invites yet.</p>}
       {invites.map((inv) => (
-        <div key={inv.code} className={`sched-item invite ${inv.revoked ? 'revoked' : ''}`}>
+        <div key={inv.code} className={`sched-item invite ${inviteWorks(inv, Date.now()) ? '' : 'revoked'}`}>
           <div>
             <code>{inv.code}</code>
-            <small>by {snap.users[inv.createdBy]?.name ?? 'admin'} · {new Date(inv.createdAt).toLocaleDateString()}</small>
+            <small>by {snap.users[inv.createdBy]?.name ?? 'admin'} · {new Date(inv.createdAt).toLocaleDateString()}{inv.revoked ? '' : ` · ${inviteWorks(inv, Date.now()) ? 'ends' : 'ended'} ${new Date(inviteEnds(inv)).toLocaleDateString()}`}</small>
           </div>
-          {inv.revoked ? (
-            <span className="invite-tag">Revoked</span>
+          {!inviteWorks(inv, Date.now()) ? (
+            <span className="invite-tag">{inv.revoked ? 'Revoked' : 'Expired'}</span>
           ) : (
             <div className="stack">
               <button className="ghost-btn" onClick={() => copy(inv.code)}>{copied === inv.code ? 'Copied' : 'Copy link'}</button>

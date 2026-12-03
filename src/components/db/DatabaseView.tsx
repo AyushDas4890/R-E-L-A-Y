@@ -1,7 +1,7 @@
 // A database on a page: view tabs, the toolbar and the chosen layout. Filters, sorts and groups you
 // change are yours until you save them for everyone, as in Notion.
 import { Icon } from '../Icon.tsx';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDatabase } from '../../db-store.ts';
 import { viewRows } from '../../dbquery.ts';
 import type { Property, PropValue, View, ViewLayout } from '../../types.ts';
@@ -41,6 +41,20 @@ export function DatabaseView({ dbId, inline, onOpenRow }: Props) {
   const newView = usePopover();
   const tab = usePopover();
   const newMenu = usePopover();
+
+  // After "Add a view" or "Duplicate": the views there were, so that the new one opens when it arrives.
+  const before = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const made = before.current && db?.views.find((v) => !before.current!.has(v.id));
+    if (made) {
+      before.current = null;
+      setViewId(made.id);
+    }
+  }, [db]);
+  const addView = (op: Parameters<typeof api.view>[0]) => {
+    before.current = new Set(db?.views.map((v) => v.id));
+    api.view(op);
+  };
 
   // The view in use: the remembered one if it still exists, else the first.
   const base: View | undefined = db?.views.find((v) => v.id === viewId) ?? db?.views[0];
@@ -149,12 +163,12 @@ export function DatabaseView({ dbId, inline, onOpenRow }: Props) {
       {newView.isOpen && (
         <Popover anchor={newView.anchor} onClose={newView.close} width={240} label="Add a view">
           {(Object.keys(LAYOUT_LABEL) as ViewLayout[]).map((l) => (
-            <button key={l} className="db-opt" onClick={() => { newView.close(); api.view({ op: 'add', view: { layout: l } }); }}><span><b aria-hidden>{layoutGlyph(l)}</b> {LAYOUT_LABEL[l]}</span></button>
+            <button key={l} className="db-opt" onClick={() => { newView.close(); addView({ op: 'add', view: { layout: l } }); }}><span><b aria-hidden>{layoutGlyph(l)}</b> {LAYOUT_LABEL[l]}</span></button>
           ))}
         </Popover>
       )}
       {tab.isOpen && (
-        <ViewMenu anchor={tab.anchor} onClose={tab.close} view={base} canDelete={db.views.length > 1} onRename={(name) => api.view({ op: 'patch', viewId: base.id, patch: { name } })} onDuplicate={() => api.view({ op: 'duplicate', viewId: base.id })} onDelete={() => api.view({ op: 'remove', viewId: base.id })} />
+        <ViewMenu anchor={tab.anchor} onClose={tab.close} view={base} canDelete={db.views.length > 1} onRename={(name) => api.view({ op: 'patch', viewId: base.id, patch: { name } })} onDuplicate={() => addView({ op: 'duplicate', viewId: base.id })} onDelete={() => api.view({ op: 'remove', viewId: base.id })} />
       )}
       {editing && <PropEditor key={editing.prop?.id ?? 'new'} api={api} anchor={editing.anchor} prop={editing.prop} onClose={() => setEditing(null)} />}
       {settings && <DbSettings api={api} onClose={() => setSettings(false)} />}

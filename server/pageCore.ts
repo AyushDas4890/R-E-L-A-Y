@@ -50,10 +50,11 @@ export interface Core {
   bodyOf: (id: string) => Promise<PageBody>;
   touchBody: (id: string) => void;
   touchIndex: () => void;
-  metaOf: (page: Page) => PageMeta;
+  // As this person may see it.
+  metaOf: (page: Page, userId: string) => PageMeta;
   sendUser: (userId: string, ev: ServerEvent) => void;
   syncNodes: (ids: string[]) => void;
-  broadcastToOpen: (id: string, ev: ServerEvent, except?: WebSocket) => void;
+  broadcastToOpen: (id: string, ev: ServerEvent | ((userId: string) => ServerEvent), except?: WebSocket) => void;
   openTabs: (id: string) => Set<WebSocket>;
   edited: (page: Page, userId: string) => void;
   notify: (userId: string, item: Omit<InboxItem, 'id' | 'at'>) => void;

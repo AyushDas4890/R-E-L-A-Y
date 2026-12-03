@@ -2,6 +2,10 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { mentionsUser } from './premium.ts';
 import { usePrefs } from './notify.ts';
 import { supabase, authEnabled } from './supabase.ts';
+import { dropWorkspaceLink, endOf, readWorkspaceLink, subjectOf } from './session.ts';
+import { TAB, outbox } from './outbox.ts';
+import { forgetUnsent, sendParked } from './unsent.ts';
+import { pictures } from './pictures.ts';
 import type { Analytics, ClientEvent, HomeItem, ServerEvent, Snapshot, WorkspaceSummary } from './types.ts';
 
 interface State {
@@ -14,12 +18,19 @@ interface State {
   // On the person's own Home, outside every workspace. Home items arrive from the server and follow them everywhere.
   atHome: boolean;
   home: { items: HomeItem[]; name: string };
+  // Goes up when the same workspace is loaded again (after a dropped connection), so open pages reload too.
+  epoch: number;
 }
 
-type Action = { ev: ServerEvent } | { clearError: true } | { expireTyping: number } | { atHome: boolean };
+const EMPTY: State = { snap: null, typing: {}, error: null, authError: null, analytics: null, workspaces: { mine: [], discover: [] }, atHome: false, home: { items: [], name: '' }, epoch: 0 };
+
+type Action = { ev: ServerEvent } | { clearError: true } | { expireTyping: number } | { atHome: boolean } | { forget: true } | { notSent: true };
 
 function reduce(state: State, action: Action): State {
   if ('clearError' in action) return { ...state, error: null };
+  // Someone signed out or a different person signed in: nothing of the last one may stay on screen.
+  if ('forget' in action) return EMPTY;
+  if ('notSent' in action) return { ...state, error: 'You’re offline, so that wasn’t saved. Try again once Relay reconnects.' };
   // Going Home drops the open workspace; going into one waits for its snapshot.
   if ('atHome' in action) return action.atHome ? { ...state, atHome: true, snap: null, authError: null } : { ...state, atHome: false };
   if ('expireTyping' in action) {
@@ -33,7 +44,7 @@ function reduce(state: State, action: Action): State {
   const ev = action.ev;
   // An older server sends no `history`: then the snapshot already holds everything.
   if (ev.t === 'home') return { ...state, home: { items: ev.items, name: ev.name } };
-  if (ev.t === 'init') return { ...state, atHome: false, snap: { ...ev.snapshot, history: ev.snapshot.history ?? {}, pages: ev.snapshot.pages ?? [], pageFavorites: ev.snapshot.pageFavorites ?? [], teamspaces: ev.snapshot.teamspaces ?? [], inbox: ev.snapshot.inbox ?? [] }, authError: null };
+  if (ev.t === 'init') return { ...state, atHome: false, epoch: state.snap?.workspace.id === ev.snapshot.workspace.id ? state.epoch + 1 : state.epoch, snap: { ...ev.snapshot, history: ev.snapshot.history ?? {}, pages: ev.snapshot.pages ?? [], pageFavorites: ev.snapshot.pageFavorites ?? [], teamspaces: ev.snapshot.teamspaces ?? [], inbox: ev.snapshot.inbox ?? [] }, authError: null };
   // Auth/invite rejections block the session, so they are kept apart from transient errors.
   // Leaving a workspace lands on Home. The message is shown as a notice there.
   if (ev.t === 'error' && ev.code === 'left') return { ...state, atHome: true, snap: null, authError: null, error: ev.message };
@@ -126,7 +137,13 @@ function reduce(state: State, action: Action): State {
 
 // Events about the page that is open (its text, its settings, who else is in it). They belong to the
 // editor's own copy of the page, so they go to listeners; the tree and favorites go through the reducer.
-const PAGE_DOC_EVENTS = new Set<string>(['pageBody', 'pageMeta', 'blockOps', 'blockConflict', 'pagePresence', 'pageRevoked', 'pageCreated', 'dbData', 'dbDelta', 'comments', 'pageAccess', 'pageHistory', 'searchResults', 'calendarFeed', 'pageUploaded', 'linkPreview']);
+const PAGE_DOC_EVENTS = new Set<string>(['pageBody', 'pageMeta', 'blockOps', 'blockConflict', 'pagePresence', 'pageRevoked', 'pageCreated', 'dbData', 'dbDelta', 'comments', 'suggestions', 'pageAccess', 'pageHistory', 'searchResults', 'calendarFeed', 'pageUploaded', 'linkPreview']);
+
+// A tab that somebody is looking at all the time gets a fresh copy of the workspace after this long at the latest.
+const FRESH_COPY_MS = 4 * 60 * 60_000;
+
+// Sent on their own by the page or repeated anyway, so losing one while offline needs no message.
+const QUIET = new Set<string>(['typing', 'markRead', 'pagePresence', 'pageGet', 'pageClose', 'dbGet', 'dbClose', 'history', 'rtc', 'huddle', 'importPrefs', 'calendarFeed', 'search', 'blockOps']);
 
 function downloadJson(data: unknown): void {
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
@@ -161,6 +178,15 @@ export interface Session {
   invite: string;
 }
 
+// The token to sign in with right now. After a sleep, or in a hidden tab, the one at hand may have run out
+// without anyone renewing it; asking for the session renews it. A slow answer must not hold up the connection.
+async function freshToken(token: string): Promise<string> {
+  const ends = endOf(token);
+  if (!supabase || ends === undefined || Date.now() < ends - 60_000) return token;
+  const renewed = supabase.auth.getSession().then(({ data }) => data.session?.access_token).catch(() => undefined);
+  return (await Promise.race([renewed, new Promise<undefined>((r) => setTimeout(r, 8000))])) ?? token;
+}
+
 // Dev mode (no Supabase): identity is a `uuid:name` token kept in localStorage.
 export function getDevSession(): Session | null {
   if (authEnabled) return null;
@@ -187,6 +213,15 @@ export function saveDevSession(token: string, invite: string): Session {
 export function clearDevSession(): void {
   localStorage.removeItem('relay.dev-session');
   localStorage.removeItem('relay.identity');
+}
+
+// What this browser remembers about where the person has been. Looks (theme, density) stay.
+function forgetPlaces(): void {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (['relay.recent', 'relay.workspace', 'relay.pageOpen', 'relay.lastRead', 'relay.dndUntil'].includes(key) || /^relay\.(prefs|levels|prefsMigrated)\./.test(key)) localStorage.removeItem(key);
+    }
+  } catch { /* storage blocked: nothing was kept */ }
 }
 
 // Tracks the Supabase access token; in dev mode it stays null and `ready` is true at once.
@@ -235,6 +270,7 @@ export function useAuthToken(): { token: string | null; ready: boolean; recovery
   const signOut = useCallback(async () => {
     if (supabase) await supabase.auth.signOut();
     else clearDevSession();
+    forgetPlaces();
     setToken(null);
     setDevSession(null);
     setRecovery(false);
@@ -244,8 +280,10 @@ export function useAuthToken(): { token: string | null; ready: boolean; recovery
 }
 
 export function useRelay(session: Session | null) {
-  const [state, dispatch] = useReducer(reduce, { snap: null, typing: {}, error: null, authError: null, analytics: null, workspaces: { mine: [], discover: [] }, atHome: false, home: { items: [], name: '' } });
+  const [state, dispatch] = useReducer(reduce, EMPTY);
   const [connected, setConnected] = useState(false);
+  // In a workspace, so what is sent now arrives. (`connected` is true a moment earlier, before sign-in is done.)
+  const [online, setOnline] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
   // Huddle signaling isn't app state, so it goes to listeners instead of the reducer.
   const listeners = useRef(new Set<(ev: ServerEvent) => void>());
@@ -253,16 +291,32 @@ export function useRelay(session: Session | null) {
   // link still wins, because the server checks the invite before this. lastWorkspace only marks the
   // "last used" tile on the home screen.
   const lastWorkspace = useRef(readWorkspace());
-  const target = useRef<string | undefined>('hq');
+  const target = useRef<string | undefined>(readWorkspaceLink(sessionStorage) ?? 'hq');
+  // The workspace this tab is in, as the server last said.
+  const place = useRef<string | null>(null);
+  // Since when this tab has known that its links to files are getting old. They work for nearly 6 hours more.
+  const agingSince = useRef(0);
   const sessionRef = useRef(session);
   sessionRef.current = session;
 
   const authenticate = (ws: WebSocket, invite?: string) => {
     const s = sessionRef.current;
-    if (s && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'auth', token: s.token, invite: invite || undefined, workspace: target.current } satisfies ClientEvent));
+    if (s && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'auth', token: s.token, invite: invite || undefined, workspace: target.current, tab: TAB } satisfies ClientEvent));
   };
 
+  // The connection belongs to a person, not to one token: a renewed token must not drop it.
+  const who = session ? subjectOf(session.token) : null;
+  const lastWho = useRef(who);
   useEffect(() => {
+    if (lastWho.current !== who) {
+      if (lastWho.current !== null) {
+        dispatch({ forget: true });
+        forgetUnsent();
+        outbox.clear();
+        target.current = 'hq';
+      }
+      lastWho.current = who;
+    }
     if (!session) return;
     let closed = false;
     let retry = 0;
@@ -275,8 +329,15 @@ export function useRelay(session: Session | null) {
       wsRef.current = ws;
       ws.onopen = () => {
         retry = 0;
+        outbox.opened();
         setConnected(true);
-        authenticate(ws, session.invite);
+        const s = sessionRef.current;
+        if (!s) return;
+        void freshToken(s.token).then((token) => {
+          // A renewed token of the same person; state catches up by itself.
+          if (sessionRef.current && subjectOf(token) === subjectOf(sessionRef.current.token)) sessionRef.current = { ...sessionRef.current, token };
+          authenticate(ws, sessionRef.current?.invite);
+        });
       };
       ws.onmessage = (e) => {
         let ev: ServerEvent;
@@ -286,8 +347,12 @@ export function useRelay(session: Session | null) {
           return;
         }
         if (!ev || typeof ev !== 'object') return;
-        if (ev.t === 'rtc' || ev.t === 'huddleCall' || PAGE_DOC_EVENTS.has(ev.t)) listeners.current.forEach((fn) => fn(ev));
+        if (ev.t === 'ack') outbox.heard(ev.n);
+        else if (ev.t === 'rtc' || ev.t === 'huddleCall' || PAGE_DOC_EVENTS.has(ev.t)) listeners.current.forEach((fn) => fn(ev));
         else if (ev.t === 'export') downloadJson(ev.data);
+        else if (ev.t === 'imageKey') {
+          if (pictures.setKey(ev.key)) agingSince.current ||= Date.now();
+        }
         else if (ev.t === 'error' && ev.code === 'left') {
           // This person left the workspace they were in: forget it, so a reconnect opens Home, not that workspace.
           target.current = 'home';
@@ -297,14 +362,26 @@ export function useRelay(session: Session | null) {
           authenticate(ws);
         } else {
           if (ev.t === 'init') {
+            agingSince.current = 0;
             target.current = ev.snapshot.workspace.id;
             saveWorkspace(ev.snapshot.workspace.id);
+            dropWorkspaceLink(sessionStorage);
+            setOnline(true);
+          }
+          if (ev.t === 'init' || ev.t === 'home') {
+            const here = ev.t === 'init' ? ev.snapshot.workspace.id : null;
+            if (here) place.current = here;
+            for (const again of outbox.again(here)) ws.send(JSON.stringify(again));
+            if (here) sendParked((parked) => ws.send(JSON.stringify(outbox.pack(parked, here))));
           }
           dispatch({ ev });
         }
       };
       ws.onclose = () => {
+        // A socket this effect has already replaced says nothing about the new one.
+        if (wsRef.current !== ws) return;
         setConnected(false);
+        setOnline(false);
         if (closed) return;
         retry += 1;
         timer = setTimeout(connect, Math.min(1000 * 2 ** retry, 10_000));
@@ -320,23 +397,62 @@ export function useRelay(session: Session | null) {
       retry = 0;
       connect();
     };
+    // The browser knows the network is gone long before the socket does. Stop sending into the void at once.
+    const dropped = () => {
+      setConnected(false);
+      setOnline(false);
+      wsRef.current?.close();
+    };
+    // What was lost on the way waits in this tab only: let the browser ask before closing it.
+    const warn = (e: BeforeUnloadEvent) => { if (outbox.size && wsRef.current?.readyState !== WebSocket.OPEN) e.preventDefault(); };
+    window.addEventListener('beforeunload', warn);
+    window.addEventListener('offline', dropped);
     window.addEventListener('online', retryNow);
     document.addEventListener('visibilitychange', retryNow);
-    const sweep = setInterval(() => dispatch({ expireTyping: Date.now() }), 1000);
+    const sweep = setInterval(() => {
+      dispatch({ expireTyping: Date.now() });
+      // Older messages that were loaded go away with this, so rather while nobody is looking.
+      const since = agingSince.current;
+      if (since && place.current && wsRef.current?.readyState === WebSocket.OPEN && (document.hidden || Date.now() - since > FRESH_COPY_MS)) {
+        agingSince.current = 0;
+        wsRef.current.send(JSON.stringify({ t: 'refresh' } satisfies ClientEvent));
+      }
+    }, 1000);
     return () => {
       closed = true;
+      setConnected(false);
+      setOnline(false);
+      window.removeEventListener('beforeunload', warn);
+      window.removeEventListener('offline', dropped);
       window.removeEventListener('online', retryNow);
       document.removeEventListener('visibilitychange', retryNow);
       clearTimeout(timer);
       clearInterval(sweep);
       wsRef.current?.close();
     };
-  }, [session?.token, session?.invite]);
+  }, [who, session?.invite]);
+
+  // Turned away with the old token (it ran out, or the email was not confirmed yet): try the new one. Otherwise
+  // the server only needs to know that the sign-in goes on; it closes the connection when the old token ends.
+  const refused = !!state.authError;
+  const token = session?.token;
+  useEffect(() => {
+    const ws = wsRef.current;
+    if (ws && refused) authenticate(ws);
+    else if (ws?.readyState === WebSocket.OPEN && token) ws.send(JSON.stringify({ t: 'renew', token } satisfies ClientEvent));
+    // Supabase stops renewing by itself while the tab is hidden, and a call often goes on there.
+    const ends = token === undefined ? undefined : endOf(token);
+    if (!supabase || ends === undefined) return;
+    const timer = setTimeout(() => void supabase?.auth.getSession().catch(() => undefined), Math.max(0, ends - Date.now() - 60_000));
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
 
   const send = useCallback((ev: ClientEvent) => {
     const ws = wsRef.current;
-    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(ev));
-    else console.warn('socket not open, dropped', ev.t);
+    if (ws?.readyState === WebSocket.OPEN) return ws.send(JSON.stringify(outbox.pack(ev, place.current)));
+    console.warn('socket not open, dropped', ev.t);
+    if (!QUIET.has(ev.t)) dispatch({ notSent: true });
   }, []);
 
   const clearError = useCallback(() => dispatch({ clearError: true }), []);
@@ -358,7 +474,7 @@ export function useRelay(session: Session | null) {
     if (wsRef.current) authenticate(wsRef.current);
   }, []);
 
-  return { snap: state.snap, typing: state.typing, error: state.error, authError: state.authError, analytics: state.analytics, workspaces: state.workspaces, atHome: state.atHome, home: state.home, lastWorkspace: lastWorkspace.current, connected, send, listen, clearError, switchWorkspace, goHome };
+  return { snap: state.snap, typing: state.typing, error: state.error, authError: state.authError, analytics: state.analytics, workspaces: state.workspaces, atHome: state.atHome, home: state.home, lastWorkspace: lastWorkspace.current, connected, online, epoch: state.epoch, send, listen, clearError, switchWorkspace, goHome };
 }
 
 // Read state lives on the server, so it follows the person to every device. The server stamps the

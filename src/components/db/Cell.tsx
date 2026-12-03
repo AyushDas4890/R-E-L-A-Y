@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useRelayCtx } from '../../ctx.ts';
 import type { DatabaseApi } from '../../db-store.ts';
-import { cellValue, formatDateValue, formatNumber, formulaError, optionName, optionOf, titleOf } from '../../dbquery.ts';
+import { cellValue, formatDateValue, formatNumber, formulaError, localDay, optionName, optionOf, titleOf } from '../../dbquery.ts';
 import type { DateValue, DbData, Property, PropType, PropValue, Row, SelectOption } from '../../types.ts';
 import { Popover, usePopover } from '../ui/Popover.tsx';
 
@@ -245,7 +245,7 @@ function DateCell({ value, can, onSave }: { value: PropValue; can: boolean; onSa
           <label className="db-switch"><span>End date</span><input type="checkbox" checked={end} onChange={(e) => { setEnd(e.target.checked); if (!e.target.checked && d) update(d.start); }} /></label>
           <label className="db-switch"><span>Include time</span><input type="checkbox" checked={hasTime} disabled={!d} onChange={(e) => toggleTime(e.target.checked)} /></label>
           <div className="db-row-btns">
-            <button onClick={() => update(new Date().toISOString().slice(0, 10), d?.end)}>Today</button>
+            <button onClick={() => update(localDay(), d?.end)}>Today</button>
             <button onClick={() => { onSave(null); pop.close(); }}>Clear</button>
           </div>
         </Popover>
@@ -323,7 +323,11 @@ function FileCell({ value, can, onSave }: { value: PropValue; can: boolean; onSa
   const pop = usePopover();
   const [url, setUrl] = useState('');
   const urls = Array.isArray(value) ? (value as string[]) : [];
-  const nameOf = (u: string) => decodeURIComponent(u.split('/').pop()?.split('?')[0] || u).slice(0, 40);
+  // A stray % in an address is not valid encoding; then the name is shown as it is.
+  const nameOf = (u: string) => {
+    const last = u.split('/').pop()?.split('?')[0] || u;
+    try { return decodeURIComponent(last).slice(0, 40); } catch { return last.slice(0, 40); }
+  };
   return (
     <>
       <span className={`db-files ${can ? 'editable' : ''}`} onClick={(e) => { e.stopPropagation(); if (can) pop.toggle(e); }} tabIndex={can ? 0 : undefined} role={can ? 'button' : undefined} aria-label={can ? 'Edit files' : undefined}>

@@ -2,13 +2,20 @@
 // are data, never code, so there is no eval and no access to anything but the row they are given.
 //   prop("Price") * 2           if(prop("Done"), "Yes", "No")        prop("Due").dateBetween(now(), "days")
 // A formula that does not parse or fails gives an error value, never an exception.
+import { safeTest } from './safeRegex.ts';
+
 
 // A date is `{ d }`, milliseconds in UTC.
 export type FV = number | string | boolean | null | FV[] | { d: number };
 export interface Env {
   prop: (name: string) => FV;
   now?: () => number;
+  // What the formula may still use. Formulas that read other formulas share one, so nesting them can't
+  // multiply the work; without one, each evaluation gets a fresh budget.
+  budget?: Budget;
 }
+// steps: parts of formulas evaluated. work: roughly, characters and list items handled.
+export interface Budget { steps: number; work: number }
 
 type Tok =
   | { k: 'num'; v: number }
@@ -32,6 +39,11 @@ const fail = (m: string): never => {
 
 const MAX_LEN = 2000;
 const MAX_STEPS = 20_000;
+const MAX_WORK = 1_000_000;
+// The largest text or list a formula may build.
+const MAX_SIZE = 200_000;
+
+export const newBudget = (cells = 1): Budget => ({ steps: MAX_STEPS * cells, work: MAX_WORK * cells });
 
 function tokenize(src: string): Tok[] {
   const out: Tok[] = [];
@@ -322,31 +334,54 @@ function shift(ms: number, n: number, unit: string): number {
   return d.getTime();
 }
 
-type Fn = (a: FV[], env: Env) => FV;
+// How much text and how many items a value holds, its inner lists included. A list can hold the same
+// inner list many times over, so this is the size written out, not the size in memory.
+const sizes = new WeakMap<FV[], number>();
+function sizeOf(v: FV): number {
+  if (typeof v === 'string') return v.length + 1;
+  if (!Array.isArray(v)) return 1;
+  let n = sizes.get(v);
+  if (n === undefined) {
+    n = v.reduce<number>((s, x) => s + sizeOf(x), 1);
+    sizes.set(v, n);
+  }
+  return n;
+}
+const fits = (size: number): void => {
+  if (size > MAX_SIZE) fail('That formula makes too much text');
+};
+// Joins texts, refusing before it builds something huge.
+function joined(parts: string[], sep = ''): string {
+  fits(parts.reduce((n, p) => n + p.length, sep.length * Math.max(0, parts.length - 1)));
+  return parts.join(sep);
+}
+
+type Fn = (a: FV[], env: Env, spend: (work: number) => void) => FV;
 const FUNCS: Record<string, Fn> = {
   not: ([a]) => !truthy(a),
   equal: ([a, b]) => same(a, b),
   unequal: ([a, b]) => !same(a, b),
   empty: ([a]) => a === null || a === '' || (Array.isArray(a) && a.length === 0),
   length: ([a]) => (Array.isArray(a) ? a.length : text(a).length),
-  concat: (a) => a.map(text).join(''),
-  join: ([list, sep]) => (Array.isArray(list) ? list : [list]).map(text).join(sep === undefined ? ', ' : text(sep)),
+  concat: (a) => joined(a.map(text)),
+  join: ([list, sep]) => joined((Array.isArray(list) ? list : [list]).map(text), sep === undefined ? ', ' : text(sep)),
   slice: ([s, from, to]) => {
     if (Array.isArray(s)) return s.slice(num(from), to === undefined ? undefined : num(to));
     return text(s).slice(num(from), to === undefined ? undefined : num(to));
   },
   contains: ([a, b]) => (Array.isArray(a) ? a.some((x) => same(x, b)) : text(a).toLowerCase().includes(text(b).toLowerCase())),
-  replace: ([s, from, to]) => text(s).replace(text(from), text(to)),
-  replaceAll: ([s, from, to]) => text(s).split(text(from)).join(text(to)),
+  // The replacement is plain text: "$&" and the like mean nothing special.
+  replace: ([s, from, to]) => text(s).replace(text(from), () => text(to)),
+  replaceAll: ([s, from, to]) => joined(text(s).split(text(from)), text(to)),
   lower: ([s]) => text(s).toLowerCase(),
   upper: ([s]) => text(s).toUpperCase(),
   trim: ([s]) => text(s).trim(),
-  // A regular expression from a formula is the one place a person can write a slow pattern; cap the subject.
-  test: ([s, re]) => {
+  // A pattern someone wrote runs in everyone else's browser, so it uses the matcher that can't hang.
+  test: ([s, re], _env, spend) => {
     try {
-      return new RegExp(text(re).slice(0, 200)).test(text(s).slice(0, 5000));
-    } catch {
-      return fail('Bad pattern');
+      return safeTest(text(re), text(s).slice(0, 5000), spend);
+    } catch (err) {
+      return err instanceof FormulaError ? fail(err.message) : fail('That pattern isn’t supported');
     }
   },
   format: ([v]) => text(v),
@@ -405,9 +440,30 @@ const FUNCS: Record<string, Fn> = {
   fromTimestamp: ([n]) => ({ d: num(n) }),
   first: ([l]) => (Array.isArray(l) ? l[0] ?? null : l),
   last: ([l]) => (Array.isArray(l) ? l[l.length - 1] ?? null : l),
-  sort: ([l]) => (Array.isArray(l) ? [...l].sort(cmp) : l),
+  sort: ([l], _env, spend) => {
+    if (!Array.isArray(l)) return l;
+    spend(sizeOf(l) * Math.ceil(Math.log2(l.length + 2)));
+    return [...l].sort(cmp);
+  },
   reverse: ([l]) => (Array.isArray(l) ? [...l].reverse() : l),
-  unique: ([l]) => (Array.isArray(l) ? l.filter((x, i) => l.findIndex((y) => same(x, y)) === i) : l),
+  unique: ([l], _env, spend) => {
+    if (!Array.isArray(l)) return l;
+    // Plain values go through a set; only lists and dates need comparing one by one.
+    const seen = new Set<FV>();
+    const odd: FV[] = [];
+    return l.filter((x) => {
+      if (x !== null && typeof x === 'object') {
+        spend(odd.length * sizeOf(x));
+        if (odd.some((y) => same(x, y))) return false;
+        odd.push(x);
+        return true;
+      }
+      const key = x === '' ? null : x;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  },
   at: ([l, i]) => (Array.isArray(l) ? l[num(i)] ?? null : null),
 };
 
@@ -416,16 +472,27 @@ type Scope = Map<string, FV>;
 
 function run(src: string, env: Env): FV {
   const root = parse(src);
-  let steps = 0;
+  const budget = env.budget ?? newBudget();
+  const spend = (work: number): void => {
+    budget.work -= work;
+    if (budget.work < 0) fail('That formula is too complex');
+  };
+  // A value the formula just made: counted, and refused when it is huge.
+  const made = (v: FV): FV => {
+    const size = sizeOf(v);
+    fits(size);
+    spend(size);
+    return v;
+  };
   const go = (n: Node, scope: Scope): FV => {
-    if (++steps > MAX_STEPS) fail('That formula is too complex');
+    if (--budget.steps < 0) fail('That formula is too complex');
     switch (n.n) {
       case 'lit': return n.v;
       case 'id': {
         if (scope.has(n.v)) return scope.get(n.v) ?? null;
         return fail(`Unknown name “${n.v}”`);
       }
-      case 'list': return n.items.map((x) => go(x, scope));
+      case 'list': return made(n.items.map((x) => go(x, scope)));
       case 'cond': return truthy(go(n.c, scope)) ? go(n.a, scope) : go(n.b, scope);
       case 'un': {
         const a = go(n.a, scope);
@@ -442,9 +509,10 @@ function run(src: string, env: Env): FV {
         }
         const a = go(n.a, scope);
         const b = go(n.b, scope);
+        spend(sizeOf(a) + sizeOf(b));
         switch (n.op) {
           case '+':
-            if (typeof a === 'string' || typeof b === 'string') return text(a) + text(b);
+            if (typeof a === 'string' || typeof b === 'string') return made(joined([text(a), text(b)]));
             if (isDate(a) && !isDate(b)) return { d: a.d + num(b) };
             return num(a) + num(b);
           case '-': return isDate(a) && isDate(b) ? a.d - b.d : isDate(a) ? { d: a.d - num(b) } : num(a) - num(b);
@@ -464,7 +532,9 @@ function run(src: string, env: Env): FV {
         const name = n.fn;
         if (name === 'prop') {
           const arg = go(n.args[0] ?? { n: 'lit', v: '' }, scope);
-          return env.prop(text(arg));
+          const value = env.prop(text(arg));
+          spend(sizeOf(value));
+          return value;
         }
         if (name === 'if') {
           if (n.args.length < 2) fail('if() needs a condition and a value');
@@ -494,14 +564,16 @@ function run(src: string, env: Env): FV {
             inner.set('index', i);
             return go(body, inner);
           };
-          if (name === 'map') return list.map(each);
+          if (name === 'map') return made(list.map(each));
           if (name === 'filter') return list.filter((x, i) => truthy(each(x, i)));
           if (name === 'some') return list.some((x, i) => truthy(each(x, i)));
           return list.every((x, i) => truthy(each(x, i)));
         }
         const fn = Object.hasOwn(FUNCS, name) ? FUNCS[name] : undefined;
         if (!fn) return fail(`Unknown function “${name}”`);
-        return fn(n.args.map((a) => go(a, scope)), env);
+        const args = n.args.map((a) => go(a, scope));
+        spend(args.reduce<number>((s, a) => s + sizeOf(a), 1));
+        return made(fn(args, env, spend));
       }
     }
   };

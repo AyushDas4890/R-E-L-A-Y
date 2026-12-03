@@ -1,6 +1,7 @@
 // The list-like layouts of a database: table, board, list, gallery and feed.
 import { useState, type ReactNode } from 'react';
 import type { DatabaseApi } from '../../db-store.ts';
+import { pictures } from '../../pictures.ts';
 import { CALC_CHOICES, aggregate, asText, cellValue, formatNumber, groupRows, matchRule, titleOf, type Group } from '../../dbquery.ts';
 import type { DbData, Property, PropValue, Row, View } from '../../types.ts';
 import { Popover, usePopover } from '../ui/Popover.tsx';
@@ -162,7 +163,7 @@ function Footer({ api, db, view, rows, props, cols, patch }: ViewProps & { props
 function Card({ api, db, view, row, onOpen, children, draggable, onDragStart, onDragEnd }: { api: DatabaseApi; db: DbData; view: View; row: Row; onOpen: () => void; children?: ReactNode; draggable?: boolean; onDragStart?: () => void; onDragEnd?: () => void }) {
   const props = shownProps(db, view);
   const cover = view.cardCover?.startsWith('prop:') ? cellValue(db, row, db.props.find((p) => p.id === view.cardCover!.slice(5)) ?? db.props[0], api.ctx) : null;
-  const img = Array.isArray(cover) ? (cover as string[]).find((u) => /^https:\/\//i.test(u)) : undefined;
+  const img = pictures.src(Array.isArray(cover) ? (cover as string[]).find((u) => /^https:\/\//i.test(u)) : undefined);
   return (
     <div className={`db-card size-${view.cardSize ?? 'medium'} ${tintOf(api, db, view, row)}`} draggable={draggable} onDragStart={onDragStart} onDragEnd={onDragEnd}>
       <button className="db-card-main" onClick={onOpen}>

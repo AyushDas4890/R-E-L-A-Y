@@ -14,3 +14,6 @@
 /* Workspace rows can be dragged into a new order. */
 .hs-ws[draggable="true"] { cursor: grab; }
 .hs-ws.dnd-over { outline-offset: -2px; }
+/* Without a colour of its own the logo is black, also on a dark theme. */
+.hs .rl-mark path { fill: var(--color-text-primary, currentColor); }
+.hs .rl-spark { display: none; }

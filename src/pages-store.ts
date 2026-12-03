@@ -8,6 +8,8 @@ import { useRelayCtx } from './ctx.ts';
 import { applyApplied, applyOps, type PageBody } from '../server/pages.ts';
 import { emptyBlock, newBlockId } from './editor.ts';
 import { History } from './undo.ts';
+import { outbox } from './outbox.ts';
+import { park, rebase } from './unsent.ts';
 import type { Block, BlockOp, BlockPatch, PageComment, Suggestion, PageLevel, PageMeta } from './types.ts';
 
 export type DocState = 'loading' | 'ready' | 'denied';
@@ -44,7 +46,7 @@ export function locateBlock(blocks: Block[], id: string, parent: Block | null = 
 }
 
 export function usePageDoc(id: string | null) {
-  const { send, listen, snap } = useRelayCtx();
+  const { send, listen, snap, online, epoch } = useRelayCtx();
   const me = snap.me;
   const [state, setState] = useState<DocState>('loading');
   const [meta, setMeta] = useState<PageMeta | null>(null);
@@ -59,16 +61,21 @@ export function usePageDoc(id: string | null) {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const openId = useRef<string | null>(null);
   const hist = useRef(new History());
+  // Edits wait here while the connection is down, and until the fresh copy of the page has arrived after it.
+  const live = useRef(online);
+  live.current = online;
+  const syncing = useRef(false);
 
   const flush = useCallback(() => {
     clearTimeout(timer.current);
     const pid = openId.current;
-    if (!pid) return;
+    if (!pid || !live.current || syncing.current) return;
     while (queue.current.length) send({ t: 'blockOps', id: pid, ops: queue.current.splice(0, 100) });
   }, [send]);
 
   useEffect(() => {
     openId.current = id;
+    syncing.current = false;
     body.current = null;
     queue.current = [];
     hist.current = new History();
@@ -79,10 +86,25 @@ export function usePageDoc(id: string | null) {
     setComments([]);
     setSuggestions([]);
     if (!id) return;
+    outbox.hold(id);
     send({ t: 'pageGet', id });
     const off = listen((ev) => {
       if (ev.t === 'pageBody' && ev.id === id) {
         body.current = { id, version: ev.version, blocks: ev.blocks };
+        syncing.current = false;
+        // Edits lost with the last connection come first, then what was typed since.
+        const lost = outbox.takeEdits(id);
+        if (lost.length) {
+          const since = queue.current;
+          queue.current = [];
+          for (const op of [...lost, ...since]) enqueue(queue.current, op);
+        }
+        if (queue.current.length) {
+          const mine = rebase(body.current, queue.current, (b) => emptyBlock(b.type, { text: b.text }));
+          queue.current = mine.ops;
+          if (mine.clashed) setNotice('Someone else edited the same line. Their version is kept; yours is the line below it.');
+          flush();
+        }
         setMeta(ev.page);
         setLevel(ev.level);
         setComments(ev.comments ?? []);
@@ -135,11 +157,36 @@ export function usePageDoc(id: string | null) {
     return () => {
       off();
       clearTimeout(timer.current);
-      while (queue.current.length) send({ t: 'blockOps', id, ops: queue.current.splice(0, 100) });
+      outbox.release(id);
+      const keep = syncing.current || undefined;
+      const left = [...outbox.takeEdits(id), ...queue.current.splice(0)];
+      if (!live.current) park(id, left);
+      else while (left.length) send({ t: 'blockOps', id, ops: left.splice(0, 100), keep });
       send({ t: 'pageClose', id });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
+
+  // The server forgot this tab when the connection dropped: open the page again to hear about changes.
+  const loaded = useRef(epoch);
+  useEffect(() => {
+    if (loaded.current === epoch) return;
+    loaded.current = epoch;
+    if (!id) return;
+    syncing.current = true;
+    send({ t: 'pageGet', id });
+  }, [epoch, id, send]);
+
+  // Closing the tab would lose edits that are still waiting for the connection: let the browser ask first.
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => {
+      if (!queue.current.length) return;
+      flush();
+      if (queue.current.length) e.preventDefault();
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [flush]);
 
   // Apply edits to my copy now, queue them for the server.
   function edit(ops: BlockOp[], remember = true): void {

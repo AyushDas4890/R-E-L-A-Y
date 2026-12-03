@@ -1,6 +1,6 @@
 // The controls above a database view: filter, sort, group, properties, layout, search.
 import { useState } from 'react';
-import { opsFor } from '../../dbquery.ts';
+import { localDay, opsFor } from '../../dbquery.ts';
 import type { DbData, FilterGroup, FilterRule, Property, PropValue, SortRule, View, ViewLayout } from '../../types.ts';
 import { Popover, usePopover } from '../ui/Popover.tsx';
 import { PropIcon, TYPE_LABEL } from './Cell.tsx';
@@ -44,7 +44,7 @@ function FilterValue({ prop, value, onChange }: { prop: Property; value: PropVal
     const rel = value === 'today' || value === 'tomorrow' || value === 'yesterday' ? value : 'date';
     return (
       <span className="db-date-filter">
-        <select aria-label="When" value={rel} onChange={(e) => onChange(e.target.value === 'date' ? new Date().toISOString().slice(0, 10) : e.target.value)}>
+        <select aria-label="When" value={rel} onChange={(e) => onChange(e.target.value === 'date' ? localDay() : e.target.value)}>
           <option value="today">Today</option><option value="tomorrow">Tomorrow</option><option value="yesterday">Yesterday</option><option value="date">Exact date</option>
         </select>
         {rel === 'date' && <input type="date" aria-label="Date" value={typeof value === 'string' ? value.slice(0, 10) : ''} onChange={(e) => onChange(e.target.value)} />}

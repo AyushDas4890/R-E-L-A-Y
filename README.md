@@ -198,19 +198,21 @@ Not built because they need external services: Slack Connect, SSO and SCIM, EKM,
 </div>
 
 <details>
-<summary><b>Huddles: voice and screen share</b></summary>
+<summary><b>Huddles: voice, video and screen share</b></summary>
 <br>
 
-Huddle audio and screen sharing run peer to peer over WebRTC. Every browser in a huddle connects directly to every other one (a mesh), and the Relay server only relays the connection setup (offers, answers, ICE candidates) between tabs in the same huddle. Media never passes through the server. A mesh suits small teams, so a huddle holds up to 6 people (`MAX_HUDDLE` in `src/types.ts`): each person uploads their mic and screen once per other person, so bandwidth and CPU grow with every extra participant.
+Huddle voice, camera video and screen sharing (with sound, when you tick “share audio” in the browser’s picker) run peer to peer over WebRTC. Every browser in a huddle connects directly to every other one (a mesh), and the Relay server only relays the connection setup (offers, answers, ICE candidates) between tabs in the same huddle. Media never passes through the server. A mesh suits small teams, so a huddle holds up to 6 people (`MAX_HUDDLE` in `src/types.ts`): each person uploads their mic, camera and screen once per other person, so bandwidth and CPU grow with every extra participant.
 
-Browsers find each other with Google's public STUN servers. That works on most home networks, but strict NATs and firewalls (some office, campus and mobile networks) block direct connections, and then the huddle shows people stuck on "connecting". Fix that with a TURN relay (for example coturn, or a hosted one such as Cloudflare Calls, Twilio or Metered) and set these in the UI build:
+Browsers find each other with public STUN servers. That works on the same network and on many home networks, but strict networks (most mobile data, many office and campus networks) block direct connections. Those calls need a TURN relay, and Relay has none until you set one up; the huddle then says it can't reach the other person. Set one of these **on the server** (for example in Render, under Environment):
 
-- `VITE_TURN_URL`: one or more comma-separated URLs, e.g. `turn:turn.example.com:3478,turns:turn.example.com:5349`
-- `VITE_TURN_USERNAME` and `VITE_TURN_CREDENTIAL`
+- Cloudflare (has a free allowance): create a TURN key under Realtime in the Cloudflare dashboard, then set `CLOUDFLARE_TURN_KEY_ID` and `CLOUDFLARE_TURN_API_TOKEN`. Every tab in a huddle gets a password of its own. The server ends it when the tab leaves, and it expires after 4 hours in any case (a longer call gets a new one).
+- Your own (for example coturn): `TURN_URLS` (comma-separated, e.g. `turn:turn.example.com:3478,turns:turn.example.com:5349`) and `TURN_SECRET`, the same value as coturn's `static-auth-secret` (with `use-auth-secret`). Every tab gets a password that expires after 4 hours. A relay that can't do that takes `TURN_USERNAME` and `TURN_CREDENTIAL` instead, but then everyone who was ever in a huddle keeps a working password.
 
-They are baked into the UI bundle, so anyone using the app can read them. Use a TURN service with short-lived or usage-capped credentials. For bigger calls (more than about 6 people), the next step is an SFU such as LiveKit, where each browser uploads once and the server forwards the media.
+Only people who join a huddle get the relay details. (`VITE_TURN_URL`, `VITE_TURN_USERNAME` and `VITE_TURN_CREDENTIAL` in the UI build still work, but anyone can read them in the bundle.)
 
-In the console, `await relayHuddle.stats()` shows the bytes and frames sent and received per peer.
+One account can be in a huddle once: joining from a second tab or device moves you there. To try a call by yourself, use two accounts. For bigger calls (more than about 6 people), the next step is an SFU such as LiveKit, where each browser uploads once and the server forwards the media.
+
+In the console, `await relayHuddle.stats()` shows the bytes and frames sent and received per peer, and the `path` (`relay` when a TURN relay is in use).
 </details>
 
 <details>
@@ -220,6 +222,9 @@ In the console, `await relayHuddle.stats()` shows the bytes and frames sent and 
 - Sign-in is verified on every socket with Supabase, and only confirmed email addresses are accepted. The state table has row-level security on and is only reachable with the server's service key.
 - Every event is checked against channel visibility, posting policy, roles and information barriers on the server.
 - Attachments are accepted only as inline uploads; link previews refuse private, loopback and link-local addresses, including on redirects and DNS answers.
+- Uploads live in a private storage bucket. People get links that work for 6 to 12 hours, and fresh ones whenever they open Relay. The file links inside a data export or a Markdown export end in the same way, so download files you want to keep. A storage address that someone pasted into message text or saved on Home is never renewed.
+- Pictures from other websites (on pages, covers, link previews and profiles) are fetched by the server, so those sites don't see who is reading. The app's content policy refuses every other way of loading them. This uses the server's bandwidth: up to 8 MB per picture.
+- Invites end after 7 days. A connection ends with the sign-in it was opened with; open tabs renew it by themselves.
 - Each socket is rate limited, dead sockets are dropped by a heartbeat, and pending writes are flushed when the host restarts the server.
 - Without Supabase, identity is a local account (or just a name) stored on the server, so run that mode only behind a trusted network. With `NODE_ENV=production` the server refuses name-only sign-in unless `RELAY_ALLOW_DEV_AUTH=1` is set. With dev auth on, emails are unproven, so anyone could register the owner email first; never enable it on a public deployment.
 </details>
@@ -266,6 +271,7 @@ Server environment variables:
 | `RELAY_ALLOW_DEV_AUTH` | Set to `1` to allow offline dev sign-in in production. Not recommended. With dev auth on, emails are unproven, so anyone could register the owner email first; never enable it on a public deployment. |
 | `RELAY_APP_URL` | The UI's public address, used in notification emails. |
 | `RELAY_EMAIL_PROVIDER`, `RESEND_API_KEY`, `RELAY_EMAIL_FROM` | Notification email, see [docs/email-notifications.md](docs/email-notifications.md). |
+| `RELAY_PUBLIC_URL` | The server's own public address, such as `https://relay.example.com`, for links to uploads and pictures. Render sets its own (`RENDER_EXTERNAL_URL`), so there you only need this with a custom domain. Without either, uploads stay under their storage address and the bucket has to stay public. |
 | `PORT`, `DATA_DIR` | Listen port (default 8787) and where file state is stored. |
 
 UI variables: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_WS_URL`. Who may join (allowed email domains, default role and channels, invite-only) is set in the Admin console under Invites → Sign-up policy.

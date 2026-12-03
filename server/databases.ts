@@ -275,11 +275,16 @@ function buildProp(raw: Record<string, unknown>, newId: NewId, existing?: Proper
   if (type === 'relation') {
     const r = isObj(raw.relation) ? raw.relation : existing?.relation;
     if (!r || typeof r.dbId !== 'string' || r.dbId.length > 64) return null;
-    prop.relation = { dbId: r.dbId, ...(typeof r.twoWay === 'string' ? { twoWay: r.twoWay } : {}) };
+    // Edits to a two-way relation are written into the other database, so its other end is never taken from
+    // the client: an existing link stays while it points at the same database, and 'create' asks for a new one.
+    const had = existing?.relation?.dbId === r.dbId ? existing.relation.twoWay : undefined;
+    const twoWay = had ?? (r.twoWay === 'create' ? 'create' : undefined);
+    prop.relation = { dbId: r.dbId, ...(twoWay ? { twoWay } : {}) };
   }
   if (type === 'rollup') {
     const r = isObj(raw.rollup) ? raw.rollup : existing?.rollup;
     if (!r || typeof r.relation !== 'string' || typeof r.prop !== 'string' || typeof r.fn !== 'string' || !ROLLUPS.has(r.fn)) return null;
+    if (r.relation.length > 64 || r.prop.length > 64) return null;
     prop.rollup = { relation: r.relation, prop: r.prop, fn: r.fn as RollupFn };
   }
   return prop;
@@ -305,7 +310,7 @@ export function cleanFilter(raw: unknown, props: Property[], depth = 0, budget =
       if (typeof v === 'string') rule.value = v.slice(0, 500);
       else if (typeof v === 'number' && Number.isFinite(v)) rule.value = v;
       else if (typeof v === 'boolean') rule.value = v;
-      else if (Array.isArray(v) && v.every((x) => typeof x === 'string')) rule.value = (v as string[]).slice(0, 50);
+      else if (Array.isArray(v) && v.every((x) => typeof x === 'string')) rule.value = (v as string[]).slice(0, 50).map((x) => x.slice(0, 100));
       else if (isObj(v) && typeof v.start === 'string') rule.value = { start: v.start.slice(0, 16) };
     }
     out.items.push(rule);
@@ -352,7 +357,7 @@ export function patchView(view: View, raw: unknown, props: Property[]): View {
     v.colors = raw.colors
       .filter((c): c is Record<string, unknown> => isObj(c) && hasProp(props, c.prop) && typeof c.op === 'string' && FILTER_OPS.has(c.op) && typeof c.color === 'string' && COLOR.test(c.color))
       .slice(0, 10)
-      .map((c) => ({ prop: c.prop as string, op: c.op as FilterOp, ...(c.value !== undefined && (typeof c.value === 'string' || typeof c.value === 'number') ? { value: c.value } : {}), color: c.color as string }));
+      .map((c) => ({ prop: c.prop as string, op: c.op as FilterOp, ...(c.value !== undefined && (typeof c.value === 'string' || typeof c.value === 'number') ? { value: typeof c.value === 'string' ? c.value.slice(0, 500) : c.value } : {}), color: c.color as string }));
   }
   if (isObj(raw.chart)) {
     const c = raw.chart;

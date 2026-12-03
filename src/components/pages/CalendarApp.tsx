@@ -2,6 +2,7 @@
 // Events are database rows, so adding, moving, editing and deleting here are the same row events the
 // database views use, and the server checks the person may edit each row.
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { localDay } from '../../dbquery.ts';
 import { useRelayCtx } from '../../ctx.ts';
 import { addDay, buildSpan, clock, daysBetween, hasTime, lanes, minutesOf, moveToDay, moveToTime, spanOf, stepAnchor, viewDays, type SpanInput } from '../../calendarMath.ts';
 import type { CalendarDb, CalendarItem, DateValue } from '../../types.ts';
@@ -13,7 +14,7 @@ type View = 'month' | 'week' | 'day';
 const keyOf = (it: CalendarItem) => `${it.dbId}.${it.rowId}.${it.propId}`;
 const valueOf = (it: CalendarItem): DateValue => (it.end ? { start: it.start, end: it.end } : { start: it.start });
 const long = (d: string, o: Intl.DateTimeFormatOptions) => new Date(`${d}T00:00:00Z`).toLocaleDateString(undefined, { ...o, timeZone: 'UTC' });
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => localDay();
 
 interface Draft { item?: CalendarItem; dbId: string; title: string; f: SpanInput; error: string }
 

@@ -24,3 +24,8 @@ services:
         sync: false
       - key: RELAY_OWNER_EMAIL
         sync: false
+      # Relay for huddles between strict networks (see "Huddles" in README.md).
+      - key: CLOUDFLARE_TURN_KEY_ID
+        sync: false
+      - key: CLOUDFLARE_TURN_API_TOKEN
+        sync: false

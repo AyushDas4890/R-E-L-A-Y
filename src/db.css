@@ -11,6 +11,7 @@
 .db-search { width: 100%; box-sizing: border-box; margin-bottom: 6px; font: inherit; font-size: 14px; color: var(--text); background: transparent; border: 0; border-bottom: 1px solid var(--line); padding: 6px 4px; outline: none; }
 .db-options { max-height: 260px; overflow-y: auto; }
 .db-opt { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px; text-align: left; padding: 5px 8px; border-radius: 5px; font-size: 14px; }
+.db-opt.with-icon { justify-content: flex-start; }
 .db-opt:hover, .db-opt.on { background: var(--hover, rgba(127, 127, 127, .14)); }
 .db-opt.danger, .db-add.danger, .db-modal button.danger, .popover button.danger { color: var(--danger, #e03e3e); }
 .db-opt.clear { color: var(--muted); }
@@ -22,9 +23,11 @@
 .db-add:hover { background: var(--hover, rgba(127, 127, 127, .14)); color: var(--text); }
 .db-row-btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 .db-row-btns button, .db-modal-body > div > button, .db-list-item button, .db-file { padding: 5px 10px; border-radius: 6px; border: 1px solid var(--line); font-size: 13px; cursor: pointer; }
+:where(button).primary { padding: 6px 12px; border-radius: 8px; }
 .db-row-btns button.primary, button.primary { background: var(--accent); color: var(--on-accent, #fff); border-color: transparent; }
 .db-row-btns button:disabled, button.primary:disabled { opacity: .5; cursor: default; }
 .db-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 5px 8px; font-size: 14px; }
+.db-switch input[type='checkbox'] { width: auto; flex: none; }
 .db-switch.inline { padding: 0; display: inline-flex; }
 .db-check-row { display: flex; align-items: center; gap: 6px; font-size: 14px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }

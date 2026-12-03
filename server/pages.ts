@@ -106,6 +106,14 @@ export function levelFor(pages: Pages, page: Page, who: Who | undefined, spaces?
   return LEVELS[best];
 }
 
+// The parent as this person may know it. A page can be shared with someone who can't see what it sits in; they
+// only learn that there is something above it.
+export const HIDDEN = 'hidden';
+export function parentFor(pages: Pages, page: Page, who: Who | undefined, spaces?: Spaces): string | null {
+  const parent = page.parentId === null ? undefined : getPage(pages, page.parentId);
+  return parent && levelFor(pages, parent, who, spaces) === 'none' ? HIDDEN : page.parentId;
+}
+
 // What the sidebar shows for one page, or null when this person may not see it. Pages under a
 // trashed page are hidden; the trashed page itself shows (flagged) so it can be restored.
 export function nodeFor(pages: Pages, page: Page, who: Who | undefined, spaces?: Spaces): PageNode | null {
@@ -115,7 +123,7 @@ export function nodeFor(pages: Pages, page: Page, who: Who | undefined, spaces?:
   if (up.slice(1).some((p) => p.trashedAt !== undefined)) return null;
   const node: PageNode = {
     id: page.id,
-    parentId: page.parentId,
+    parentId: parentFor(pages, page, who, spaces),
     teamspaceId: page.teamspaceId,
     title: page.title,
     icon: page.icon,
@@ -196,19 +204,28 @@ export function orderAfter(pages: Pages, parentId: string | null, teamspaceId: s
   return i === list.length - 1 ? list[i].order + 1 : (list[i].order + list[i + 1].order) / 2;
 }
 
+// May this person add top-level pages to a teamspace? Members and owners do; admins may in any that is not private.
+export function spaceAllows(spaces: Spaces, id: string, who: Who): boolean {
+  const space = Object.hasOwn(spaces, id) ? spaces[id] : undefined;
+  if (!space) return false;
+  return Object.hasOwn(space.members, who.id) || (space.kind !== 'private' && (who.role === 'owner' || who.role === 'admin'));
+}
+
 export interface NewPage { parentId: string | null; shared: boolean; teamspaceId?: string; title?: unknown; icon?: unknown; kind?: 'page' | 'database'; source?: unknown }
 
-// Builds a page, or returns a reason it can't be made. `who` must be allowed to create where asked.
-export function newPage(pages: Pages, input: NewPage, who: Who, id: string, now: number): Page | string {
+// Builds a page, or returns a reason it can't be made. `who` must be allowed to create where asked, and only
+// `spaces` can tell that for anything inside a teamspace.
+export function newPage(pages: Pages, input: NewPage, who: Who, id: string, now: number, spaces: Spaces = {}): Page | string {
   if (Object.keys(pages).length >= MAX_PAGES) return 'This workspace has reached its page limit.';
   let teamspaceId: string | null = null;
   if (input.parentId !== null) {
     const parent = getPage(pages, input.parentId);
-    if (!parent || !atLeast(levelFor(pages, parent, who), 'edit') || parent.locked) return 'You can’t add pages there.';
+    if (!parent || !atLeast(levelFor(pages, parent, who, spaces), 'edit') || parent.locked || isTrashed(pages, parent)) return 'You can’t add pages there.';
     if (chain(pages, parent).length >= 30) return 'Pages can be nested up to 30 levels.';
   } else {
     if (who.role === 'guest') return 'Guests can’t create top-level pages.';
     teamspaceId = input.teamspaceId ?? (input.shared ? GENERAL : null);
+    if (teamspaceId !== null && teamspaceId !== GENERAL && !spaceAllows(spaces, teamspaceId, who)) return 'You can’t add pages to that teamspace.';
   }
   return {
     id,
@@ -450,6 +467,24 @@ export function applyOps(body: PageBody, ops: BlockOp[], maxBlocks = MAX_BLOCKS)
   }
   if (res.applied.length) body.version += 1;
   return res;
+}
+
+// For edits made while out of touch. A line someone else changed meanwhile keeps their text, and mine becomes a
+// new line below it. Nothing anyone typed is lost.
+export function applyKeeping(body: PageBody, ops: BlockOp[], copyOf: (block: Block) => Block): OpResult & { clashed: boolean } {
+  const all = { applied: [] as BlockOp[], conflicts: [] as Block[], rejected: 0, clashed: false };
+  for (const op of ops) {
+    const res = applyOps(body, [op]);
+    all.applied.push(...res.applied);
+    all.rejected += res.rejected;
+    const theirs = res.conflicts[0];
+    const mine = theirs && op.op === 'update' ? cleanPatch(op.patch)?.text : undefined;
+    if (!mine || JSON.stringify(mine) === JSON.stringify(theirs.text)) continue;
+    const parent = locate(body.blocks, theirs.id)?.parent?.id ?? null;
+    all.applied.push(...applyOps(body, [{ op: 'insert', parent, after: theirs.id, block: copyOf({ ...theirs, text: mine }) }]).applied);
+    all.clashed = true;
+  }
+  return all;
 }
 
 // Applies an op the server already checked and broadcast (a browser replays these on its copy).

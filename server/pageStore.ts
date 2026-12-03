@@ -37,7 +37,7 @@ export const emptyBody = (id: string): PageBody => ({ id, version: 0, blocks: []
 
 // Page ids are made by the server (uuids). Anything else never reaches a file name or a row id.
 // A row's page id is `<database id>.<row id>`; each part is a plain id, so nothing reaches a path.
-const SAFE_ID = /^[A-Za-z0-9-]{1,64}(.[A-Za-z0-9-]{1,64})?$/;
+const SAFE_ID = /^[A-Za-z0-9-]{1,64}(\.[A-Za-z0-9-]{1,64})?$/;
 const safe = (id: string): string => {
   if (!SAFE_ID.test(id)) throw new Error('bad page id');
   return id;

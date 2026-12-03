@@ -1,13 +1,18 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ClipboardEvent } from 'react';
 import type { FileAttachment } from '../types.ts';
 import { useRelayCtx } from '../ctx.ts';
 import { EMOJI } from '../format.tsx';
 import { Icon } from './Icon.tsx';
 import { useFileDrop } from '../dnd.ts';
+import { readDraft, saveDraft } from '../unsent.ts';
 import '../dnd.css';
 
 const MAX_FILE = 4 * 1024 * 1024;
+// All files of one message travel together, and the server drops a connection that sends more than 12 MB at once.
+const MAX_TOTAL = 8 * 1024 * 1024;
+// The server cuts longer messages.
+const MAX_TEXT = 8000;
 
 function readBlob(blob: Blob, name: string): Promise<FileAttachment> {
   return readFile(new File([blob], name, { type: blob.type }));
@@ -31,11 +36,14 @@ export function Composer({
   channelId: string;
   threadId?: string;
   placeholder: string;
-  onSchedule?: (text: string) => void;
+  // Opens the time picker. `done` empties the composer, and runs only once the message is scheduled.
+  onSchedule?: (text: string, done: () => void) => void;
 }) {
-  const { snap, send } = useRelayCtx();
-  const [text, setText] = useState('');
-  const [files, setFiles] = useState<FileAttachment[]>([]);
+  const { snap, send, online } = useRelayCtx();
+  // Each channel and thread has its own draft, so text meant for one is never sent to another.
+  const [text, setText] = useState(() => readDraft(channelId, threadId).text);
+  const [files, setFiles] = useState<FileAttachment[]>(() => readDraft(channelId, threadId).files);
+  useEffect(() => saveDraft(channelId, threadId, { text, files }), [channelId, threadId, text, files]);
   const [picker, setPicker] = useState(false);
   const [fileError, setFileError] = useState('');
   const [recording, setRecording] = useState<null | 'audio' | 'screen'>(null);
@@ -88,8 +96,18 @@ export function Composer({
     setRecording(kind);
   };
 
+  // Why the text can't go out right now, or an empty string.
+  const problem = () => {
+    if (!online) return 'Relay is reconnecting. Your message stays here; send it again in a moment.';
+    if (text.length > MAX_TEXT) return `Messages can have up to ${MAX_TEXT.toLocaleString()} characters. This one has ${text.length.toLocaleString()}.`;
+    return '';
+  };
+
   const submit = () => {
     if (!text.trim() && files.length === 0) return;
+    const why = problem();
+    setFileError(why);
+    if (why) return;
     send({ t: 'send', channelId, text, threadId, files: files.length ? files : undefined });
     setText('');
     setFiles([]);
@@ -116,11 +134,17 @@ export function Composer({
     if (!list) return;
     setFileError('');
     const accepted: FileAttachment[] = [];
+    let total = files.reduce((n, f) => n + f.size, 0);
     for (const f of Array.from(list)) {
       if (f.size > MAX_FILE) {
         setFileError(`${f.name} is over 4 MB`);
         continue;
       }
+      if (total + f.size > MAX_TOTAL) {
+        setFileError('One message can carry 8 MB of files. Send the rest in another one.');
+        continue;
+      }
+      total += f.size;
       accepted.push(await readFile(f));
     }
     setFiles((prev) => [...prev, ...accepted].slice(0, 5));
@@ -136,7 +160,7 @@ export function Composer({
 
   return (
     <div className={`composer ${drop.active ? 'drop-glow' : ''}`} {...drop.props}>
-      {drop.active && <div className="composer-drop" aria-hidden="true">Drop to attach (up to 5 files, 4 MB each)</div>}
+      {drop.active && <div className="composer-drop" aria-hidden="true">Drop to attach (up to 5 files, 4 MB each, 8 MB together)</div>}
       {mentionMatches.length > 0 && (
         <div className="popover mention-pop">
           {mentionMatches.map((x) => (
@@ -204,7 +228,7 @@ export function Composer({
           )}
           <span className="spacer" />
           {onSchedule && (
-            <button className="ghost-btn" disabled={!text.trim()} onClick={() => { onSchedule(text); setText(''); }}>
+            <button className="ghost-btn" disabled={!text.trim()} onClick={() => { const why = problem(); setFileError(why); if (!why) onSchedule(text, () => setText('')); }}>
               <Icon n="clock" /> Schedule
             </button>
           )}

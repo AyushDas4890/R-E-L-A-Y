@@ -5,6 +5,7 @@ import type { Message } from '../types.ts';
 import { useRelayCtx } from '../ctx.ts';
 import { buildRows, type Row } from '../messageRows.ts';
 import { dayLabel, EMOJI, RichText, safeUrl, timeLabel } from '../format.tsx';
+import { pictures } from '../pictures.ts';
 import { isAdmin } from '../premium.ts';
 import { Avatar } from './Avatar.tsx';
 import { Icon } from './Icon.tsx';
@@ -81,7 +82,7 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
               <strong>{m.preview.title}</strong>
               {m.preview.description && <p>{m.preview.description}</p>}
             </div>
-            {safeUrl(m.preview.image) && <img src={safeUrl(m.preview.image)} alt="" loading="lazy" decoding="async" />}
+            {pictures.src(m.preview.image) && <img src={pictures.src(m.preview.image)} alt="" loading="lazy" decoding="async" />}
           </a>
         )}
         {Object.keys(m.reactions).length > 0 && (

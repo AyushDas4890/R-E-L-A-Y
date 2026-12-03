@@ -22,7 +22,8 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 // The editor sends the whole list back. Fold it into the stored one without letting it touch
 // workflows its sender doesn't own: those keep their stored version, and omitting one doesn't delete it.
 // `rejected` counts refused changes; `overrode` counts changes an admin made to other people's workflows.
-export function mergeWorkflows(prev: Workflow[], incoming: Workflow[], actor: Actor, max = 50): { list: Workflow[]; rejected: number; overrode: number } {
+// `visible` says which stored ones the sender was shown: they can't have meant to delete the others.
+export function mergeWorkflows(prev: Workflow[], incoming: Workflow[], actor: Actor, max = 50, visible: (w: Workflow) => boolean = () => true): { list: Workflow[]; rejected: number; overrode: number } {
   const byId = new Map(prev.map((w) => [w.id, w]));
   const seen = new Set<string>();
   const list: Workflow[] = [];
@@ -49,14 +50,22 @@ export function mergeWorkflows(prev: Workflow[], incoming: Workflow[], actor: Ac
   }
   for (const old of prev) {
     if (seen.has(old.id)) continue;
-    if (canEditWorkflow(old, actor)) {
+    if (!visible(old)) {
+      list.push(old);
+    } else if (canEditWorkflow(old, actor)) {
       if (old.createdBy !== actor.id) overrode += 1;
     } else {
       list.push(old);
       rejected += 1;
     }
   }
-  return { list: list.slice(0, max), rejected, overrode };
+  // Over the limit, the sender's new ones go, never somebody else's stored ones.
+  for (let i = list.length - 1; i >= 0 && list.length > max; i--) {
+    if (byId.has(list[i].id)) continue;
+    list.splice(i, 1);
+    rejected += 1;
+  }
+  return { list, rejected, overrode };
 }
 
 export interface ListPatch { id: unknown; patch?: unknown; remove?: unknown }

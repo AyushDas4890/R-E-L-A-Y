@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { User } from '../types.ts';
 import { initials } from '../format.tsx';
+import { pictures } from '../pictures.ts';
 import { Icon } from './Icon.tsx';
 
 // Shows the profile picture from the sign-in provider when there is one; initials otherwise,
@@ -8,7 +9,7 @@ import { Icon } from './Icon.tsx';
 export function Avatar({ user, size = 36, online }: { user?: User; size?: number; online?: boolean }) {
   const name = user?.name ?? '?';
   const [broken, setBroken] = useState(false);
-  const photo = !user?.bot && user?.avatarUrl && !broken ? user.avatarUrl : null;
+  const photo = !user?.bot && !broken ? pictures.src(user?.avatarUrl) : undefined;
   return (
     <span className={`avatar ${photo ? 'has-photo' : ''}`} style={{ width: size, height: size, background: user?.color ?? '#555', fontSize: size * 0.38 }} title={name}>
       {photo ? (

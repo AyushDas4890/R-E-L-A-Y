@@ -10,6 +10,10 @@ export interface RelayCtx {
   openChannel: (id: string) => void;
   analytics: Analytics | null;
   calls: HuddleCalls;
+  // False while the connection is down: typed text is kept until it is back.
+  online: boolean;
+  // Goes up when the workspace was loaded again after a dropped connection.
+  epoch: number;
   // Events for the open page (see PAGE_DOC_EVENTS in store.ts).
   listen: (fn: (ev: ServerEvent) => void) => () => void;
 }

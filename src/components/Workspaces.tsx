@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { ClientEvent, Snapshot, WorkspaceSummary } from '../types.ts';
+import { inviteEnds, inviteWorks } from '../premium.ts';
 import { Modal } from './Modals.tsx';
 import '../apple.css';
 
@@ -19,7 +20,7 @@ export function InviteModal({ snap, send, onClose }: { snap: Snapshot; send: (ev
   const [copied, setCopied] = useState('');
   const inviteOnly = !!snap.settings.inviteOnly;
   const isAdmin = ['owner', 'admin'].includes(snap.users[snap.me]?.role ?? '');
-  const live = (snap.admin?.invites ?? []).filter((i) => !i.revoked);
+  const live = (snap.admin?.invites ?? []).filter((i) => inviteWorks(i, Date.now()));
   const latest = live[live.length - 1];
   const link = inviteOnly ? (latest ? `${location.origin}/?invite=${latest.code}` : '') : `${location.origin}/?ws=${snap.workspace.id}`;
   const copy = () => { void navigator.clipboard?.writeText(link); setCopied(link); };
@@ -29,7 +30,7 @@ export function InviteModal({ snap, send, onClose }: { snap: Snapshot; send: (ev
         <p className="muted">This workspace is invite-only. Ask an owner or admin for an invite link.</p>
       ) : (
         <>
-          <p className="muted">{inviteOnly ? 'Anyone with this link can join after signing in with GitHub or Google.' : 'This workspace is open: anyone who signs in can join from this link.'}</p>
+          <p className="muted">{inviteOnly ? `Anyone with this link can join after signing in${latest ? `, until ${new Date(inviteEnds(latest)).toLocaleDateString()}` : ''}. Links last a week.` : 'This workspace is open: anyone who signs in can join from this link.'}</p>
           {link ? (
             <div className="invite-link">
               <code>{link}</code>

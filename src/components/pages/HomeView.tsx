@@ -3,6 +3,7 @@
 // reflowing Grid, and Upcoming is a List of rows because it is dense, dated data.
 import { Icon } from '../Icon.tsx';
 import { useEffect, useMemo, useState } from 'react';
+import { addDays, localDay } from '../../dbquery.ts';
 import { Layout, LayoutContent } from '@astryxdesign/core/Layout';
 import { VStack } from '@astryxdesign/core/VStack';
 import { HStack } from '@astryxdesign/core/HStack';
@@ -51,8 +52,8 @@ export function HomeView({ onOpen, onNew, onLibrary, onCalendar }: Props) {
   const visited = readRecent().map((id) => byId.get(id)).filter((n): n is PageNode => !!n && !n.trashed).slice(0, 8);
   const edited = [...snap.pages].filter((n) => !n.trashed).sort((a, b) => b.editedAt - a.editedAt).slice(0, 8);
   const favs = snap.pageFavorites.map((id) => byId.get(id)).filter((n): n is PageNode => !!n && !n.trashed);
-  const today = new Date().toISOString().slice(0, 10);
-  const soon = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+  const today = localDay();
+  const soon = addDays(today, 7);
   const upcoming = (feed ?? []).filter((i) => i.start.slice(0, 10) >= today && i.start.slice(0, 10) <= soon).sort((a, b) => a.start.localeCompare(b.start)).slice(0, 6);
 
   const tile = (n: PageNode) => {

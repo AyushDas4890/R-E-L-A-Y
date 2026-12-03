@@ -91,7 +91,11 @@ export function createDbRuntime(core: Core): Handler {
       if (!other || other.kind !== 'database') continue;
       const ob = await core.bodyOf(other.id);
       const rev = ob.db?.props.find((p) => p.id === prop.relation!.twoWay);
-      if (!ob.db || !rev || rev.type !== 'relation') continue;
+      if (!ob.db || !rev || rev.type !== 'relation' || rev.relation?.dbId !== o.page.id) continue;
+      // Relations from a database to itself were once saved without the link back; put it back.
+      if (other.id === o.page.id && !rev.relation.twoWay) rev.relation.twoWay = prop.id;
+      // Both ends must name each other, so an edit here can only reach a property that was linked to this one.
+      if (rev.relation.twoWay !== prop.id) continue;
       const touched: Row[] = [];
       for (const rid of added) {
         const r = rowById(ob.db, rid);
@@ -152,7 +156,7 @@ export function createDbRuntime(core: Core): Handler {
       case 'dbCreate': {
         const parentId = typeof ev.parentId === 'string' ? ev.parentId : null;
         const space = typeof ev.teamspaceId === 'string' && (ev.teamspaceId === GENERAL || Object.hasOwn(index.teamspaces, ev.teamspaceId)) ? ev.teamspaceId : undefined;
-        const made = newPage(index.pages, { parentId, shared: ev.shared === true, teamspaceId: space, title: ev.title ?? 'Untitled database', icon: cleanIcon(ev.icon), kind: 'database', source: ev.source }, who, core.newId(), core.now());
+        const made = newPage(index.pages, { parentId, shared: ev.shared === true, teamspaceId: space, title: ev.title ?? 'Untitled database', icon: cleanIcon(ev.icon), kind: 'database', source: ev.source }, who, core.newId(), core.now(), core.spaces());
         if (typeof made === 'string') {
           core.deps.send(ws, { t: 'error', message: made });
           return true;
@@ -197,7 +201,7 @@ export function createDbRuntime(core: Core): Handler {
         const o = await openDb(ws, userId, ev.id, 'view', { live: false });
         if (!o) return true;
         core.openTabs(o.page.id).add(ws);
-        core.deps.send(ws, { t: 'dbData', id: o.page.id, page: core.metaOf(o.page), level: core.levelOf(o.page, userId), db: o.db, version: o.body.version });
+        core.deps.send(ws, { t: 'dbData', id: o.page.id, page: core.metaOf(o.page, userId), level: core.levelOf(o.page, userId), db: o.db, version: o.body.version });
         return true;
       }
       case 'dbClose': {
@@ -211,28 +215,23 @@ export function createDbRuntime(core: Core): Handler {
           core.deps.send(ws, { t: 'error', message: 'This database is locked.' });
           return true;
         }
-        // A relation must point at a database this person can see.
+        // A relation must point at a database this person can see, whether it is new or being changed.
         const ops: SchemaOp[] = [];
         for (const op of ev.ops) {
-          const rel = (op as { prop?: Partial<Property>; patch?: Partial<Property> }).prop?.relation ?? (op as { patch?: Partial<Property> }).patch?.relation;
-          if (rel) {
+          const o2 = (op ?? {}) as { prop?: Partial<Property>; patch?: Partial<Property> };
+          const bad = [o2.prop?.relation, o2.patch?.relation].some((rel) => {
+            if (!rel) return false;
             const other = getPage(index.pages, rel.dbId);
-            if (!other || other.kind !== 'database' || !atLeast(core.levelOf(other, userId), 'view')) {
-              core.deps.send(ws, { t: 'error', message: 'You can’t relate to that database.' });
-              continue;
-            }
-          }
-          ops.push(op);
+            return !other || other.kind !== 'database' || !atLeast(core.levelOf(other, userId), 'view');
+          });
+          if (bad) core.deps.send(ws, { t: 'error', message: 'You can’t relate to that database.' });
+          else ops.push(op);
         }
-        const before = new Set(o.db.props.map((p) => p.id));
         const res = applySchemaOps(o.db, ops, core.newId);
-        // New two-way relations get a matching property in the other database.
+        // A relation asked to be two-way gets a matching property in the other database. This is the only
+        // place that links the two: the client can ask for 'create', never name a property itself.
         for (const p of o.db.props) {
-          if (before.has(p.id) || p.type !== 'relation' || !p.relation) continue;
-          if (p.relation.twoWay !== 'create') {
-            delete p.relation.twoWay;
-            continue;
-          }
+          if (p.type !== 'relation' || p.relation?.twoWay !== 'create') continue;
           const other = getPage(index.pages, p.relation.dbId);
           const ob: Open | null | undefined = other && (other.id === o.page.id ? o : await openDb(ws, userId, other.id, 'edit'));
           if (!ob) {

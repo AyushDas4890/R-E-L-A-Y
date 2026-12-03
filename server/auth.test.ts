@@ -8,11 +8,11 @@ function clientReturning(result: Awaited<ReturnType<AuthClient['auth']['getUser'
 
 test('verifyToken maps a valid user with metadata', async () => {
   const client = clientReturning({
-    data: { user: { id: 'u1', email: 'a@b.com', user_metadata: { full_name: 'Ada', avatar_url: 'http://x/a.png' } } },
+    data: { user: { id: 'u1', email: 'a@b.com', user_metadata: { full_name: 'Ada', avatar_url: 'https://x/a.png' } } },
     error: null,
   });
   const id = await verifyToken('tok', client);
-  assert.deepEqual(id, { userId: 'u1', name: 'Ada', email: 'a@b.com', avatarUrl: 'http://x/a.png', emailVerified: false });
+  assert.deepEqual(id, { userId: 'u1', name: 'Ada', email: 'a@b.com', avatarUrl: 'https://x/a.png', emailVerified: false });
 });
 
 test('verifyToken falls back to email prefix when name metadata is missing', async () => {

@@ -1,20 +1,30 @@
 // What a database shows: computed values, filters, sorts, groups and footer calculations. Pure, and
-// used only in the browser (the server stores rows; it never evaluates formulas or filters).
-import { dateOf, display, evaluate, type FV } from './formula.ts';
+// used mostly in the browser; the server only evaluates cells when it renders a published database.
+import { dateOf, display, evaluate, newBudget, type Budget, type FV } from './formula.ts';
 import type {
   DateValue, DbData, DbDelta, FilterGroup, FilterRule, Property, PropValue, RollupFn, Row, SelectOption, SortRule, View,
 } from './types.ts';
 
 export interface Ctx {
   now: number;
+  // The reader's own calendar day, for "today" and the like. Without one, the UTC day is used.
+  today?: string;
   // The database behind a relation, if this person may see it.
   related: (dbId: string) => DbData | undefined;
   userName: (id: string) => string;
   depth?: number;
+  // Shared by every formula worked out with this context. Without one, each cell gets its own.
+  budget?: Budget;
 }
 
 const DAY = 86_400_000;
 export const isoDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+// The calendar day where the reader is. East of London the UTC day is still yesterday in the early morning.
+export const localDay = (ms: number = Date.now()): string => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+export const todayFor = (ctx: Ctx): string => ctx.today ?? isoDay(ctx.now);
 export const addDays = (day: string, n: number): string => isoDay(Date.parse(`${day.slice(0, 10)}T00:00:00Z`) + n * DAY);
 // The Sunday that starts the week of `day`.
 export const weekStart = (day: string): string => addDays(day, -new Date(`${day}T00:00:00Z`).getUTCDay());
@@ -60,13 +70,15 @@ export function cellValue(db: DbData, row: Row, prop: Property, ctx: Ctx): PropV
     case 'formula': {
       const depth = ctx.depth ?? 0;
       if (depth > 3) return null;
+      const budget = ctx.budget ?? newBudget();
       const res = evaluate(prop.formula ?? '', {
         now: () => ctx.now,
+        budget,
         prop: (name) => {
           const p = db.props.find((x) => x.name === name);
           if (!p) throw new Error(`Unknown property “${name}”`);
           if (p.id === prop.id) throw new Error('A formula can’t use itself');
-          return toFV(p, cellValue(db, row, p, { ...ctx, depth: depth + 1 }), db);
+          return toFV(p, cellValue(db, row, p, { ...ctx, depth: depth + 1, budget }), db);
         },
       });
       return res.ok ? fromFV(res.value) : null;
@@ -78,12 +90,14 @@ export function cellValue(db: DbData, row: Row, prop: Property, ctx: Ctx): PropV
 
 // Text for a formula error, so the cell can say why it is empty.
 export function formulaError(db: DbData, row: Row, prop: Property, ctx: Ctx): string | null {
+  const budget = ctx.budget ?? newBudget();
   const res = evaluate(prop.formula ?? '', {
     now: () => ctx.now,
+    budget,
     prop: (name) => {
       const p = db.props.find((x) => x.name === name);
       if (!p) throw new Error(`Unknown property “${name}”`);
-      return toFV(p, cellValue(db, row, p, { ...ctx, depth: (ctx.depth ?? 0) + 1 }), db);
+      return toFV(p, cellValue(db, row, p, { ...ctx, depth: (ctx.depth ?? 0) + 1, budget }), db);
     },
   });
   return res.ok ? null : res.error;
@@ -99,7 +113,9 @@ function rollupValue(db: DbData, row: Row, prop: Property, ctx: Ctx): PropValue 
   if (!other || !target) return null;
   const ids = row.props[rel.id];
   const rows = (Array.isArray(ids) ? ids : []).map((id) => other.rows.find((x) => x.id === id && x.trashedAt === undefined)).filter((x): x is Row => !!x);
-  const values = rows.map((x) => cellValue(other, x, target, { ...ctx, depth: (ctx.depth ?? 0) + 1 }));
+  // One rollup may read many formulas, so it gets more to spend, but they all spend the same budget.
+  const budget = ctx.budget ?? newBudget(10);
+  const values = rows.map((x) => cellValue(other, x, target, { ...ctx, depth: (ctx.depth ?? 0) + 1, budget }));
   return aggregate(r.fn, values, target, ctx);
 }
 
@@ -206,7 +222,7 @@ export function matchRule(rule: FilterRule, prop: Property | undefined, value: P
   const { op } = rule;
   if (op === 'empty') return isEmpty(value);
   if (op === 'notEmpty') return !isEmpty(value);
-  const today = isoDay(ctx.now);
+  const today = todayFor(ctx);
   switch (prop.type) {
     case 'number':
     case 'formula':

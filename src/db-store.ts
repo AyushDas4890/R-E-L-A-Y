@@ -2,7 +2,7 @@
 // arrives as deltas (whole changed items) and is merged here; edits go to the server and come back the same way.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useRelayCtx } from './ctx.ts';
-import { applyDelta, type Ctx } from './dbquery.ts';
+import { applyDelta, localDay, type Ctx } from './dbquery.ts';
 import type { DbData, PageLevel, PageMeta, PropValue, SchemaOp, ViewOp } from './types.ts';
 
 export interface OpenDb {
@@ -12,7 +12,7 @@ export interface OpenDb {
 }
 
 export function useDatabase(id: string | null) {
-  const { send, listen, snap } = useRelayCtx();
+  const { send, listen, snap, epoch } = useRelayCtx();
   const [open, setOpen] = useState<OpenDb | null>(null);
   const [denied, setDenied] = useState(false);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
@@ -55,6 +55,15 @@ export function useDatabase(id: string | null) {
     };
   }, [id, send, listen]);
 
+  // The server forgot this tab when the connection dropped: open the databases again to hear about changes.
+  const loaded = useRef(epoch);
+  useEffect(() => {
+    if (loaded.current === epoch) return;
+    loaded.current = epoch;
+    if (!id) return;
+    for (const other of [id, ...asked.current]) send({ t: 'dbGet', id: other });
+  }, [epoch, id, send]);
+
   // Ask for the databases the relation properties point at.
   const db = open?.db;
   useEffect(() => {
@@ -72,6 +81,7 @@ export function useDatabase(id: string | null) {
   const ctx: Ctx = useMemo(
     () => ({
       now: Date.now(),
+      today: localDay(),
       related,
       userName: (uid: string) => snap.users[uid]?.name ?? 'Someone',
     }),

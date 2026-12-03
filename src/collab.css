@@ -64,9 +64,11 @@
 .share-menu .db-tabs { margin-bottom: 8px; }
 .share-add { display: flex; gap: 6px; margin-bottom: 8px; }
 .share-add select:first-child { flex: 1; min-width: 0; }
+.share-add select + select { width: auto; flex: 0 1 40%; min-width: 0; }
 .share-list { list-style: none; margin: 0 0 8px; padding: 0; }
 .share-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 2px; }
 .share-list li > span:first-child { display: grid; }
+.share-list li > select { width: auto; flex: 0 1 auto; max-width: 60%; }
 .share-list small, .share-hint { display: block; color: var(--muted); font-size: 12px; }
 .share-url { width: 100%; box-sizing: border-box; margin: 8px 0; }
 .ts-name { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; text-align: left; }

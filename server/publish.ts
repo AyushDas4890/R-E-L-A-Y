@@ -2,12 +2,17 @@
 // from a page is escaped; only http(s) and mailto links and https images survive; no script is sent.
 import type { Block, DbData, Page, Property, Rich } from '../src/types.ts';
 import { asText, cellValue, type Ctx } from '../src/dbquery.ts';
+import { newBudget } from '../src/formula.ts';
 
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const safeHref = (u: string | undefined): string | null => (u && /^(https?:\/\/|mailto:)[^\s"'<>]{1,2000}$/i.test(u) ? u : null);
 const safeImg = (u: string | undefined): string | null => (u && /^https:\/\/[^\s"'<>]{1,2000}$/i.test(u) ? u : null);
 
 export interface PublishOptions {
+  // The link readers get for a file of ours; any other address stays as it is.
+  file: (url: string) => string;
+  // Where readers get a picture from elsewhere, so that its site doesn't learn who they are.
+  picture: (url: string) => string;
   // The public path of a sub-page that is published too, or null when it is not.
   linkFor: (pageId: string) => string | null;
   titleFor: (pageId: string) => string | null;
@@ -15,7 +20,7 @@ export interface PublishOptions {
   siteName: string;
 }
 
-function rich(spans: Rich[]): string {
+function richText(spans: Rich[], file: (url: string) => string): string {
   return spans.map((r) => {
     let t = esc(r.t);
     if (r.mention?.kind === 'user') t = '@member';
@@ -24,13 +29,14 @@ function rich(spans: Rich[]): string {
     if (r.i) t = `<em>${t}</em>`;
     if (r.u) t = `<u>${t}</u>`;
     if (r.s) t = `<s>${t}</s>`;
-    const href = safeHref(r.link);
+    const href = safeHref(r.link && file(r.link));
     if (href) t = `<a href="${esc(href)}" rel="noopener noreferrer nofollow">${t}</a>`;
     return t;
   }).join('');
 }
 
 function blocks(list: Block[], o: PublishOptions, depth = 0): string {
+  const rich = (spans: Rich[]): string => richText(spans, o.file);
   let html = '';
   for (let i = 0; i < list.length; i++) {
     const b = list[i];
@@ -60,14 +66,15 @@ function blocks(list: Block[], o: PublishOptions, depth = 0): string {
       case 'code': html += `<pre><code>${esc(b.text.map((r) => r.t).join(''))}</code></pre>`; break;
       case 'equation': html += `<p class="eq"><code>${esc(b.text.map((r) => r.t).join(''))}</code></p>`; break;
       case 'image': {
-        const src = safeImg(b.url);
+        const own = b.url && o.file(b.url);
+        const src = own && own !== b.url ? safeHref(own) : safeImg(b.url) && o.picture(b.url!);
         html += src ? `<figure><img src="${esc(src)}" alt="${esc(b.name || '')}" loading="lazy"><figcaption>${rich(b.text)}</figcaption></figure>` : '';
         break;
       }
       case 'bookmark':
       case 'file': {
-        const href = safeHref(b.url);
-        html += href ? `<p><a href="${esc(href)}" rel="noopener noreferrer nofollow">${esc(b.name || b.url || href)}</a></p>` : '';
+        const href = safeHref(b.url && o.file(b.url));
+        html += href ? `<p><a href="${esc(href)}" rel="noopener noreferrer nofollow">${esc(b.name || href)}</a></p>` : '';
         break;
       }
       case 'table': {
@@ -95,7 +102,9 @@ function blocks(list: Block[], o: PublishOptions, depth = 0): string {
 }
 
 function database(db: DbData): string {
-  const ctx: Ctx = { now: Date.now(), related: () => undefined, userName: () => 'member' };
+  // Anyone with the link makes the server do this work, so all the formulas on the page share one budget.
+  // When it runs out, the cells that are left stay empty.
+  const ctx: Ctx = { now: Date.now(), related: () => undefined, userName: () => 'member', budget: newBudget(50) };
   const view = db.views[0];
   const shown: Property[] = db.props.filter((p) => p.type === 'title' || view?.visible.includes(p.id)).filter((p) => p.type !== 'relation' && p.type !== 'person' && p.type !== 'createdBy' && p.type !== 'editedBy' && p.type !== 'button');
   const rows = db.rows.filter((r) => r.trashedAt === undefined).sort((a, b) => a.order - b.order).slice(0, 1000);
@@ -112,11 +121,11 @@ export function renderPublished(page: Page, body: { blocks: Block[]; db?: DbData
 export const NOT_FOUND_HTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Page not found</title><style>${STYLE}</style></head><body><main><h1>Page not found</h1><p>This page isn’t published, or the link is wrong.</p></main></body></html>`;
 
 // Headers for every published response: no script, no framing, no sniffing.
-export const PUBLISH_HEADERS = {
+export const publishHeaders = (pictures: string[]): Record<string, string> => ({
   'content-type': 'text/html; charset=utf-8',
-  'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; img-src ${["'self'", ...pictures].join(' ')} data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
   'x-content-type-options': 'nosniff',
   'x-frame-options': 'DENY',
   'referrer-policy': 'no-referrer',
   'cache-control': 'no-store',
-};
+});

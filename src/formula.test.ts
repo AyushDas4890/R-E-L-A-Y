@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { check, dateOf, display, evaluate, type FV } from './formula.ts';
+import { check, dateOf, display, evaluate, newBudget, type FV } from './formula.ts';
 
 const NOW = Date.UTC(2026, 10, 3);
 const env = (props: Record<string, FV> = {}) => ({
@@ -101,4 +101,39 @@ test('display writes numbers and dates for people', () => {
   assert.equal(display(null), '');
   assert.equal(display({ d: NOW }), 'Nov 3, 2026');
   assert.equal(display([1, 'a']), '1, a');
+});
+
+test('a formula cannot freeze or fill the machine that works it out', () => {
+  const env = { prop: () => 'a'.repeat(2000) };
+  const started = performance.now();
+  const bombs = [
+    'test("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!", "^(a+)+$")',
+    // Doubling text, text inside text, and a list holding itself over and over.
+    `${'let(a, "xxxxxxxxxx", '}${'let(a, a + a, '.repeat(40)}a${')'.repeat(41)}`,
+    `${'let(a, "xxxxxxxxxx", '}${'let(a, replaceAll(a, "x", a), '.repeat(20)}a${')'.repeat(21)}`,
+    `${'let(a, [1], '}${'let(a, [a, a], '.repeat(45)}length(format(a))${')'.repeat(46)}`,
+    `${'let(a, [1, 2, 3], '}${'let(a, [a, a, a], '.repeat(30)}a == a${')'.repeat(31)}`,
+    'join(map([1,2,3,4,5,6,7,8,9,10], prop("x")), prop("x"))',
+    `replace("${'x'.repeat(200)}", "x", "${"$'".repeat(400)}")`,
+  ];
+  for (const src of bombs) evaluate(src, env);
+  assert.ok(performance.now() - started < 1500, `${performance.now() - started} ms`);
+});
+
+test('formulas that read other formulas share one budget', () => {
+  const budget = newBudget();
+  let calls = 0;
+  const nested = (depth: number): FV => {
+    calls += 1;
+    if (depth === 0) return 1;
+    const r = evaluate('map([1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20], prop("x"))', { prop: () => nested(depth - 1), budget });
+    return r.ok ? r.value : null;
+  };
+  nested(5);
+  assert.ok(calls < 20_000, `${calls} calls`);
+  assert.equal(evaluate('1 + 1', { prop: () => null, budget }).ok, false);
+});
+
+test('replace puts its text in as it is', () => {
+  assert.deepEqual(evaluate('replace("a-b", "-", "$&$&")', { prop: () => null }), { ok: true, value: 'a$&$&b' });
 });

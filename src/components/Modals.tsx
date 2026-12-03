@@ -167,8 +167,8 @@ export function ScheduledModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-export function SchedulePicker({ text, channelId, onClose }: { text: string; channelId: string; onClose: () => void }) {
-  const { send } = useRelayCtx();
+export function SchedulePicker({ text, channelId, onScheduled, onClose }: { text: string; channelId: string; onScheduled: () => void; onClose: () => void }) {
+  const { send, online } = useRelayCtx();
   const [minutes, setMinutes] = useState(30);
   return (
     <Modal title="Schedule message" onClose={onClose}>
@@ -182,7 +182,7 @@ export function SchedulePicker({ text, channelId, onClose }: { text: string; cha
           <option value={1440}>Tomorrow</option>
         </select>
       </label>
-      <button className="send-btn" onClick={() => { send({ t: 'schedule', channelId, text, at: Date.now() + minutes * 60_000 }); onClose(); }}>
+      <button className="send-btn" disabled={!online} onClick={() => { send({ t: 'schedule', channelId, text, at: Date.now() + minutes * 60_000 }); onScheduled(); onClose(); }}>
         Schedule for {timeLabel(Date.now() + minutes * 60_000)}
       </button>
     </Modal>

@@ -23,6 +23,8 @@ export interface Invite {
   code: string;
   createdBy: string;
   createdAt: number;
+  // Absent on invites made before they had an end; those end a week after they were made.
+  expiresAt?: number;
   revoked: boolean;
 }
 
@@ -175,10 +177,17 @@ export interface HuddlePeer {
 }
 
 // WebRTC signaling, relayed by the server between two peers in the same huddle.
+// A STUN or TURN server for huddles, as browsers take it.
+export interface IceServer {
+  urls: string[];
+  username?: string;
+  credential?: string;
+}
+
 export type RtcSignal =
   | { kind: 'description'; description: { type: 'offer' | 'answer' | 'pranswer' | 'rollback'; sdp?: string } }
   | { kind: 'candidate'; candidate: { candidate?: string; sdpMid?: string | null; sdpMLineIndex?: number | null; usernameFragment?: string | null } }
-  | { kind: 'state'; muted: boolean; sharing: boolean };
+  | { kind: 'state'; muted: boolean; sharing: boolean; camera?: boolean };
 
 export const PLAN_FEATURES = [
   'Unlimited message history',
@@ -626,7 +635,10 @@ export interface PageNode {
 export type PageMeta = Omit<Page, 'access'>;
 
 export type ClientEvent =
-  | { t: 'auth'; token: string; invite?: string; workspace?: string }
+  // `tab` names this page load. Changes it sends carry a number (see src/outbox.ts) and are confirmed with `ack`.
+  | { t: 'auth'; token: string; invite?: string; workspace?: string; tab?: string }
+  // The sign-in was renewed: the connection stays as it is and may live on.
+  | { t: 'renew'; token: string }
   | { t: 'homeAdd'; kind: HomeKind; fields?: Partial<Pick<HomeItem, 'title' | 'text' | 'url' | 'tasks'>> }
   | { t: 'homeUpdate'; id: string; patch: Partial<Pick<HomeItem, 'title' | 'text' | 'url' | 'tasks'>> }
   | { t: 'homeRemove'; id: string }
@@ -679,6 +691,8 @@ export type ClientEvent =
   // One-time upload of what this browser kept before prefs lived on the server.
   | { t: 'importPrefs'; lastRead?: Record<string, number>; levels?: Record<string, string>; dndUntil?: number }
   | { t: 'fileSummary'; id: string; index: number }
+  // A fresh copy of the workspace on the same connection: links to files end, and this tab has been open for long.
+  | { t: 'refresh' }
   | { t: 'analytics' }
   | { t: 'export' }
   | { t: 'pageCreate'; parentId: string | null; shared?: boolean; teamspaceId?: string; title?: string; icon?: string; template?: string; source?: string }
@@ -725,7 +739,8 @@ export type ClientEvent =
   | { t: 'pageFavorite'; id: string; on: boolean }
   | { t: 'pageGet'; id: string }
   | { t: 'pageClose'; id: string }
-  | { t: 'blockOps'; id: string; ops: BlockOp[] }
+  // `keep`: nobody is there to settle a clash, so a line someone else changed meanwhile keeps both texts.
+  | { t: 'blockOps'; id: string; ops: BlockOp[]; keep?: boolean }
   | { t: 'pagePresence'; id: string; cursor: string | null };
 
 export type ServerEvent =
@@ -741,7 +756,10 @@ export type ServerEvent =
   | { t: 'typing'; channelId: string; userId: string }
   | { t: 'huddles'; huddles: HuddleState[] }
   // Sent to each tab in a huddle when its membership changes; channelId null means this tab is out.
-  | { t: 'huddleCall'; channelId: string | null; self: string; peers: HuddlePeer[] }
+  // `ice` holds the relay servers, if any are set up (see server/ice.ts).
+  // Every numbered change of this tab up to and including `n` has arrived.
+  | { t: 'ack'; n: number }
+  | { t: 'huddleCall'; channelId: string | null; self: string; peers: HuddlePeer[]; ice?: IceServer[] }
   | { t: 'rtc'; from: string; signal: RtcSignal }
   | { t: 'saved'; saved: string[] }
   | { t: 'lists'; channelId: string; items: ListItem[] }
@@ -782,6 +800,8 @@ export type ServerEvent =
   | { t: 'inbox'; items: InboxItem[] }
   | { t: 'searchResults'; q: string; hits: SearchHit[] }
   | { t: 'calendarFeed'; items: CalendarItem[]; dbs: CalendarDb[] }
+  // Lets this tab load pictures from elsewhere through the server (see src/pictures.ts).
+  | { t: 'imageKey'; key: string }
   | { t: 'error'; message: string; code?: 'auth-required' | 'invite-required' | 'no-workspace' | 'removed' | 'left' | 'domain' | 'unverified' | 'owner-pending' };
 
 export interface Analytics {

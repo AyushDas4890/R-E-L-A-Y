@@ -242,6 +242,19 @@ kbd { font: 11px var(--font); border: 1px solid var(--line); border-radius: 5px;
 .screen-tile { position: relative; margin: 0; flex: 1 1 320px; max-width: 720px; border-radius: 10px; overflow: hidden; background: #000; }
 .screen-tile.mine { flex: 0 0 180px; }
 .screen-tile video { display: block; width: 100%; max-height: 40vh; object-fit: contain; }
+.call-note { flex: 1 0 100%; margin: 0; font-size: 13px; color: inherit; }
+.call-note button { padding: 2px 8px; border-radius: 6px; border: 1px solid currentColor; background: transparent; color: inherit; font-size: 13px; }
+.call-grid { flex: 0 1 auto; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 10px; }
+.call-strip { display: flex; justify-content: center; gap: 10px; overflow-x: auto; }
+.call-strip .call-tile { flex: 0 0 168px; }
+.call-tile { position: relative; margin: 0; aspect-ratio: 16 / 9; max-height: 70vh; min-width: 0; display: grid; place-items: center; overflow: hidden; border-radius: 12px; background: #151a22; color: #eef3fa; }
+.call-tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.call-tile.mine video { transform: scaleX(-1); }
+.call-tile.speaking::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 3px #2ecc71; pointer-events: none; }
+.call-tile figcaption { position: absolute; z-index: 1; left: 8px; bottom: 8px; padding: 2px 8px; border-radius: 6px; background: rgba(0, 0, 0, .6); color: #fff; font-size: 12px; }
+.call-tile em { font-style: normal; opacity: .8; }
+.screen-max-card:has(.call-strip .call-tile) .screen-tile video { max-height: calc(97vh - 240px); }
+.screen-mini .call-tile { border-radius: 0; pointer-events: none; }
 .screen-tile figcaption { position: absolute; left: 8px; bottom: 8px; padding: 2px 8px; border-radius: 6px; background: rgba(0, 0, 0, .6); color: #fff; font-size: 12px; }
 
 .scrim { position: fixed; inset: 0; background: rgba(5,6,12,.6); backdrop-filter: blur(4px); display: grid; place-items: center; z-index: 50; padding: 16px; overscroll-behavior: contain; }

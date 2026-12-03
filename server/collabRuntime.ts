@@ -147,7 +147,7 @@ export function createCollabRuntime(core: Core): Handler {
         if (n > 0) score += Math.min(30, 10 + n * 3);
       }
       if (score > 0) {
-        hits.push({ id: page.id, kind: page.kind === 'database' ? 'database' : 'page', title: page.title || 'Untitled', icon: page.icon, snippet: snippet(text, q), parentId: page.parentId, editedAt: page.editedAt, score });
+        hits.push({ id: page.id, kind: page.kind === 'database' ? 'database' : 'page', title: page.title || 'Untitled', icon: page.icon, snippet: snippet(text, q), parentId: core.metaOf(page, userId).parentId, editedAt: page.editedAt, score });
       }
       // Rows of a database show up on their own.
       if (page.kind === 'database') {
@@ -350,6 +350,7 @@ export function createCollabRuntime(core: Core): Handler {
         sendComments(t.id, body);
         const heard = new Set<string>();
         for (const m of text.matchAll(MENTION)) {
+          if (heard.has(m[1])) continue;
           heard.add(m[1]);
           core.notify(m[1], { kind: 'mention', pageId: t.id, by: userId, text });
         }
@@ -427,7 +428,7 @@ export function createCollabRuntime(core: Core): Handler {
         else page.verified = { by: userId, until: core.now() + Math.min(days, 365) * 86_400_000 };
         core.edited(page, userId);
         core.touchIndex();
-        core.broadcastToOpen(page.id, { t: 'pageMeta', page: core.metaOf(page) });
+        core.broadcastToOpen(page.id, (uid) => ({ t: 'pageMeta', page: core.metaOf(page, uid) }));
         return true;
       }
       case 'pagePublish': {
@@ -439,7 +440,7 @@ export function createCollabRuntime(core: Core): Handler {
         core.edited(page, userId);
         core.touchIndex();
         core.syncNodes([page.id]);
-        core.broadcastToOpen(page.id, { t: 'pageMeta', page: core.metaOf(page) });
+        core.broadcastToOpen(page.id, (uid) => ({ t: 'pageMeta', page: core.metaOf(page, uid) }));
         core.deps.audit(userId, ev.on === true ? 'page.publish' : 'page.unpublish', page.title || 'Untitled');
         return true;
       }
@@ -488,8 +489,9 @@ export function createCollabRuntime(core: Core): Handler {
           const uid = typeof ev.userId === 'string' ? ev.userId : '';
           if (!Object.hasOwn(people, uid) || core.deps.who(uid)?.role === 'guest') return fail('That person can’t join a teamspace.'), true;
           if (space.members[uid] === 'owner' && ev.role !== 'owner' && onlyOwner(space, uid)) return fail('A teamspace needs an owner.'), true;
+          const wasIn = Object.hasOwn(space.members, uid);
           space.members[uid] = ev.role === 'owner' ? 'owner' : 'member';
-          if (uid !== userId) core.notify(uid, { kind: 'share', pageId: '', by: userId, text: `You were added to ${space.name}` });
+          if (uid !== userId && !wasIn) core.notify(uid, { kind: 'share', pageId: '', by: userId, text: `added you to ${space.name}` });
         } else if (ev.op === 'removeMember') {
           if (!manage) return core.denied(ws), true;
           const uid = typeof ev.userId === 'string' ? ev.userId : '';

@@ -19,13 +19,22 @@ test('generateCode varies with the random source', () => {
 });
 
 test('validateInvite accepts an existing non-revoked code', () => {
-  assert.equal(validateInvite('abc', [invite('abc')]), true);
+  assert.equal(validateInvite('abc', [invite('abc')], 1), true);
 });
 
 test('validateInvite rejects missing or revoked codes', () => {
-  assert.equal(validateInvite('nope', [invite('abc')]), false);
-  assert.equal(validateInvite('abc', [invite('abc', true)]), false);
-  assert.equal(validateInvite('', [invite('abc')]), false);
+  assert.equal(validateInvite('nope', [invite('abc')], 1), false);
+  assert.equal(validateInvite('abc', [invite('abc', true)], 1), false);
+  assert.equal(validateInvite('', [invite('abc')], 1), false);
+});
+
+test('an invite stops working a week after it was made, also one from before invites had an end', () => {
+  const day = 86_400_000;
+  const made = invite('abc');
+  assert.equal(validateInvite('abc', [made], 6 * day), true);
+  assert.equal(validateInvite('abc', [made], 7 * day), false);
+  assert.equal(validateInvite('abc', [{ ...made, expiresAt: 2 * day }], 3 * day), false);
+  assert.equal(validateInvite('abc', [{ ...made, expiresAt: 9 * day }], 8 * day), true);
 });
 
 test('decideRole: first user with no owner becomes owner', () => {

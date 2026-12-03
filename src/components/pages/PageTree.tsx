@@ -48,11 +48,11 @@ export const iconOf = (n: PageNode): ReactNode => {
 function NewMenu({ anchor, onClose, onPick, withTemplates }: { anchor: HTMLElement | null; onClose: () => void; onPick: (o: NewPageOptions) => void; withTemplates: boolean }) {
   return (
     <Popover anchor={anchor} onClose={onClose} width={240} label="New">
-      <button className="db-opt" onClick={() => { onClose(); onPick({}); }}><Icon n="file" /> Page</button>
-      <button className="db-opt" onClick={() => { onClose(); onPick({ db: true }); }}><Icon n="database" /> Database</button>
+      <button className="db-opt with-icon" onClick={() => { onClose(); onPick({}); }}><Icon n="file" /> Page</button>
+      <button className="db-opt with-icon" onClick={() => { onClose(); onPick({ db: true }); }}><Icon n="database" /> Database</button>
       <p className="db-group-label">Ready-made databases</p>
       {DB_PRESETS.map((p) => <button key={p.id} className="db-opt" onClick={() => { onClose(); onPick({ db: p.id }); }}>{p.icon} {p.name}</button>)}
-      {withTemplates && <><hr style={{ border: 0, borderTop: '1px solid var(--line)' }} /><button className="db-opt" onClick={() => { onClose(); onPick({ template: '*' }); }}><Icon n="layout" /> More templates…</button></>}
+      {withTemplates && <><hr style={{ border: 0, borderTop: '1px solid var(--line)' }} /><button className="db-opt with-icon" onClick={() => { onClose(); onPick({ template: '*' }); }}><Icon n="layout" /> More templates…</button></>}
     </Popover>
   );
 }

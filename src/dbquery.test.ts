@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DbData, Property, Row } from './types.ts';
-import { addDays, aggregate, applyDelta, cellValue, groupRows, matchGroup, parseCell, parseCsv, toCsv, viewRows, weekStart, type Ctx } from './dbquery.ts';
+import { addDays, aggregate, applyDelta, cellValue, groupRows, localDay, matchGroup, parseCell, parseCsv, toCsv, viewRows, weekStart, type Ctx } from './dbquery.ts';
 
 const NOW = Date.UTC(2026, 10, 3, 12);
 const ctx = (extra: Partial<Ctx> = {}): Ctx => ({ now: NOW, related: () => undefined, userName: (id) => id.toUpperCase(), ...extra });
@@ -32,6 +32,16 @@ const view = (extra: object = {}) => ({ id: 'v', name: 'V', layout: 'table' as c
 test('a formula property is computed from the row', () => {
   const d = db();
   assert.equal(cellValue(d, d.rows[1], props[4], ctx()), 20);
+});
+
+test('"today" is the local day of the reader, not the UTC day', () => {
+  // 02:00 in India on 5 November is still 4 November in UTC.
+  const at = Date.UTC(2026, 10, 4, 20, 30);
+  const ids = (c: Ctx) => viewRows(db(), view({ filter: { op: 'and', items: [{ prop: 'd', op: 'is', value: 'today' }] } }), c).map((r) => r.id);
+  assert.deepEqual(ids(ctx({ now: at, today: '2026-11-05' })), ['b']);
+  assert.deepEqual(ids(ctx({ now: at })), []);
+  const d = new Date(at);
+  assert.equal(localDay(at), [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-'));
 });
 
 test('filters by type: select, number, date relative to today, checkbox, text', () => {

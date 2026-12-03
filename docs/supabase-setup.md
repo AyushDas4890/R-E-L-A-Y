@@ -28,6 +28,20 @@ alter table relay_state enable row level security;
 -- No policies: only the service_role key (used by the server) may read or write.
 ```
 
+### The bucket for uploads
+
+Storage → New bucket: name it `relay-files` and leave **Public bucket** OFF. The
+server reads and writes it with the service_role key and gives people links
+that end, so it needs no policies.
+
+If you set up Relay before this was the case, your bucket is public. Deploy the
+new server first and check that its log has no `RELAY_PUBLIC_URL is not set`
+line. Then open Storage → `relay-files` → Edit bucket and switch **Public
+bucket** off. Files that were uploaded earlier go on working inside Relay. Their
+old addresses stop working, also where someone pasted one into a message or
+another app. A browser or Supabase's own cache can serve an old address for up
+to about an hour more.
+
 ## 3. Email and password sign-in
 
 Authentication → Providers → Email:
@@ -88,6 +102,7 @@ Server (Render or any Node host):
 - `SUPABASE_JWKS_URL`: `https://<ref>.supabase.co/auth/v1/.well-known/jwks.json`. Use this instead of the secret if your project uses asymmetric signing keys. If neither is set, the server verifies each token with a network call to Supabase, which works but is slower.
 - `RELAY_OWNER_EMAIL`: the email of the person who should own the workspace (see below).
 - `RELAY_APP_URL`: the UI's public address, used in notification emails.
+- `RELAY_PUBLIC_URL`: the server's own public address, for links to uploads. Render sets `RENDER_EXTERNAL_URL` by itself, so there you only need this with a custom domain.
 - `RELAY_ALLOW_DEV_AUTH=1`: allows the offline dev sign-in in production. Not recommended. With dev auth on, emails are unproven, so anyone could register the owner email first; never enable it on a public deployment.
 - `PORT` (default 8787) and `DATA_DIR` as needed.
 

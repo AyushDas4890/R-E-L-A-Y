@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Block, Page } from '../src/types.ts';
-import { PUBLISH_HEADERS, renderPublished } from './publish.ts';
+import { publishHeaders, renderPublished } from './publish.ts';
 
 const page = (title: string): Page => ({
   id: 'p', parentId: null, teamspaceId: null, title, icon: '📄', cover: '', font: 'default', smallText: false, fullWidth: false, locked: false, order: 1,
   createdBy: 'u', createdAt: 0, editedBy: 'u', editedAt: 0, access: { entries: [] },
 });
 const b = (type: Block['type'], text: Block['text'], extra: Partial<Block> = {}): Block => ({ id: Math.random().toString(36), type, text, children: [], rev: 1, ...extra });
-const opts = { linkFor: (id: string) => (id === 'pub' ? '/p/ws.tok' : null), titleFor: (id: string) => (id === 'pub' ? 'Public child' : id === 'priv' ? 'Private child' : null), siteName: 'Relay' };
+const opts = { linkFor: (id: string) => (id === 'pub' ? '/p/ws.tok' : null), titleFor: (id: string) => (id === 'pub' ? 'Public child' : id === 'priv' ? 'Private child' : null), siteName: 'Relay', file: (u: string) => u.replace('https://store.example/', 'https://relay.example/f/'), picture: (u: string) => `https://relay.example/img?u=${encodeURIComponent(u)}` };
 
 test('everything from the page is escaped, scripts and bad links never reach the output', () => {
   const html = renderPublished(page('<script>alert(1)</script>'), {
@@ -28,7 +28,8 @@ test('everything from the page is escaped, scripts and bad links never reach the
   assert.ok(html.includes('href="https://example.com/a?b=1&amp;c=2"'));
   assert.ok(!html.includes('onmouseover'));
   assert.ok(!html.includes('http://insecure.example'));
-  assert.ok(html.includes('https://ok.example/x.png'));
+  // The reader's browser never asks the picture's own site.
+  assert.ok(html.includes('src="https://relay.example/img?u=https%3A%2F%2Fok.example%2Fx.png"') && !html.includes('src="https://ok.example'));
 });
 
 test('user mentions are hidden and unpublished sub-pages are not linked', () => {
@@ -53,6 +54,6 @@ test('lists, todos and toggles render; the response forbids script and framing',
   assert.ok(html.includes('<ul><li>one</li><li>two</li></ul>'));
   assert.ok(html.includes('checked'));
   assert.ok(html.includes('<details><summary>more</summary>'));
-  assert.match(PUBLISH_HEADERS['content-security-policy'], /default-src 'none'/);
-  assert.equal(PUBLISH_HEADERS['x-frame-options'], 'DENY');
+  assert.match(publishHeaders(['https://relay.example'])['content-security-policy'], /default-src 'none'/);
+  assert.equal(publishHeaders(['https://relay.example'])['x-frame-options'], 'DENY');
 });

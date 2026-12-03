@@ -1,11 +1,16 @@
 // Pure helpers for premium features, shared by the server, the UI, and tests.
 // The "AI" features here are local text heuristics, not an LLM.
-import type { Analytics, Channel, Message, User, UserGroup, Workflow } from './types.ts';
+import type { Analytics, Channel, Invite, Message, User, UserGroup, Workflow } from './types.ts';
 
 const DAY = 86_400_000;
 const STOPWORDS = new Set(
   'a an the and or but if of to in on at for with from by is are was were be been it its this that these those i you we they he she me my our your their them us as so not no do does did have has had will would can could should just about into than then there here what when where who why how all any some more most'.split(' '),
 );
+
+// An invite link that gets around lets strangers in, so it works for a week only.
+export const INVITE_MS = 7 * DAY;
+export const inviteEnds = (i: Invite): number => i.expiresAt ?? i.createdAt + INVITE_MS;
+export const inviteWorks = (i: Invite, now: number): boolean => !i.revoked && now < inviteEnds(i);
 
 export function isAdmin(user: User | undefined): boolean {
   return user?.role === 'owner' || user?.role === 'admin';
@@ -69,7 +74,7 @@ export function pruneRetention(messages: Message[], retentionDays: number, legal
 }
 
 function words(text: string): string[] {
-  return text.toLowerCase().replace(/<[@!][^>]+>|https?:\/\/\S+/g, ' ').match(/[a-z][a-z0-9'-]{2,}/g) ?? [];
+  return text.toLowerCase().replace(/<[@!][^<>]{1,100}>|https?:\/\/\S+/g, ' ').match(/[a-z][a-z0-9'-]{2,}/g) ?? [];
 }
 
 export function summarizeText(text: string, maxSentences = 3): string {
@@ -91,7 +96,7 @@ export function summarizeText(text: string, maxSentences = 3): string {
 }
 
 export function explainTerm(term: string, messages: Message[], users: Record<string, User>): string {
-  const needle = term.trim().toLowerCase();
+  const needle = term.trim().slice(0, 100).toLowerCase();
   if (!needle) return 'Usage: /explain <term>';
   const hits = messages.filter((m) => !m.system && m.text.toLowerCase().includes(needle));
   if (hits.length === 0) return `Nobody has mentioned "${term}" in channels you can see.`;
@@ -261,7 +266,7 @@ export const WORKFLOW_TEMPLATES: Omit<Workflow, 'id'>[] = [
 // Alerts can't render formatting, so turn message markup into plain readable text.
 export function plainText(text: string, users: Record<string, { name: string }>): string {
   return text
-    .replace(/<@([^>]+)>/g, (_, id: string) => `@${users[id]?.name ?? 'someone'}`)
+    .replace(/<@([^<>]{1,100})>/g, (_, id: string) => `@${users[id]?.name ?? 'someone'}`)
     .replace(/```([\s\S]*?)```/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
     // Only marks at word edges, so snake_case_names survive.

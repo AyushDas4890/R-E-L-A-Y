@@ -1,6 +1,7 @@
 // Pure helpers for invite codes and the owner/member join decision.
 // No I/O so they can be unit-tested in isolation.
 import { randomInt } from 'node:crypto';
+import { inviteWorks } from '../src/premium.ts';
 import type { Invite } from '../src/types.ts';
 
 // A short, url-safe, lowercase code. `rand` is injectable for deterministic tests; the default
@@ -12,9 +13,9 @@ export function generateCode(rand: () => number = () => randomInt(0x7fffffff) / 
   return code;
 }
 
-export function validateInvite(code: string | undefined, invites: Invite[]): boolean {
+export function validateInvite(code: string | undefined, invites: Invite[], now: number = Date.now()): boolean {
   if (!code) return false;
-  return invites.some((i) => i.code === code && !i.revoked);
+  return invites.some((i) => i.code === code && inviteWorks(i, now));
 }
 
 // `reservedForOther` is set when the workspace was created by someone else who has not joined

@@ -10,6 +10,8 @@ export interface JwtClaims {
   email?: string;
   user_metadata?: Record<string, unknown>;
   app_metadata?: { provider?: string; providers?: string[] };
+  role?: string;
+  is_anonymous?: boolean;
   exp?: number;
 }
 
@@ -44,6 +46,9 @@ export function createJwtVerifier(opts: JwtOptions): ((token: string) => Promise
 
 function toClaims(payload: Record<string, unknown>): JwtClaims | null {
   if (typeof payload.sub !== 'string' || !payload.sub) return null;
+  // The project's keys also sign tokens that are not a signed-in person (service and anonymous ones).
+  if (payload.role !== undefined && payload.role !== 'authenticated') return null;
+  if (payload.is_anonymous === true) return null;
   return payload as unknown as JwtClaims;
 }
 

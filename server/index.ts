@@ -37,6 +37,7 @@ import {
   explainTerm,
   fillWorkflow,
   huddleNote,
+  INVITE_MS,
   isAdmin,
   pruneRetention,
   scheduleDue,
@@ -54,27 +55,47 @@ import { createDevAuth, login, signup, verifyDevToken } from './devAuth.ts';
 import { generateCode, validateInvite, decideRole } from './invites.ts';
 import { decideSignup, normalizeDomains, type SignupVerdict } from './signup.ts';
 import { cleanUpload, createFiles } from './files.ts';
-import { firstUrl, unfurl } from './unfurl.ts';
+import { firstUrl, openOutside, unfurl } from './unfurl.ts';
+import { createLinks } from './links.ts';
+import { servePicture } from './pictures.ts';
 import { isCursor, olderMessages, recentMessages } from './history.ts';
 import { createMailer, type EmailProvider } from './mailer.ts';
 import { digest, digestLine, enqueue, mayEmail, recipients, takeDue, type Outbox } from './notifications.ts';
 import { applyListPatch, mergeWorkflows, removeVerdict, userView } from './access.ts';
 import { cleanPrefs, mergeImport, visiblePrefs, withDnd, withEmail, withLevel, withRead } from './prefs.ts';
 import { createPageRuntime } from './pageRuntime.ts';
-import { NOT_FOUND_HTML, PUBLISH_HEADERS, renderPublished } from './publish.ts';
+import { NOT_FOUND_HTML, publishHeaders, renderPublished } from './publish.ts';
 import { createPageStore, type PagesIndex, type PageStore } from './pageStore.ts';
+import { isTrashed } from './pages.ts';
+import { callerOf, costOf, createBucket, createLimiter, createTally, isDevUserId, pathOf, table } from './guards.ts';
+import { appPolicy, supabaseSources } from './headers.ts';
+import { RENEW_MS, createIce, type Grant } from './ice.ts';
+import { endOf } from '../src/session.ts';
 
 const PORT = Number(process.env.PORT ?? 8787);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(root, 'data');
 const dataFile = path.join(dataDir, 'db.json');
 const distDir = path.join(root, 'dist');
+const ice = createIce(process.env);
+if (ice.fixed.length) console.warn('TURN_USERNAME / TURN_CREDENTIAL: everyone who was ever in a huddle knows this relay password. Set TURN_SECRET, or use Cloudflare, so that each person gets one that ends.');
+// Says in the log whether the settings work, before anyone needs them in a call.
+if (ice.personal) void ice.issue().then((grant) => {
+  console.log(grant ? 'huddle relay: ready' : 'huddle relay: NOT working. Check CLOUDFLARE_TURN_KEY_ID and CLOUDFLARE_TURN_API_TOKEN.');
+  grant?.end();
+});
+// How often one person can make the server ask the relay service for a password.
+const relayLimit = createLimiter(20, 60_000);
 
 const BOT_ID = 'relaybot';
 // Stands in for the author of messages whose account was deleted.
 const DELETED_ID = 'deleted-user';
 const COLORS = ['#7c5cff', '#ff6b8b', '#18b6a0', '#f5a524', '#3b9cff', '#e0577d', '#5fb760', '#c06cf0'];
 const MAX_TEXT = 8000;
+const MAX_CHANNELS = 2000;
+const MAX_SAVED = 2000;
+const MAX_OPEN_FLAGS = 50;
+const MAX_SCHEDULE_MS = 5 * 366 * 86_400_000;
 
 interface DB {
   users: Record<string, User>;
@@ -184,6 +205,16 @@ function seed(name = 'Relay HQ', createdBy?: string, inviteOnly = false): DB {
 }
 
 const files = createFiles();
+// Where browsers reach this server. Render says so by itself.
+const ownAddress = process.env.RELAY_PUBLIC_URL?.trim() || process.env.RENDER_EXTERNAL_URL || (process.env.NODE_ENV === 'production' ? undefined : `http://localhost:${PORT}`);
+const linkWindow = Number(process.env.RELAY_LINK_WINDOW_MS) || undefined;
+const links = createLinks({ secret: process.env.SUPABASE_SERVICE_ROLE_KEY || randomUUID(), supabaseUrl: process.env.SUPABASE_URL, address: ownAddress, windowMs: linkWindow });
+if (process.env.SUPABASE_URL && !ownAddress) console.warn('RELAY_PUBLIC_URL is not set: uploads are handed out under their storage address, so the storage bucket has to stay public.');
+void files.exposed().then((yes) => {
+  if (yes && ownAddress) console.warn('uploads: the relay-files bucket is PUBLIC. Make it private in Supabase (Storage, relay-files, Edit bucket); Relay no longer needs it public.');
+}, () => undefined);
+// What a page says about itself may not name a stored file.
+const preview = async (url: string) => links.foreign(await unfurl(url));
 // Email is off unless RELAY_EMAIL_PROVIDER names a provider. RELAY_APP_URL is the UI's public address, for links.
 const mail = createMailer();
 const appUrl = process.env.RELAY_APP_URL?.trim().replace(/\/+$/, '') || undefined;
@@ -197,7 +228,7 @@ const authAdmin =
 
 function normalize(stored: Partial<DB> & Pick<DB, 'users' | 'channels' | 'messages'>): DB {
   // Databases written before newer features lack some fields; fill defaults.
-  return {
+  const db: DB = {
     canvases: {},
     workflows: [],
     scheduled: [],
@@ -218,12 +249,23 @@ function normalize(stored: Partial<DB> & Pick<DB, 'users' | 'channels' | 'messag
     meta: { name: 'Relay HQ', color: '#f5a400', createdAt: 0, ...stored.meta },
     settings: { ...DEFAULT_SETTINGS, ...stored.settings },
   };
+  // Everything looked up with an id that came from a client.
+  db.users = table(db.users);
+  db.channels = table(db.channels);
+  db.canvases = table(db.canvases);
+  db.saved = table(db.saved);
+  db.lists = table(db.lists);
+  db.sections = table(db.sections);
+  db.termsAccepted = table(db.termsAccepted);
+  db.starred = table(db.starred);
+  db.prefs = table(db.prefs);
+  return db;
 }
 
 function send(ws: WebSocket, ev: ServerEvent): void {
-  if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(ev));
+  // Home holds addresses people typed, never files of ours.
+  if (ws.readyState === WebSocket.OPEN) ws.send(ev.t === 'home' ? JSON.stringify(ev) : links.out(JSON.stringify(ev)));
 }
-
 
 // Resolve an identity from the auth payload. With Supabase configured, verify the JWT.
 // Without it (local dev), accept the token as a raw userId:name so the app still runs.
@@ -259,8 +301,10 @@ async function resolveIdentity(token: unknown): Promise<Identity | null> {
   if (!devAuthAllowed) return null;
   if (token.startsWith('dev.')) return devAuth ? verifyDevToken(devAuth.doc, token) : null;
   const [userId, name] = token.split(':');
-  if (!userId || userId === BOT_ID) return null;
-  return { userId: userId.slice(0, 64), name: (name || 'Member').trim().slice(0, 40) || 'Member', email: null, emailVerified: true };
+  if (!isDevUserId(userId) || userId === BOT_ID || userId === DELETED_ID) return null;
+  // Accounts made with a password are only reached with it, even though their ids are no secret.
+  if (devAuth?.doc.accounts.some((a) => a.id === userId)) return null;
+  return { userId, name: (name || 'Member').trim().slice(0, 40) || 'Member', email: null, emailVerified: true };
 }
 
 // Everything below lives once per workspace: its data, its connected sockets and its timers.
@@ -319,7 +363,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
   const calls = new Map<string, Map<WebSocket, string>>();
 
   function broadcast(ev: ServerEvent, filter?: (userId: string) => boolean): void {
-    const payload = JSON.stringify(ev);
+    const payload = links.out(JSON.stringify(ev));
     for (const [ws, uid] of clients) {
       if (ws.readyState !== WebSocket.OPEN) continue;
       if (filter && !filter(uid)) continue;
@@ -334,7 +378,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     workspaceId: id,
     workspaceName: () => db.meta.name,
     offload: (f) => files.offload(f),
-    unfurl: (u) => unfurl(u),
+    unfurl: preview,
     barred: (a, b) => barred(a, b, db.groups, db.settings.barriers),
     groupMembers: (gid) => db.groups.find((g) => g.id === gid)?.members ?? [],
     who: (userId) => {
@@ -396,10 +440,39 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     return [...new Set(clients.values())];
   }
 
-  function huddleList(): HuddleState[] {
+  // Who is in which call, for the channels this person can see. A call in a DM or a private channel is
+  // nobody else's business.
+  function huddleList(userId: string): HuddleState[] {
     return [...calls.entries()]
-      .filter(([, call]) => call.size > 0)
+      .filter(([channelId, call]) => call.size > 0 && !!db.channels[channelId] && canSee(db.channels[channelId], userId))
       .map(([channelId, call]) => ({ channelId, participants: [...new Set([...call.keys()].map((ws) => clients.get(ws)!))] }));
+  }
+
+  function broadcastHuddles(): void {
+    for (const [ws, uid] of clients) send(ws, { t: 'huddles', huddles: huddleList(uid) });
+  }
+
+  // A workflow's text belongs to its channel, so only people who can see that channel get it, plus whoever
+  // made it and the admins who look after all of them.
+  function seesWorkflow(wf: Workflow, userId: string): boolean {
+    if (isAdmin(db.users[userId]) || wf.createdBy === userId || (wf.trigger.type === 'keyword' && wf.trigger.channelId === 'any')) return true;
+    const ch = db.channels[wf.trigger.channelId];
+    return !!ch && canSee(ch, userId);
+  }
+  function broadcastWorkflows(): void {
+    for (const [ws, uid] of clients) send(ws, { t: 'workflows', list: db.workflows.filter((w) => seesWorkflow(w, uid)) });
+  }
+
+  // The bot posts a member's workflow only where that member could post themselves, checked every time it
+  // runs: "any channel" must not reach other people's DMs, and rights change after publishing. Workflows by
+  // admins, and the built-in ones nobody owns, go everywhere.
+  function workflowMayPost(wf: Workflow, ch: Channel | undefined): boolean {
+    if (!ch) return false;
+    if (!wf.createdBy) return true;
+    const maker = db.users[wf.createdBy];
+    if (isAdmin(maker)) return true;
+    if (!maker || maker.inactive) return ch.kind === 'public' && ch.postingPolicy !== 'admins';
+    return mayPost(ch, maker.id);
   }
 
   function prefsFor(userId: string): UserPrefs {
@@ -431,9 +504,9 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       messages: recent.messages,
       history: recent.history,
       canvases: Object.fromEntries(Object.entries(db.canvases).filter(([cid]) => visibleChannels[cid])),
-      workflows: db.workflows,
+      workflows: db.workflows.filter((w) => seesWorkflow(w, userId)),
       scheduled: db.scheduled.filter((s) => s.userId === userId),
-      huddles: huddleList(),
+      huddles: huddleList(userId),
       saved: db.saved[userId] ?? [],
       lists: Object.fromEntries(Object.entries(db.lists).filter(([cid]) => visibleChannels[cid])),
       sections: db.sections[userId] ?? [],
@@ -516,7 +589,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       if (!wf.enabled || wf.trigger.type !== 'keyword') continue;
       const { keyword, channelId } = wf.trigger;
       if (channelId !== 'any' && channelId !== message.channelId) continue;
-      if (!message.text.toLowerCase().includes(keyword.toLowerCase())) continue;
+      if (!message.text.toLowerCase().includes(keyword.toLowerCase()) || !workflowMayPost(wf, db.channels[message.channelId])) continue;
       const vars = { userId: message.userId, channel: db.channels[message.channelId]?.name };
       postMessage(message.channelId, BOT_ID, fillWorkflow(workflowReply(wf, message.text), vars), { threadId: message.threadId ?? message.id });
     }
@@ -524,7 +597,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
 
   function runJoinWorkflows(channelId: string, userId?: string): void {
     for (const wf of db.workflows) {
-      if (wf.enabled && wf.trigger.type === 'join' && wf.trigger.channelId === channelId) {
+      if (wf.enabled && wf.trigger.type === 'join' && wf.trigger.channelId === channelId && workflowMayPost(wf, db.channels[channelId])) {
         postMessage(channelId, BOT_ID, fillWorkflow(wf.reply, { userId, channel: db.channels[channelId]?.name }));
       }
     }
@@ -545,10 +618,10 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
   async function addPreview(m: Message): Promise<void> {
     const url = firstUrl(m.text);
     if (!url) return;
-    const preview = await unfurl(url).catch(() => null);
+    const found = await preview(url).catch(() => null);
     const ch = db.channels[m.channelId];
-    if (!preview || !ch || !db.messages.includes(m)) return;
-    m.preview = preview;
+    if (!found || !ch || !db.messages.includes(m)) return;
+    m.preview = found;
     broadcastChannel(ch, { t: 'message', message: m });
     persist();
   }
@@ -725,6 +798,26 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     persist();
   }
 
+  // A DM's id is made from the two people in it. When one of them is erased the conversation moves to an id of
+  // its own, so the same two people can start afresh if that person ever comes back.
+  function archiveDM(ch: Channel): void {
+    const from = ch.id;
+    const to = `dm-${randomUUID()}`;
+    delete db.channels[from];
+    ch.id = to;
+    ch.name = to;
+    db.channels[to] = ch;
+    for (const m of db.messages) if (m.channelId === from) m.channelId = to;
+    for (const f of db.flags) if (f.channelId === from) f.channelId = to;
+    for (const map of [db.canvases, db.lists] as Record<string, unknown>[]) {
+      if (!(from in map)) continue;
+      map[to] = map[from];
+      delete map[from];
+    }
+    for (const [uid, list] of Object.entries(db.starred)) db.starred[uid] = list.map((c) => (c === from ? to : c));
+    for (const list of Object.values(db.sections)) for (const sec of list) sec.channelIds = sec.channelIds.map((c) => (c === from ? to : c));
+  }
+
   // Erases a person's data. Their messages stay in the conversation, credited to "Deleted user".
   function forget(userId: string): void {
     db.users[DELETED_ID] ??= { id: DELETED_ID, name: 'Deleted user', color: '#8a8f98', title: '', status: { emoji: '', text: '' }, role: 'member', inactive: true };
@@ -736,11 +829,13 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       }
     }
     for (const f of db.flags) if (f.by === userId) f.by = DELETED_ID;
-    for (const w of db.workflows) if (w.createdBy === userId) delete w.createdBy;
+    // Not "nobody": a workflow without an owner counts as built in and may post anywhere.
+    for (const w of db.workflows) if (w.createdBy === userId) w.createdBy = DELETED_ID;
     for (const g of db.groups) g.members = g.members.filter((u) => u !== userId);
     for (const ch of Object.values(db.channels)) {
       if (!ch.members.includes(userId)) continue;
       ch.members = ch.kind === 'dm' ? [...new Set(ch.members.map((u) => (u === userId ? DELETED_ID : u)))] : ch.members.filter((u) => u !== userId);
+      if (ch.kind === 'dm') archiveDM(ch);
     }
     db.scheduled = db.scheduled.filter((s) => s.userId !== userId);
     delete db.users[userId];
@@ -879,8 +974,9 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         const m = db.messages.find((x) => x.id === ev.id);
         if (!m || !db.channels[m.channelId] || !canSee(db.channels[m.channelId], userId)) return;
         if (typeof ev.emoji !== 'string' || !ev.emoji || ev.emoji.length > 16) return;
-        if (!m.reactions[ev.emoji] && Object.keys(m.reactions).length >= 50) return;
-        const list = m.reactions[ev.emoji] ?? [];
+        // An own key or nothing: "constructor" is not a reaction.
+        const list = Object.hasOwn(m.reactions, ev.emoji) ? m.reactions[ev.emoji] : [];
+        if (ev.emoji in Object.prototype || (!list.length && Object.keys(m.reactions).length >= 50)) return;
         m.reactions[ev.emoji] = list.includes(userId) ? list.filter((u) => u !== userId) : [...list, userId];
         if (m.reactions[ev.emoji].length === 0) delete m.reactions[ev.emoji];
         const ch = db.channels[m.channelId];
@@ -904,12 +1000,25 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       }
       case 'save': {
         const list = db.saved[userId] ?? [];
-        db.saved[userId] = list.includes(ev.id) ? list.filter((i) => i !== ev.id) : [...list, ev.id];
+        if (!list.includes(ev.id)) {
+          const m = db.messages.find((x) => x.id === ev.id);
+          if (!m || !db.channels[m.channelId] || !canSee(db.channels[m.channelId], userId)) return;
+        }
+        db.saved[userId] = list.includes(ev.id) ? list.filter((i) => i !== ev.id) : [...list, ev.id].slice(-MAX_SAVED);
         sendToUser(userId, { t: 'saved', saved: db.saved[userId] });
         persist();
         return;
       }
       case 'createChannel': {
+        if (typeof ev.name !== 'string' || typeof ev.topic !== 'string') return;
+        if (db.users[userId]?.role === 'guest') {
+          send(ws, { t: 'error', message: 'Guests can’t create channels. Ask a member or an admin.' });
+          return;
+        }
+        if (Object.values(db.channels).filter((c) => c.kind !== 'dm').length >= MAX_CHANNELS) {
+          send(ws, { t: 'error', message: `A workspace can have up to ${MAX_CHANNELS} channels.` });
+          return;
+        }
         const name = ev.name.toLowerCase().replace(/[^a-z0-9-_]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
         if (!name) {
           send(ws, { t: 'error', message: 'Channel name required' });
@@ -974,9 +1083,9 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       }
       case 'profile': {
         const user = db.users[userId];
-        if (ev.name !== undefined) user.name = ev.name.trim().slice(0, 40) || user.name;
-        if (ev.title !== undefined) user.title = ev.title.slice(0, 80);
-        if (ev.status) user.status = { emoji: ev.status.emoji.slice(0, 8), text: ev.status.text.slice(0, 80) };
+        if (typeof ev.name === 'string') user.name = ev.name.trim().slice(0, 40) || user.name;
+        if (typeof ev.title === 'string') user.title = ev.title.slice(0, 80);
+        if (ev.status && typeof ev.status.emoji === 'string' && typeof ev.status.text === 'string') user.status = { emoji: ev.status.emoji.slice(0, 8), text: ev.status.text.slice(0, 80) };
         broadcastUser(user);
         persist();
         return;
@@ -995,9 +1104,9 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       }
       case 'workflows': {
         if (db.users[userId]?.role === 'guest' || !Array.isArray(ev.list)) return;
-        const merged = mergeWorkflows(db.workflows, ev.list.slice(0, 50).map((w) => cleanWorkflow(w, userId)).filter((w) => w !== null), { id: userId, admin: isAdmin(db.users[userId]) });
+        const merged = mergeWorkflows(db.workflows, ev.list.slice(0, 50).map((w) => cleanWorkflow(w, userId)).filter((w) => w !== null), { id: userId, admin: isAdmin(db.users[userId]) }, 50, (w) => seesWorkflow(w, userId));
         db.workflows = merged.list;
-        broadcast({ t: 'workflows', list: db.workflows });
+        broadcastWorkflows();
         if (merged.rejected) send(ws, { t: 'error', message: 'Workflows published by other people were left unchanged. Only their creator or an admin can edit them.' });
         audit(userId, 'workflows.publish', `${db.workflows.length} workflows${merged.overrode ? `, changed ${merged.overrode} by other people` : ''}`);
         persist();
@@ -1005,7 +1114,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       }
       case 'schedule': {
         const ch = db.channels[ev.channelId];
-        if (!ch || typeof ev.text !== 'string' || !ev.text.trim() || typeof ev.at !== 'number' || ev.at < Date.now()) return;
+        if (!ch || typeof ev.text !== 'string' || !ev.text.trim() || typeof ev.at !== 'number' || ev.at < Date.now() || ev.at > Date.now() + MAX_SCHEDULE_MS) return;
         if (!mayPost(ch, userId)) {
           send(ws, { t: 'error', message: `You can't post in ${ch.kind === 'dm' ? 'this conversation' : `#${ch.name}`}.` });
           return;
@@ -1038,7 +1147,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         return;
       }
       case 'rtc': {
-        if (!ev.signal || !['description', 'candidate', 'state'].includes(ev.signal.kind)) return;
+        if (!ev.signal || !['description', 'candidate', 'state'].includes(ev.signal.kind) || JSON.stringify(ev.signal).length > 100_000) return;
         // Signals only travel between two tabs in the same huddle of this workspace.
         for (const call of calls.values()) {
           const from = call.get(ws);
@@ -1079,9 +1188,11 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
           id: String(g.id || randomUUID()).slice(0, 64),
           handle: String(g.handle ?? '').toLowerCase().replace(/[^a-z0-9-_]/g, '').slice(0, 30) || 'group',
           name: String(g.name).slice(0, 60),
-          members: (Array.isArray(g.members) ? g.members : []).filter((u) => db.users[u]),
+          members: [...new Set((Array.isArray(g.members) ? g.members : []).filter((u) => typeof u === 'string' && !!db.users[u]))],
         }));
         broadcast({ t: 'groups', groups: db.groups });
+        // Pages can be shared with a group, so who sees which pages just changed.
+        for (const uid of onlineIds()) pages.resync(uid);
         audit(userId, 'groups.update', `${db.groups.length} user groups`);
         persist();
         return;
@@ -1089,7 +1200,12 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       case 'flag': {
         const m = db.messages.find((x) => x.id === ev.id);
         if (!m || !db.channels[m.channelId] || !canSee(db.channels[m.channelId], userId) || typeof ev.reason !== 'string') return;
-        if (db.flags.length >= 1000 || db.flags.some((f) => f.messageId === m.id && f.by === userId)) return;
+        if (db.flags.some((f) => f.messageId === m.id && f.by === userId)) return;
+        // A cap per person, so nobody can use up the shared one and stop others from reporting.
+        if (db.flags.length >= 1000 || db.flags.filter((f) => f.by === userId).length >= MAX_OPEN_FLAGS) {
+          send(ws, { t: 'error', message: 'There are too many open reports. Ask an admin to review them.' });
+          return;
+        }
         db.flags.push({
           id: randomUUID(),
           messageId: m.id,
@@ -1139,6 +1255,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         broadcastUser(target);
         audit(userId, 'user.role', `${target.name} → ${ev.role}`);
         resendInit(target.id);
+        pages.resync(target.id);
         persist();
         return;
       }
@@ -1154,15 +1271,20 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       case 'addMember': {
         const ch = db.channels[ev.channelId];
         if (!ch || ch.kind === 'dm' || !db.users[ev.userId] || db.users[ev.userId].inactive || !ch.members.includes(userId)) return;
+        if (db.users[userId]?.role === 'guest') {
+          send(ws, { t: 'error', message: 'Guests can’t add people to channels.' });
+          return;
+        }
+        if (ch.members.includes(ev.userId)) return;
         if (db.users[ev.userId].role === 'guest' && !isAdmin(db.users[userId])) {
           send(ws, { t: 'error', message: 'Only admins can add guests to channels.' });
           return;
         }
-        const added = ensureMember(ch, ev.userId);
+        ensureMember(ch, ev.userId);
         broadcastChannel(ch, { t: 'channel', channel: ch });
         resendInit(ev.userId);
         postMessage(ch.id, BOT_ID, `<@${userId}> added <@${ev.userId}>.`, { system: true });
-        if (added) runJoinWorkflows(ch.id, ev.userId);
+        runJoinWorkflows(ch.id, ev.userId);
         audit(userId, 'channel.addMember', `${db.users[ev.userId].name} → #${ch.name}`);
         return;
       }
@@ -1197,7 +1319,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       }
       case 'inviteCreate': {
         if (!isAdmin(db.users[userId])) return;
-        const inv = { code: generateCode(), createdBy: userId, createdAt: Date.now(), revoked: false };
+        const inv = { code: generateCode(), createdBy: userId, createdAt: Date.now(), expiresAt: Date.now() + INVITE_MS, revoked: false };
         db.invites.push(inv);
         audit(userId, 'invite.create', inv.code);
         persist();
@@ -1223,9 +1345,10 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         return;
       }
       case 'star': {
-        if (!db.channels[ev.channelId]) return;
         const mine = db.starred[userId] ?? [];
-        db.starred[userId] = mine.includes(ev.channelId) ? mine.filter((c) => c !== ev.channelId) : [...mine, ev.channelId];
+        const ch = db.channels[ev.channelId];
+        if (!mine.includes(ev.channelId) && (!ch || !canSee(ch, userId))) return;
+        db.starred[userId] = mine.includes(ev.channelId) ? mine.filter((c) => c !== ev.channelId) : [...mine, ev.channelId].slice(-500);
         for (const [cws, uid] of clients) if (uid === userId) send(cws, { t: 'starred', list: db.starred[userId] });
         persist();
         return;
@@ -1330,6 +1453,10 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         postMessage(m.channelId, BOT_ID, `**Summary of ${file.name}**\n${summarizeText(text)}`, { threadId: m.threadId ?? m.id });
         return;
       }
+      case 'refresh': {
+        send(ws, { t: 'init', snapshot: snapshotFor(userId) });
+        return;
+      }
       case 'analytics': {
         if (!isAdmin(db.users[userId])) return;
         audit(userId, 'analytics.view', 'Workspace analytics');
@@ -1368,14 +1495,41 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     if (!call) return;
     for (const [ws, self] of call) {
       const peers = [...call].filter(([other]) => other !== ws).map(([other, id]) => ({ id, userId: clients.get(other)! }));
-      send(ws, { t: 'huddleCall', channelId, self, peers });
+      send(ws, { t: 'huddleCall', channelId, self, peers, ice: [...ice.fixed, ...(relays.get(ws)?.at(-1)?.servers ?? [])] });
     }
   }
+
+  // The relay passwords of the tabs in a huddle, the newest last. They end when the tab leaves.
+  const relays = new Map<WebSocket, Grant[]>();
+  async function giveRelay(ws: WebSocket, channelId: string): Promise<void> {
+    const self = calls.get(channelId)?.get(ws);
+    const userId = clients.get(ws);
+    if (!ice.personal || !self || userId === undefined || !relayLimit(userId)) return;
+    const grant = await ice.issue();
+    if (!grant) return;
+    // It may have left, or left and come back, while the relay service was thinking.
+    if (calls.get(channelId)?.get(ws) !== self) return grant.end();
+    relays.set(ws, [...(relays.get(ws) ?? []), grant]);
+  }
+  function endRelay(ws: WebSocket): void {
+    for (const grant of relays.get(ws) ?? []) grant.end();
+    relays.delete(ws);
+  }
+  // Long calls, and calls that started while the relay service was away.
+  timers.push(setInterval(() => {
+    for (const [channelId, call] of calls) {
+      for (const ws of call.keys()) {
+        const newest = relays.get(ws)?.at(-1);
+        if (!newest || Date.now() - newest.at > RENEW_MS) void giveRelay(ws, channelId).then(() => { if (relays.get(ws)?.at(-1) !== newest) syncCall(channelId); });
+      }
+    }
+  }, 60_000));
 
   // Takes one tab out of whatever huddle it is in. Returns that huddle's channel id.
   function dropFromCall(ws: WebSocket): string | undefined {
     for (const [channelId, call] of calls) {
       if (!call.delete(ws)) continue;
+      endRelay(ws);
       if (ws.readyState === WebSocket.OPEN) send(ws, { t: 'huddleCall', channelId: null, self: '', peers: [] });
       if (call.size === 0) {
         calls.delete(channelId);
@@ -1403,6 +1557,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     // Moving tabs keeps the huddle going, so this skips dropFromCall's end-of-huddle handling.
     for (const other of ownTabs) {
       current!.delete(other);
+      endRelay(other);
       send(other, { t: 'huddleCall', channelId: null, self: '', peers: [] });
     }
     const left = dropFromCall(ws);
@@ -1413,8 +1568,17 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     session.everyone.add(userId);
     huddleSessions.set(channelId, session);
     if (left) syncCall(left);
-    syncCall(channelId);
-    broadcast({ t: 'huddles', huddles: huddleList() });
+    broadcastHuddles();
+    if (!ice.personal) return syncCall(channelId);
+    // With its password from the start a tab connects in one go. A slow relay service may not hold up the call,
+    // though: the password then follows.
+    let told = false;
+    const tellAll = () => { told = true; syncCall(channelId); };
+    const late = setTimeout(tellAll, 1500);
+    void giveRelay(ws, channelId).finally(() => {
+      clearTimeout(late);
+      if (!told || relays.has(ws)) tellAll();
+    });
   }
 
   // Leaving from any tab takes all of that user's tabs out of the huddle.
@@ -1423,7 +1587,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     if (!call) return;
     for (const ws of [...call.keys()]) if (clients.get(ws) === userId) dropFromCall(ws);
     syncCall(channelId);
-    broadcast({ t: 'huddles', huddles: huddleList() });
+    broadcastHuddles();
   }
 
   function endHuddle(channelId: string): void {
@@ -1477,7 +1641,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     for (const wf of db.workflows) {
       if (!wf.enabled || wf.trigger.type !== 'schedule') continue;
       const key = scheduleDue(wf.trigger, now);
-      if (!key || scheduleFired.get(wf.id) === key) continue;
+      if (!key || scheduleFired.get(wf.id) === key || !workflowMayPost(wf, db.channels[wf.trigger.channelId])) continue;
       scheduleFired.set(wf.id, key);
       postMessage(wf.trigger.channelId, BOT_ID, fillWorkflow(wf.reply, { channel: db.channels[wf.trigger.channelId]?.name }));
     }
@@ -1494,7 +1658,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     clients.delete(ws);
     if (left) {
       syncCall(left);
-      broadcast({ t: 'huddles', huddles: huddleList() });
+      broadcastHuddles();
     }
     broadcast({ t: 'presence', online: onlineIds() });
   }
@@ -1508,6 +1672,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     for (const t of timers) clearInterval(t);
   }
 
+  const isPublished = (token: string): boolean => pages.isPublished(token);
   // A published page as HTML for anyone with the link, or null.
   async function renderPublic(token: string): Promise<string | null> {
     const found = await pages.published(token);
@@ -1515,12 +1680,14 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     const idx = outside.pageIndex.pages;
     return renderPublished(found.page, { blocks: found.blocks, db: found.db }, {
       siteName: db.meta.name,
-      linkFor: (pid) => { const p = Object.hasOwn(idx, pid) ? idx[pid] : undefined; return p?.publish && p.trashedAt === undefined ? `/p/${p.publish.token}` : null; },
+      file: links.file,
+      picture: links.image,
+      linkFor: (pid) => { const p = Object.hasOwn(idx, pid) ? idx[pid] : undefined; return p?.publish && !isTrashed(idx, p) ? `/p/${p.publish.token}` : null; },
       titleFor: (pid) => { const p = Object.hasOwn(idx, pid) ? idx[pid] : undefined; return p && p.trashedAt === undefined && (p.parentId === found.page.id || p.publish) ? p.title : null; },
     });
   }
 
-  return { id, db, join, handle, leave, summary, flush, stop, renderPublic, isMember: (userId: string) => !!db.users[userId] && !db.users[userId].inactive, hasInvite: (code?: string) => validateInvite(code, db.invites) };
+  return { id, db, join, handle, leave, summary, flush, stop, isPublished, renderPublic, isMember: (userId: string) => !!db.users[userId] && !db.users[userId].inactive, hasInvite: (code?: string) => validateInvite(code, db.invites) };
 }
 
 const mime: Record<string, string> = {
@@ -1531,37 +1698,83 @@ const mime: Record<string, string> = {
   '.json': 'application/json',
 };
 
-// Published pages are public, so they get their own small rate limit per address.
-const publicHits = new Map<string, { n: number; at: number }>();
-async function servePublished(req: http.IncomingMessage, res: http.ServerResponse, rawToken: string): Promise<void> {
-  const ip = req.socket.remoteAddress ?? '?';
+// Published pages are public. A limit per visitor is only a first line, because behind a proxy one can be
+// faked; what really bounds the work is that a page is rendered at most once every few seconds.
+const publicLimit = createLimiter(300, 60_000);
+const PUBLIC_CACHE_MS = 5000;
+const rendered = new Map<string, { at: number; html: Promise<string | null> }>();
+async function renderOnce(rt: Runtime, token: string): Promise<string | null> {
+  // Never answered from the cache: taking a page off the web works at once.
+  if (!rt.isPublished(token)) {
+    rendered.delete(token);
+    return null;
+  }
   const now = Date.now();
-  const hit = publicHits.get(ip);
-  if (!hit || now - hit.at > 60_000) publicHits.set(ip, { n: 1, at: now });
-  else if (++hit.n > 120) {
+  const hit = rendered.get(token);
+  if (hit && now - hit.at < PUBLIC_CACHE_MS) return hit.html;
+  if (rendered.size > 200) for (const [k, v] of rendered) if (now - v.at >= PUBLIC_CACHE_MS) rendered.delete(k);
+  if (rendered.size > 500) rendered.clear();
+  const html = rt.renderPublic(token).catch(() => null);
+  rendered.set(token, { at: now, html });
+  return html;
+}
+async function servePublished(req: http.IncomingMessage, res: http.ServerResponse, rawToken: string): Promise<void> {
+  if (!publicLimit(callerOf(req))) {
     res.writeHead(429, { 'content-type': 'text/plain', 'retry-after': '60' });
     res.end('Too many requests.');
     return;
   }
-  if (publicHits.size > 5000) publicHits.clear();
   let token = '';
   try {
     token = decodeURIComponent(rawToken);
   } catch { /* not a token */ }
   const rt = runtimes.get(token.split('.')[0] ?? '');
-  const html = /^[A-Za-z0-9_.-]{1,120}$/.test(token) && rt ? await rt.renderPublic(token).catch(() => null) : null;
-  res.writeHead(html ? 200 : 404, PUBLISH_HEADERS);
+  const html = /^[A-Za-z0-9_.-]{1,120}$/.test(token) && rt ? await renderOnce(rt, token) : null;
+  res.writeHead(html ? 200 : 404, publishHeaders(pictureSources));
   res.end(req.method === 'HEAD' ? undefined : html ?? NOT_FOUND_HTML);
+}
+
+// Pictures, sound and video come from this server and, after a redirect from it, from storage.
+const pictureSources = [...(links.address ? [new URL(links.address).origin] : []), ...supabaseSources(process.env.SUPABASE_URL).slice(0, 1)];
+
+// GET /f/<path>?e=…&s=…: a stored file, for whoever has a link that still works.
+const fileLimit = createLimiter(1200, 60_000);
+async function serveFile(req: http.IncomingMessage, res: http.ServerResponse, pathname: string, q: URLSearchParams): Promise<void> {
+  const stored = links.fileAt(pathname, q);
+  const busy = !fileLimit(callerOf(req));
+  const target = stored && !busy ? await files.open(stored).catch(() => null) : null;
+  if (!target) {
+    res.writeHead(busy ? 429 : 404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(busy ? 'Too many requests.' : 'This link has ended. Open the file from Relay again.');
+    return;
+  }
+  res.writeHead(302, { location: target, 'cache-control': 'private, max-age=1800', 'referrer-policy': 'no-referrer', 'cross-origin-resource-policy': 'cross-origin' });
+  res.end();
+}
+
+// GET /img?u=…: a picture from elsewhere, for people who are signed in or reading a published page.
+const pictureLimit = createLimiter(600, 60_000);
+async function serveImage(req: http.IncomingMessage, res: http.ServerResponse, q: URLSearchParams): Promise<void> {
+  const asked = links.imageAt(q);
+  if (!asked || !pictureLimit(asked.who ?? callerOf(req))) {
+    res.writeHead(asked ? 429 : 403, { 'content-type': 'text/plain', 'cache-control': 'no-store' });
+    res.end(asked ? 'Too many requests.' : 'Not allowed.');
+    return;
+  }
+  await servePicture(asked.url, req, res, openOutside);
 }
 
 // POST /api/dev/signup and /api/dev/login: JSON {email, password, name?} in, {token} or {error} out.
 const MAX_DEV_BODY = 4096;
+// Checking a password blocks the server for a moment, and guessing needs many tries.
+const devAuthLimit = createLimiter(30, 60_000);
 async function serveDevAuth(req: http.IncomingMessage, res: http.ServerResponse, kind: 'signup' | 'login') {
   const reply = (status: number, body: object) => {
     res.writeHead(status, { 'content-type': 'application/json' });
     res.end(JSON.stringify(body));
   };
   if (!devAuth) return reply(404, { error: 'not-found' });
+  if (!devAuthLimit(req.socket.remoteAddress ?? '?')) return reply(429, { error: 'too-many' });
   let raw = '';
   try {
     for await (const chunk of req) {
@@ -1583,8 +1796,22 @@ async function serveDevAuth(req: http.IncomingMessage, res: http.ServerResponse,
   reply(200, { token: r.token });
 }
 
+// Worked out once from the built page: it names the inline script by its hash.
+let cachedAppHeaders: Record<string, string> | undefined;
+const appHeaders = () => (cachedAppHeaders ??= {
+  'content-security-policy': appPolicy(fs.readFileSync(path.join(distDir, 'index.html'), 'utf8'), supabaseSources(process.env.SUPABASE_URL), pictureSources),
+  'permissions-policy': 'camera=(self), microphone=(self), display-capture=(self), geolocation=()',
+  'cross-origin-opener-policy': 'same-origin-allow-popups',
+});
+
 const server = http.createServer((req, res) => {
-  const url = new URL(req.url ?? '/', 'http://localhost');
+  const pathname = pathOf(req.url);
+  if (pathname === null) {
+    res.writeHead(400, { 'content-type': 'text/plain' });
+    res.end('Bad request.');
+    return;
+  }
+  const url = { pathname };
   if (url.pathname === '/healthz') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ ok: true, workspaces: runtimes.size }));
@@ -1601,11 +1828,17 @@ const server = http.createServer((req, res) => {
     void servePublished(req, res, url.pathname.slice(3));
     return;
   }
-  if (!fs.existsSync(distDir)) {
+  if (url.pathname.startsWith('/f/') || url.pathname === '/img') {
+    const { searchParams } = new URL(req.url ?? '/', 'http://localhost');
+    void (url.pathname === '/img' ? serveImage(req, res, searchParams) : serveFile(req, res, url.pathname, searchParams)).catch(() => res.destroy());
+    return;
+  }
+  if (!fs.existsSync(path.join(distDir, 'index.html'))) {
     res.writeHead(404, { 'content-type': 'text/plain' });
     res.end('Relay API running. Start the UI with `npm run dev:web` or build with `npm run build`.');
     return;
   }
+  const policy = appHeaders();
   const requested = path.normalize(path.join(distDir, url.pathname === '/' ? 'index.html' : url.pathname));
   const isSafe = requested.startsWith(distDir + path.sep) || requested === distDir;
   const file = isSafe && fs.existsSync(requested) && fs.statSync(requested).isFile()
@@ -1616,8 +1849,9 @@ const server = http.createServer((req, res) => {
     'x-content-type-options': 'nosniff',
     'x-frame-options': 'DENY',
     'referrer-policy': 'strict-origin-when-cross-origin',
+    ...policy,
   });
-  fs.createReadStream(file).pipe(res);
+  fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
 });
 
 // ---- Workspaces: a directory of ids, one runtime per workspace, and sockets routed between them.
@@ -1663,7 +1897,23 @@ async function loadRuntime(id: string, fresh?: () => DB): Promise<Runtime> {
 }
 for (const w of directory.workspaces) await loadRuntime(w.id);
 
-interface Conn { identity?: Identity; rt?: Runtime }
+interface Conn {
+  identity?: Identity;
+  // When the sign-in behind this socket runs out. The tab sends a renewed one before that.
+  until?: number;
+  rt?: Runtime;
+  // Person and tab, for counting the changes this tab sends (see src/outbox.ts).
+  tab?: string;
+  // The key it has for pictures from elsewhere.
+  imageKey?: string;
+  // Counts sign-ins on this socket, so a slow one that finishes late can't undo a newer one.
+  attempt?: number;
+  // Called once the socket has signed in: lifts the limits a stranger gets.
+  onSignIn?: () => void;
+}
+const tally = createTally();
+// Open tabs and devices per person.
+const MAX_CONNS_PER_USER = 30;
 const conns = new Map<WebSocket, Conn>();
 
 // ---- Home: each person's own notes, to-do lists and links, outside every workspace. One small document
@@ -1714,17 +1964,51 @@ function pickWorkspace(userId: string, wanted?: string, invite?: string): Runtim
   return runtimes.get(HQ);
 }
 
+// The key for pictures changes a few times a day; a tab that stays open gets the new one before the old one ends.
+// It also tells the tab that its links to files are getting old: it asks for a fresh copy when that suits (`refresh`).
+function giveImageKey(ws: WebSocket, conn: Conn): void {
+  if (!conn.identity) return;
+  const key = links.imageKey(conn.identity.userId);
+  if (conn.imageKey !== key) send(ws, { t: 'imageKey', key });
+  conn.imageKey = key;
+}
+const imageKeys = setInterval(() => { for (const [ws, conn] of conns) giveImageKey(ws, conn); }, linkWindow ? linkWindow / 6 : 10 * 60_000);
+
 async function route(ws: WebSocket, ev: ClientEvent): Promise<void> {
   const conn = conns.get(ws) ?? {};
   conns.set(ws, conn);
 
   if (ev.t === 'auth') {
+    const attempt = (conn.attempt = (conn.attempt ?? 0) + 1);
     const identity = await resolveIdentity(ev.token);
+    // Checking a token can take a while. If the socket closed meanwhile, joining would leave a ghost online
+    // for ever; if it sent another sign-in, that one counts.
+    if (attempt !== conn.attempt || ws.readyState !== WebSocket.OPEN) return;
     if (!identity) {
       send(ws, { t: 'error', message: 'Sign in to continue.', code: 'auth-required' });
       return;
     }
+    const others = [...conns.values()].filter((c) => c !== conn && c.identity?.userId === identity.userId).length;
+    if (others >= MAX_CONNS_PER_USER) {
+      send(ws, { t: 'error', message: 'You have too many Relay tabs open. Close some and reload.' });
+      ws.close(1013, 'Too many connections');
+      return;
+    }
+    conn.onSignIn?.();
     conn.identity = identity;
+    giveImageKey(ws, conn);
+    conn.until = endOf(ev.token);
+    conn.tab = typeof ev.tab === 'string' && /^[\w-]{8,64}$/.test(ev.tab) ? `${identity.userId}:${ev.tab}` : undefined;
+    if (conn.tab) {
+      // The same tab on a new connection: the old one is dead, whatever its socket still says.
+      for (const [other, c] of conns) {
+        if (c === conn || c.tab !== conn.tab) continue;
+        c.rt?.leave(other);
+        conns.set(other, {});
+        other.terminate();
+      }
+      send(ws, { t: 'ack', n: tally.last(conn.tab) });
+    }
     conn.rt?.leave(ws);
     conn.rt = undefined;
     // Opening the app lands on Home: no workspace joined, just the person's own items and their workspace list.
@@ -1746,7 +2030,11 @@ async function route(ws: WebSocket, ev: ClientEvent): Promise<void> {
       return;
     }
     if (result === 'invite-required') {
-      send(ws, { t: 'error', message: `You need an invite to join ${rt.db.meta.name}.`, code: 'invite-required' });
+      send(ws, {
+        t: 'error',
+        message: ev.invite && !rt.hasInvite(ev.invite) ? 'That invite doesn’t work, or it has ended. Invites last a week: ask for a new one.' : `You need an invite to join ${rt.db.meta.name}.`,
+        code: 'invite-required',
+      });
       return;
     }
     if (result === 'domain') {
@@ -1765,6 +2053,19 @@ async function route(ws: WebSocket, ev: ClientEvent): Promise<void> {
     return;
   }
 
+  // Only moves the deadline. Signing in again would take the tab out of its workspace and its huddle.
+  if (ev.t === 'renew') {
+    const next = conn.identity && await resolveIdentity(ev.token);
+    if (!next || !conn.identity) return;
+    if (next.userId !== conn.identity.userId) {
+      ws.close(SIGN_IN_AGAIN, 'Sign in again');
+      return;
+    }
+    const until = endOf(ev.token);
+    if (until !== undefined && conn.until !== undefined) conn.until = Math.max(conn.until, until);
+    return;
+  }
+
   if (ev.t === 'createWorkspace') {
     if (!conn.identity) {
       send(ws, { t: 'error', message: 'Sign in to continue.', code: 'auth-required' });
@@ -1776,7 +2077,7 @@ async function route(ws: WebSocket, ev: ClientEvent): Promise<void> {
       send(ws, { t: 'error', message: 'Only members of the organisation can create workspaces.' });
       return;
     }
-    const name = ev.name.trim().slice(0, 40);
+    const name = typeof ev.name === 'string' ? ev.name.trim().slice(0, 40) : '';
     if (!name) return;
     const owned = directory.workspaces.filter((w) => w.createdBy === conn.identity!.userId).length;
     if (owned >= MAX_OWNED_WORKSPACES) {
@@ -1841,30 +2142,71 @@ const heartbeat = setInterval(() => {
   }
 }, 30_000);
 
-wss.on('connection', (ws) => {
+// A socket may not outlive the sign-in it was opened with: someone who signed out elsewhere, or whose account
+// was closed, would go on reading. The tab has a little time to send a renewed one; it reconnects by itself.
+const SIGN_IN_AGAIN = 4402;
+const RENEW_GRACE_MS = Number(process.env.RELAY_RENEW_GRACE_MS) || 120_000;
+const lapsed = setInterval(() => {
+  const now = Date.now();
+  for (const [ws, conn] of conns) {
+    if (conn.until === undefined || now < conn.until + RENEW_GRACE_MS) continue;
+    // Out of the workspace first: closing takes a moment, and nothing more may reach this tab.
+    conn.rt?.leave(ws);
+    conn.rt = undefined;
+    conn.identity = undefined;
+    conn.tab = undefined;
+    conn.until = undefined;
+    ws.close(SIGN_IN_AGAIN, 'Sign in again');
+  }
+}, Math.min(RENEW_GRACE_MS, 15_000));
+
+// Until a socket signs in it may send very little, and it has a short time to do it. Signed-in people may
+// upload files, so the limit for a whole message is far higher.
+const MAX_ANON_BYTES = 64 * 1024;
+const SIGN_IN_MS = 30_000;
+
+wss.on('connection', (ws, req) => {
   alive.add(ws);
+  let heard = 0;
+  const listen = (chunk: Buffer) => {
+    heard += chunk.length;
+    if (heard > MAX_ANON_BYTES) ws.terminate();
+  };
+  req.socket.on('data', listen);
+  const late = setTimeout(() => ws.close(4401, 'Sign in first'), SIGN_IN_MS);
+  const trusted = () => {
+    clearTimeout(late);
+    req.socket.off('data', listen);
+  };
+  conns.set(ws, { onSignIn: trusted });
+  ws.on('close', () => clearTimeout(late));
   ws.on('pong', () => alive.add(ws));
   ws.on('error', (err) => console.warn('socket error:', err.message));
-  let tokens = RATE_BURST;
-  let refilled = Date.now();
+  const bucket = createBucket(RATE_BURST, RATE_PER_SEC);
   ws.on('message', (raw) => {
-    const now = Date.now();
-    tokens = Math.min(RATE_BURST, tokens + ((now - refilled) / 1000) * RATE_PER_SEC);
-    refilled = now;
-    if (tokens < 1) return;
-    tokens -= 1;
+    if (!bucket.take(1)) return;
     let ev: ClientEvent;
     try {
-      ev = JSON.parse(raw.toString()) as ClientEvent;
+      ev = links.in(raw.toString()) as ClientEvent;
     } catch (err) {
       send(ws, { t: 'error', message: `Bad JSON: ${(err as Error).message}` });
       return;
     }
     if (!ev || typeof ev !== 'object' || typeof ev.t !== 'string') return;
+    const { n } = ev as { n?: unknown };
+    const tab = conns.get(ws)?.tab;
+    const numbered = tab !== undefined && typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
+    const done = () => { if (numbered) send(ws, { t: 'ack', n }); };
+    if (numbered && !tally.take(tab, n)) return done();
+    const extra = costOf(ev.t) - 1;
+    if (extra > 0 && !bucket.take(extra)) {
+      send(ws, { t: 'error', message: 'You’re doing that too fast. Wait a moment and try again.' });
+      return done();
+    }
     route(ws, ev).catch((err) => {
       console.error('handler failed:', err);
       send(ws, { t: 'error', message: 'Server error' });
-    });
+    }).finally(done);
   });
   ws.on('close', () => {
     conns.get(ws)?.rt?.leave(ws);
@@ -1881,13 +2223,23 @@ async function shutdown(signal: string): Promise<void> {
   shuttingDown = true;
   console.log(`${signal}: saving and shutting down`);
   clearInterval(heartbeat);
+  clearInterval(imageKeys);
+  clearInterval(lapsed);
   for (const ws of wss.clients) ws.close(1012, 'Server restarting');
   server.close();
   for (const rt of runtimes.values()) rt.stop();
   await Promise.all([...runtimes.values()].map((rt) => rt.flush()));
   await Promise.all([...homes.values()].map((h) => { clearTimeout(h.timer); return h.save().catch(() => undefined); }));
-  process.exit(0);
+  process.exit();
 }
 process.on('SIGTERM', () => void shutdown('SIGTERM'));
 process.on('SIGINT', () => void shutdown('SIGINT'));
 process.on('unhandledRejection', (err) => console.error('unhandled rejection:', err));
+// Nothing should get here. If something does, the process can't be trusted any more, but what people wrote
+// in the last moment is still saved before it stops and the host starts a new one.
+process.on('uncaughtException', (err) => {
+  console.error('uncaught exception:', err);
+  process.exitCode = 1;
+  setTimeout(() => process.exit(1), 10_000).unref();
+  void shutdown('uncaughtException').catch(() => process.exit(1));
+});

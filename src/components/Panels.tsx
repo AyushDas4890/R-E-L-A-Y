@@ -27,7 +27,7 @@ export function ThreadPanel({ parentId, onClose }: { parentId: string; onClose: 
         <div className="day-divider"><span>{replies.length} {replies.length === 1 ? 'reply' : 'replies'}</span></div>
         <MessageList messages={replies} inThread />
       </div>
-      <Composer channelId={parent.channelId} threadId={parentId} placeholder="Reply…" />
+      <Composer key={parentId} channelId={parent.channelId} threadId={parentId} placeholder="Reply…" />
     </aside>
   );
 }
@@ -129,7 +129,7 @@ export function DetailsPanel({ channelId, onClose }: { channelId: string; onClos
             <small>{snap.users[id]?.title}</small>
           </div>
         ))}
-        {ch.kind !== 'dm' && amMember && invitable.length > 0 && (
+        {ch.kind !== 'dm' && amMember && snap.users[snap.me]?.role !== 'guest' && invitable.length > 0 && (
           <select value="" onChange={(e) => e.target.value && send({ t: 'addMember', channelId, userId: e.target.value })}>
             <option value="">＋ Add someone…</option>
             {invitable.map((u) => <option key={u.id} value={u.id}>{u.name}{u.role === 'guest' ? ' (guest)' : ''}</option>)}

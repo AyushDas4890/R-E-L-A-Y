@@ -11,8 +11,8 @@ import { landingUrl } from './landing.ts';
 import { gsap } from 'gsap';
 import { Avatar } from './components/Avatar.tsx';
 import { Composer } from './components/Composer.tsx';
-import { HuddleBar, ScreenOverlay } from './components/Huddle.tsx';
-import { useHuddleCalls } from './huddle-call.ts';
+import { CallOverlay, HuddleBar } from './components/Huddle.tsx';
+import { useCallSwitches, useHuddleCalls } from './huddle-call.ts';
 import { MessageList } from './components/MessageList.tsx';
 import { UserSettings } from './components/UserSettings.tsx';
 import {
@@ -31,6 +31,7 @@ import { DirectoryView, DmsView, HuddlesView, SavedView } from './components/Vie
 import { HomeScreen } from './components/HomeScreen.tsx';
 import { InviteModal, WorkspaceTile } from './components/Workspaces.tsx';
 import { canPost, isAdmin } from './premium.ts';
+import { keepWorkspaceLink } from './session.ts';
 import { INTERNAL } from './dnd.ts';
 import './dnd.css';
 import { dndPresets, useChannelLevels, useDnd, useMessageAlerts, usePrefsMigration, type ChannelLevel } from './notify.ts';
@@ -47,7 +48,7 @@ import { pushRecent } from './recent.ts';
 import { nextChannel } from './shortcuts.ts';
 import { PageView } from './components/pages/PageView.tsx';
 
-type Modal = null | 'spaces' | 'search' | 'new' | 'profile' | 'plan' | 'scheduled' | 'admin' | 'invite' | 'shortcuts' | { schedule: string };
+type Modal = null | 'spaces' | 'search' | 'new' | 'profile' | 'plan' | 'scheduled' | 'admin' | 'invite' | 'shortcuts' | { schedule: string; done: () => void };
 type Panel = null | { kind: 'thread'; id: string } | { kind: 'canvas' } | { kind: 'list' } | { kind: 'details' };
 type View = 'channel' | 'activity' | 'dms' | 'saved' | 'directory' | 'huddles' | 'page' | 'home' | 'calendar' | 'library' | 'workflows';
 type Menu = null | 'workspace' | 'more' | 'create' | 'dnd' | 'bell' | 'addTab' | 'addChannel';
@@ -56,8 +57,8 @@ interface Place { view: View; channel: string; page?: string }
 const untilLabel = (ts: number) => new Date(ts).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 const params = new URLSearchParams(window.location.search);
 const inviteFromUrl = () => params.get('invite') ?? '';
-// ?ws=<id> links open a specific (open) workspace; remember it before the socket connects.
-if (params.get('ws')) try { localStorage.setItem('relay.workspace', params.get('ws')!); } catch { /* ignore */ }
+// ?ws=<id> links open a specific (open) workspace; noted before the socket connects.
+try { keepWorkspaceLink({ href: window.location.href, storage: sessionStorage, replace: (url) => window.history.replaceState(window.history.state, '', url) }); } catch { /* storage blocked: the link opens the usual workspace */ }
 // The landing page scrolls itself (ScrollSmoother); the browser restoring an old scroll offset on
 // Back would drop the visitor mid-page, on a section they didn't ask for.
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
@@ -87,11 +88,14 @@ export default function App() {
   useEffect(() => { setResetting(siteRoute === 'reset' ? true : (r) => (recovery ? r : false)); }, [siteRoute]); // eslint-disable-line react-hooks/exhaustive-deps
   // In auth mode the token comes from Supabase; in dev mode from localStorage.
   const session = authEnabled ? (token ? { token, invite } : null) : devSession && { ...devSession, invite: invite || devSession.invite };
-  const { snap, typing, error, authError, analytics, workspaces, atHome, home, lastWorkspace, connected, send, listen, clearError, switchWorkspace, goHome } = useRelay(session);
-  const calls = useHuddleCalls(send, listen, connected);
+  const { snap, typing, error, authError, analytics, workspaces, atHome, home, lastWorkspace, connected, online, epoch, send, listen, clearError, switchWorkspace, goHome } = useRelay(session);
+  const calls = useHuddleCalls(send, listen, online, snap ? `${snap.workspace.id}:${snap.me}` : '');
   const leave = () => {
     void signOut();
     setDevSession(null);
+    setModal(null);
+    setPanel(null);
+    setMenu(null);
   };
   const { lastRead, markRead } = useLastRead(snap, send);
   const loadOlder = useOlderHistory(snap, send, connected);
@@ -109,8 +113,7 @@ export default function App() {
   const [sideCollapsed, setSideCollapsed] = useState(() => recall('relay.sideCollapsed') === '1');
   const [sideW, setSideW] = useState(() => clampSide(Number(recall('relay.sideW'))));
   const [resizing, setResizing] = useState(false);
-  const [micMuted, setMicMuted] = useState(false);
-  const [deafened, setDeafened] = useState(false);
+  const { muted: micMuted, deafened } = useCallSwitches(calls);
   useEffect(() => remember('relay.sideCollapsed', sideCollapsed ? '1' : '0'), [sideCollapsed]);
   useEffect(() => remember('relay.sideW', String(sideW)), [sideW]);
   const startResize = (e: ReactPointerEvent) => {
@@ -379,8 +382,9 @@ export default function App() {
   const openThread = (id: string | null) => setPanel(id ? { kind: 'thread', id } : null);
   const togglePanel = (kind: 'canvas' | 'list' | 'details') => setPanel(panel?.kind === kind ? null : { kind });
 
-  const ctx = { snap, send, typing, openThread, openChannel, analytics, calls, listen };
+  const ctx = { snap, send, typing, openThread, openChannel, analytics, calls, listen, online, epoch };
   const admin = isAdmin(me);
+  const guest = me?.role === 'guest';
   const sectioned = new Set(snap.sections.flatMap((sec) => sec.channelIds));
   const addSection = () => {
     const name = prompt('Name the new sidebar section');
@@ -483,7 +487,7 @@ export default function App() {
 
   return (
     <Ctx.Provider value={ctx}>
-      <ScreenOverlay />
+      <CallOverlay />
       <div
         className={`shell ${navOpen ? 'nav-open' : ''} ${panel ? 'has-panel' : ''} ${sideCollapsed ? 'side-collapsed' : ''}`}
         style={{ '--side': `${sideW}px` } as CSSProperties}
@@ -558,7 +562,7 @@ export default function App() {
             <button className="rail-create" title="Create" aria-label="Create" aria-expanded={menu === 'create'} onClick={() => toggleMenu('create')}><Icon n="plus" size={20} /></button>
             {menu === 'create' && (
               <div className="menu side up" role="menu">
-                <button role="menuitem" onClick={() => { setModal('new'); setMenu(null); }}># New channel</button>
+                {!guest && <button role="menuitem" onClick={() => { setModal('new'); setMenu(null); }}># New channel</button>}
                 <button role="menuitem" onClick={() => showView('directory')}><Icon n="message" /> New message</button>
                 <button role="menuitem" onClick={() => { setModal('invite'); setMenu(null); }}><Icon n="plus" /> Invite people</button>
               </div>
@@ -600,7 +604,7 @@ export default function App() {
             <span className="spacer" />
             <button className="icon-btn side-head-btn apple-only" aria-label="Close sidebar" title="Close sidebar (Ctrl+\)" onClick={() => setSideCollapsed(true)}><Icon n="panelLeft" /></button>
             <button className="icon-btn side-head-btn" title="New sidebar section" onClick={addSection}><Icon n="grid" /></button>
-            <button className="icon-btn side-head-btn compose-btn" title="New channel" onClick={() => setModal('new')}><Icon n="pencil" /></button>
+            {!guest && <button className="icon-btn side-head-btn compose-btn" title="New channel" onClick={() => setModal('new')}><Icon n="pencil" /></button>}
           </header>
           <div className="side-top apple-only">
             <button type="button" className="arc-search" onClick={() => setModal('search')} aria-label="Search">
@@ -665,7 +669,7 @@ export default function App() {
                 <button className="side-item add" onClick={() => toggleMenu('addChannel')}><span className="hash"><Icon n="plus" size={13} /></span><span className="label">Add channels</span></button>
                 {menu === 'addChannel' && (
                   <div className="menu inline" role="menu">
-                    <button role="menuitem" onClick={() => { setModal('new'); setMenu(null); }}>Create a new channel</button>
+                    {!guest && <button role="menuitem" onClick={() => { setModal('new'); setMenu(null); }}>Create a new channel</button>}
                     <button role="menuitem" onClick={() => { setShowBrowse((b) => !b); setMenu(null); }}>{showBrowse ? 'Hide' : 'Browse'} channels{browse.length ? ` (${browse.length})` : ''}</button>
                   </div>
                 )}
@@ -706,7 +710,8 @@ export default function App() {
                 className={`discord-ctrl-btn ${micMuted ? 'muted' : ''}`}
                 title={micMuted ? 'Unmute microphone' : 'Mute microphone'}
                 aria-label="Mute microphone"
-                onClick={() => setMicMuted((m) => !m)}
+                aria-pressed={micMuted}
+                onClick={() => calls.setMuted(!micMuted)}
               >
                 <Icon n={micMuted ? 'micOff' : 'mic'} size={18} />
               </button>
@@ -714,7 +719,8 @@ export default function App() {
                 className={`discord-ctrl-btn ${deafened ? 'muted' : ''}`}
                 title={deafened ? 'Undeafen audio' : 'Deafen audio'}
                 aria-label="Deafen audio"
-                onClick={() => setDeafened((d) => !d)}
+                aria-pressed={deafened}
+                onClick={() => calls.setDeafened(!deafened)}
               >
                 <Icon n={deafened ? 'volumeX' : 'headphones'} size={18} />
               </button>
@@ -854,9 +860,10 @@ export default function App() {
                 </div>
               ) : isMember || ch.kind === 'dm' ? (
                 <Composer
+                  key={ch.id}
                   channelId={ch.id}
                   placeholder={`Message ${ch.kind === 'dm' ? channelLabel(ch, snap.users, snap.me) : '#' + ch.name}`}
-                  onSchedule={(text) => setModal({ schedule: text })}
+                  onSchedule={(text, done) => setModal({ schedule: text, done })}
                 />
               ) : (
                 <div className="join-bar">
@@ -910,7 +917,7 @@ export default function App() {
         <UserSettings
           onClose={() => setModal(null)}
           appearance={appearance}
-          onSignOut={() => void signOut()}
+          onSignOut={leave}
         />
       )}
       {modal === 'shortcuts' && <ShortcutsModal onClose={() => setModal(null)} />}
@@ -920,7 +927,7 @@ export default function App() {
       {modal === 'invite' && <InviteModal snap={snap} send={send} onClose={() => setModal(null)} />}
       <TermsGate />
       {typeof modal === 'object' && modal && 'schedule' in modal && ch && (
-        <SchedulePicker text={modal.schedule} channelId={ch.id} onClose={() => setModal(null)} />
+        <SchedulePicker text={modal.schedule} channelId={ch.id} onScheduled={modal.done} onClose={() => setModal(null)} />
       )}
     </Ctx.Provider>
   );

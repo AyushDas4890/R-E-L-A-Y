@@ -28,6 +28,7 @@ const DEV_MESSAGES: Record<string, string> = {
   weak: 'Use at least 8 characters.',
   invalid: 'Enter a valid email address.',
   'bad-credentials': 'Wrong email or password.',
+  'too-many': 'Too many tries. Wait a few minutes, then try again.',
 };
 
 // Maps an error code from /api/dev/signup or /api/dev/login to user text.

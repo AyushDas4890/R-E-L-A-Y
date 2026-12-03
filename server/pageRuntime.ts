@@ -6,9 +6,10 @@ import { randomUUID } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import type { Block, ClientEvent, InboxItem, Page, PageLevel, PageMeta, PageNode, ServerEvent, Teamspace } from '../src/types.ts';
 import {
-  MAX_OPS, MAX_OPS_BYTES, GENERAL, applyOps, atLeast, canMove, cleanCover, cleanIcon, cleanTitle, cloneBlocks, getPage,
-  levelFor, newPage, nextOrder, nodeFor, orderAfter, subtree, visibleNodes, type PageBody, type Spaces,
+  MAX_OPS, MAX_OPS_BYTES, GENERAL, applyKeeping, applyOps, atLeast, canMove, cleanCover, cleanIcon, cleanTitle, cloneBlocks, getPage,
+  MAX_PAGES, isTrashed, levelFor, newPage, nextOrder, nodeFor, orderAfter, parentFor, spaceAllows, subtree, visibleNodes, type PageBody, type Spaces,
 } from './pages.ts';
+import { table } from './guards.ts';
 import type { Core, Handler, PageDeps, Target } from './pageCore.ts';
 import { createDbRuntime, titleOfRow } from './dbRuntime.ts';
 import { createCollabRuntime, visibleSpaces } from './collabRuntime.ts';
@@ -31,6 +32,11 @@ export const defaultSpace = (name: string): Teamspace => ({ id: GENERAL, name, i
 
 export function createPageRuntime(deps: PageDeps) {
   const { store, index } = deps;
+  // These are looked up with ids that come from clients.
+  index.pages = table(index.pages);
+  index.favorites = table(index.favorites);
+  index.teamspaces = table(index.teamspaces);
+  index.inbox = table(index.inbox);
   const now = deps.now ?? Date.now;
   const newId = deps.newId ?? randomUUID;
   const bodies = new Map<string, PageBody>();
@@ -105,30 +111,50 @@ export function createPageRuntime(deps: PageDeps) {
   }
 
   // ---- Helpers ----
-  const metaOf = (page: Page): PageMeta => {
-    const { access: _access, ...meta } = page;
-    return meta;
-  };
   const spaces = (): Spaces => index.teamspaces;
+  const metaOf = (page: Page, userId: string): PageMeta => {
+    const { access: _access, ...meta } = page;
+    return { ...meta, parentId: parentFor(index.pages, page, deps.who(userId), spaces()) };
+  };
   const levelOf = (page: Page, userId: string): PageLevel => levelFor(index.pages, page, deps.who(userId), spaces());
   const sendUser = (userId: string, ev: ServerEvent) => {
     for (const [ws, uid] of deps.clients()) if (uid === userId) deps.send(ws, ev);
   };
 
+  // The pages each connected person has been told about. Only those can vanish from their view; the id of any
+  // other page is none of their business.
+  const told = new Map<string, Set<string>>();
+  function tell(userId: string, nodes: PageNode[]): void {
+    const known = told.get(userId) ?? new Set();
+    for (const n of nodes) known.add(n.id);
+    told.set(userId, known);
+  }
+  const nodesFor = (userId: string): PageNode[] => {
+    const nodes = visibleNodes(index.pages, deps.who(userId), spaces());
+    tell(userId, nodes);
+    return nodes;
+  };
+
   // Tells each person what the given pages now look like to them, and what vanished from their view.
   function syncNodes(ids: string[]): void {
-    for (const [ws, uid] of deps.clients()) {
+    const tabs = new Map<string, WebSocket[]>();
+    for (const [ws, uid] of deps.clients()) tabs.set(uid, [...(tabs.get(uid) ?? []), ws]);
+    for (const [uid, mine] of tabs) {
       const who = deps.who(uid);
       const nodes: PageNode[] = [];
-      const gone: string[] = [];
+      const lost: string[] = [];
       for (const id of ids) {
         const page = getPage(index.pages, id);
         const node = page ? nodeFor(index.pages, page, who, spaces()) : null;
         if (node) nodes.push(node);
-        else gone.push(id);
+        else lost.push(id);
       }
-      if (nodes.length || gone.length) deps.send(ws, { t: 'pageNodes', nodes, gone });
-      for (const id of gone) revokeOpen(ws, id);
+      tell(uid, nodes);
+      const gone = lost.filter((id) => told.get(uid)!.delete(id));
+      for (const ws of mine) {
+        if (nodes.length || gone.length) deps.send(ws, { t: 'pageNodes', nodes, gone });
+        for (const id of lost) revokeOpen(ws, id);
+      }
     }
   }
   // Closes the page (and any of its rows) in one tab.
@@ -159,7 +185,7 @@ export function createPageRuntime(deps: PageDeps) {
     const dot = id.indexOf('.');
     if (dot < 0) {
       const page = need(ws, userId, id, level);
-      return page ? { page, id: page.id, meta: metaOf(page), level: levelOf(page, userId) } : null;
+      return page ? { page, id: page.id, meta: metaOf(page, userId), level: levelOf(page, userId) } : null;
     }
     // Rows can be edited by people who may edit a database's content.
     const page = need(ws, userId, id.slice(0, dot), level === 'edit' ? 'edit-content' : level);
@@ -174,7 +200,7 @@ export function createPageRuntime(deps: PageDeps) {
       return null;
     }
     const meta: PageMeta = {
-      ...metaOf(page),
+      ...metaOf(page, userId),
       id,
       parentId: page.id,
       kind: 'page',
@@ -219,8 +245,19 @@ export function createPageRuntime(deps: PageDeps) {
     }
     return tabs;
   };
-  function broadcastToOpen(id: string, ev: ServerEvent, except?: WebSocket): void {
-    for (const ws of open.get(id) ?? []) if (ws !== except) deps.send(ws, ev);
+  // Only to tabs that may still see the page: roles, groups and teamspaces change while it is open.
+  function broadcastToOpen(id: string, ev: ServerEvent | ((userId: string) => ServerEvent), except?: WebSocket): void {
+    const tabs = open.get(id);
+    if (!tabs?.size) return;
+    const page = getPage(index.pages, id.split('.')[0]);
+    const people = new Map(deps.clients());
+    for (const ws of [...tabs]) {
+      const uid = people.get(ws);
+      if (!page || uid === undefined || levelOf(page, uid) === 'none') {
+        tabs.delete(ws);
+        deps.send(ws, { t: 'pageRevoked', id });
+      } else if (ws !== except) deps.send(ws, typeof ev === 'function' ? ev(uid) : ev);
+    }
   }
 
   function edited(page: Page, userId: string): void {
@@ -233,9 +270,9 @@ export function createPageRuntime(deps: PageDeps) {
   function notify(userId: string, item: Omit<InboxItem, 'id' | 'at'>): void {
     const who = deps.who(userId);
     if (!who || who.inactive || who.bot || (userId === item.by && item.kind !== 'reminder')) return;
-    // A person only hears about pages they can open.
+    // A person only hears about pages they can open. A notice without a page is about a teamspace they were added to.
     const page = getPage(index.pages, item.pageId.split('.')[0]);
-    if (!page || levelOf(page, userId) === 'none') return;
+    if (item.pageId && (!page || levelOf(page, userId) === 'none')) return;
     const list = index.inbox[userId] ?? [];
     list.push({ ...item, id: newId(), at: now() });
     index.inbox[userId] = list.slice(-MAX_INBOX);
@@ -270,13 +307,9 @@ export function createPageRuntime(deps: PageDeps) {
           title: ev.title ?? tpl?.title,
           icon: cleanIcon(ev.icon ?? tpl?.icon),
           source: ev.source,
-        }, who, newId(), now());
+        }, who, newId(), now(), spaces());
         if (typeof made === 'string') {
           deps.send(ws, { t: 'error', message: made });
-          return true;
-        }
-        if (made.teamspaceId && made.teamspaceId !== GENERAL && !spaceAllows(made.teamspaceId, userId)) {
-          deps.send(ws, { t: 'error', message: 'You can’t add pages to that teamspace.' });
           return true;
         }
         index.pages[made.id] = made;
@@ -309,7 +342,7 @@ export function createPageRuntime(deps: PageDeps) {
         edited(page, userId);
         touchIndex();
         syncNodes([page.id]);
-        broadcastToOpen(page.id, { t: 'pageMeta', page: metaOf(page) });
+        broadcastToOpen(page.id, (uid) => ({ t: 'pageMeta', page: metaOf(page, uid) }));
         return true;
       }
       case 'pageMove': {
@@ -323,7 +356,7 @@ export function createPageRuntime(deps: PageDeps) {
           return true;
         }
         const teamspaceId = parentId ? null : placeIn(typeof ev.teamspaceId === 'string' ? ev.teamspaceId : undefined) ?? (ev.shared === true ? GENERAL : null);
-        if (teamspaceId && teamspaceId !== GENERAL && !spaceAllows(teamspaceId, userId)) {
+        if (teamspaceId && teamspaceId !== GENERAL && !spaceAllows(spaces(), teamspaceId, who)) {
           deps.send(ws, { t: 'error', message: 'You can’t move pages into that teamspace.' });
           return true;
         }
@@ -374,9 +407,13 @@ export function createPageRuntime(deps: PageDeps) {
           deps.send(ws, { t: 'error', message: `That page has too many sub-pages to duplicate at once (limit ${MAX_DUPLICATE}).` });
           return true;
         }
+        if (Object.keys(index.pages).length + ids.length > MAX_PAGES) {
+          deps.send(ws, { t: 'error', message: 'This workspace has reached its page limit.' });
+          return true;
+        }
         // Next to the original when the person may edit there, otherwise as a private page of their own.
         const parent = page.parentId ? getPage(index.pages, page.parentId) : undefined;
-        const sameSpot = parent ? atLeast(levelOf(parent, userId), 'edit') : page.teamspaceId !== null && atLeast(levelOf(page, userId), 'edit') && who.role !== 'guest';
+        const sameSpot = parent ? atLeast(levelOf(parent, userId), 'edit') : page.teamspaceId !== null && atLeast(levelOf(page, userId), 'edit') && who.role !== 'guest' && (page.teamspaceId === GENERAL || spaceAllows(spaces(), page.teamspaceId, who));
         const made = new Map<string, string>();
         for (const id of ids) made.set(id, newId());
         const t = now();
@@ -470,7 +507,7 @@ export function createPageRuntime(deps: PageDeps) {
         if (levelOf(page, userId) === 'none' || page.locked || page.trashedAt !== undefined) return true;
         // History keeps the text from before this edit if the last snapshot is old.
         hooks.beforeEdit(page, body, userId);
-        const res = applyOps(body, ev.ops);
+        const res = ev.keep === true ? applyKeeping(body, ev.ops, (b) => ({ id: newId(), type: b.type, text: b.text, children: [], rev: 1 })) : applyOps(body, ev.ops);
         if (res.applied.length) {
           if (t.row) {
             const dbBody = await bodyOf(t.row.dbId);
@@ -510,13 +547,6 @@ export function createPageRuntime(deps: PageDeps) {
     if (typeof id !== 'string') return undefined;
     return id === GENERAL || Object.hasOwn(index.teamspaces, id) ? id : undefined;
   }
-  // May this person add pages to the teamspace? Members and owners do; admins may in any teamspace that is not private.
-  function spaceAllows(id: string, userId: string): boolean {
-    const space = Object.hasOwn(index.teamspaces, id) ? index.teamspaces[id] : undefined;
-    if (!space) return false;
-    const role = deps.who(userId)?.role;
-    return !!space.members[userId] || (space.kind !== 'private' && (role === 'owner' || role === 'admin'));
-  }
 
   function favoritesFor(userId: string): string[] {
     const who = deps.who(userId);
@@ -529,6 +559,10 @@ export function createPageRuntime(deps: PageDeps) {
   // A tab went away.
   function drop(ws: WebSocket): void {
     for (const tabs of open.values()) tabs.delete(ws);
+    const people = new Map(deps.clients());
+    const userId = people.get(ws);
+    people.delete(ws);
+    if (userId !== undefined && ![...people.values()].includes(userId)) told.delete(userId);
   }
 
   // Erases what a deleted account owned: its private pages go, its other pages stay credited to `ghost`.
@@ -558,25 +592,40 @@ export function createPageRuntime(deps: PageDeps) {
   }, 30_000);
   tick.unref();
 
+  // The page behind a public link. Trashing a page takes everything under it off the web too.
+  const publishedPage = (token: string): Page | null => {
+    const page = Object.values(index.pages).find((p) => p.publish?.token === token);
+    return page && !isTrashed(index.pages, page) ? page : null;
+  };
+
   return {
     stop: () => clearInterval(tick),
     handle,
     flush,
     drop,
     forget,
-    nodesFor: (userId: string): PageNode[] => visibleNodes(index.pages, deps.who(userId), spaces()),
+    nodesFor,
     favoritesFor,
     inboxFor,
     teamspacesFor: (userId: string): Teamspace[] => visibleSpaces(core, userId),
     // A person's role or membership changed: what they may see did too.
     resync: (userId: string): void => {
-      const who = deps.who(userId);
-      const nodes = visibleNodes(index.pages, who, spaces());
-      sendUser(userId, { t: 'pageNodes', nodes, gone: Object.keys(index.pages).filter((id) => !nodes.some((n) => n.id === id)) });
+      const nodes = nodesFor(userId);
+      const seen = new Set(nodes.map((n) => n.id));
+      const known = told.get(userId)!;
+      const gone = [...known].filter((id) => !seen.has(id));
+      for (const id of gone) known.delete(id);
+      sendUser(userId, { t: 'pageNodes', nodes, gone });
+      for (const [ws, uid] of deps.clients()) {
+        if (uid !== userId) continue;
+        for (const [key, tabs] of open) if (!seen.has(key.split('.')[0]) && tabs.delete(ws)) deps.send(ws, { t: 'pageRevoked', id: key });
+      }
     },
+    // Whether a link still works. Cheap: it reads the index only.
+    isPublished: (token: string): boolean => !!publishedPage(token),
     // For a signed-out reader of a published page.
     published: async (token: string): Promise<{ page: Page; blocks: Block[]; db?: PageBody['db'] } | null> => {
-      const page = Object.values(index.pages).find((p) => p.publish?.token === token && p.trashedAt === undefined);
+      const page = publishedPage(token);
       if (!page) return null;
       const body = await bodyOf(page.id);
       return { page, blocks: body.blocks, db: body.db };

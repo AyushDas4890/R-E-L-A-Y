@@ -9,6 +9,7 @@ import {
 import { findBlock, locateBlock, usePageDoc, type PageDocApi } from '../../pages-store.ts';
 import type { Block, BlockType, PageNode, Rich } from '../../types.ts';
 import { useDatabase } from '../../db-store.ts';
+import { pictures } from '../../pictures.ts';
 import { Icon } from '../Icon.tsx';
 import { DatabaseView } from '../db/DatabaseView.tsx';
 import { RowProps } from '../db/RowProps.tsx';
@@ -623,7 +624,7 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
         return <div className="pg-equation"><span className="muted">Equation</span>{textEditor(b, 'pg-code-body', 'E = mc^2')}</div>;
       case 'image':
         return b.url ? (
-          <figure className="pg-image"><img src={b.url} alt={b.name || ''} loading="lazy" decoding="async" />{textEditor(b, 'pg-caption', editable ? 'Write a caption' : '')}</figure>
+          <figure className="pg-image"><img src={pictures.src(b.url)} alt={b.name || ''} loading="lazy" decoding="async" />{textEditor(b, 'pg-caption', editable ? 'Write a caption' : '')}</figure>
         ) : <UrlInput label="Embed an image" placeholder="Paste an image link…" disabled={!editable} onSubmit={(u) => doc.update(b.id, { url: u })} onFile={(f) => upload(b.id, f)} accept="image/*" busy={uploading === b.id} />;
       case 'file':
       case 'bookmark':
@@ -788,7 +789,7 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
         <button className="icon-btn" aria-label="Page options" onClick={(e) => setPopup({ kind: 'pageMenu', rect: rectOf(e.currentTarget) })}><Icon n="more" /></button>
       </div>
 
-      {meta.cover && <div className={`pg-cover ${meta.cover.startsWith('preset:') ? `cv-${meta.cover.slice(7)}` : ''}`} style={meta.cover.startsWith('preset:') ? undefined : { backgroundImage: `url("${meta.cover.replace(/"/g, '%22')}")` }} />}
+      {meta.cover && <div className={`pg-cover ${meta.cover.startsWith('preset:') ? `cv-${meta.cover.slice(7)}` : ''}`} style={meta.cover.startsWith('preset:') ? undefined : { backgroundImage: `url("${(pictures.src(meta.cover) ?? '').replace(/"/g, '%22')}")` }} />}
       <div className="pg-head">
         {meta.icon && <button className="pg-icon" aria-label="Change icon" disabled={!editable} onClick={(e) => setPopup({ kind: 'icon', rect: rectOf(e.currentTarget) })}>{meta.icon}</button>}
         {editable && (!meta.icon || (!meta.cover && !rowRef)) && (
@@ -954,11 +955,11 @@ function BookmarkCard({ b, onTitle }: { b: Block; onTitle: (name: string) => voi
     return off;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [b.url, isFile]);
-  const image = pv?.image && /^https:[/][/]/i.test(pv.image) ? pv.image : '';
+  const image = pictures.src(pv?.image);
   return (
     <a className="pg-card" href={b.url} target="_blank" rel="noopener noreferrer">
       <Icon n={isFile ? 'paperclip' : 'file'} />
-      <span><strong>{pv?.title || b.name || hostOf(b.url!)}</strong>{pv?.description && <small className="pg-desc">{pv.description}</small>}<small>{pv?.site || b.url}</small></span>
+      <span><strong>{pv?.title || b.name || hostOf(b.url!)}</strong>{pv?.description && <small className="pg-desc">{pv.description}</small>}<small>{pv?.site || (isFile ? hostOf(b.url!) : b.url)}</small></span>
       {image && <img className="pg-card-img" src={image} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" />}
     </a>
   );
