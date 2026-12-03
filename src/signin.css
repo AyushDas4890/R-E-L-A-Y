@@ -1,55 +1,3 @@
-/* Boot (loading) screen, on the violet Aurora backdrop, and the light sign-in card. */
-
-/* ===== Boot ===== */
-.rl-boot {
-  --mx: 0; --my: 0;
-  position: fixed; inset: 0; z-index: 50; overflow: hidden; display: grid; place-items: center;
-  background: #0b0618; color: #fff; cursor: crosshair; user-select: none;
-  font-family: 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif;
-  -webkit-font-smoothing: antialiased;
-}
-.rl-boot-video { position: absolute; inset: -4%; animation: rl-boot-fade 1.4s ease-out both; }
-.rl-boot-video .au { position: absolute; inset: 0; }
-.rl-boot-shade { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 55%, rgba(11,6,24,.15) 0%, rgba(11,6,24,.55) 55%, rgba(11,6,24,.85) 100%); }
-.rl-boot-glow {
-  position: absolute; width: 60vmax; height: 60vmax; border-radius: 50%; pointer-events: none; mix-blend-mode: screen;
-  background: radial-gradient(circle, rgba(167,139,250,.35), rgba(124,58,237,.12) 35%, transparent 65%);
-  left: 50%; top: 50%;
-  transform: translate(calc(-50% + var(--mx) * 18vw), calc(-50% + var(--my) * 14vh));
-  animation: rl-boot-breathe 5s ease-in-out infinite;
-}
-.rl-boot-ripple {
-  position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; pointer-events: none;
-  border: 1.5px solid rgba(221,214,254,.9); box-shadow: 0 0 24px rgba(167,139,250,.6);
-  animation: rl-boot-ripple 1.2s cubic-bezier(.16,1,.3,1) forwards;
-}
-.rl-boot-lockup {
-  position: relative; display: grid; justify-items: center; gap: 14px; text-align: center; padding: 0 24px;
-  transform: translate(calc(var(--mx) * 10px), calc(var(--my) * 8px));
-}
-.rl-boot-mark { display: grid; place-items: center; width: 96px; height: 96px; border-radius: 28px; color: #fff;
-  background: rgba(255,255,255,.08); backdrop-filter: blur(18px) saturate(160%); -webkit-backdrop-filter: blur(18px) saturate(160%);
-  box-shadow: inset 0 0 0 1px rgba(255,255,255,.18), 0 30px 60px -20px rgba(124,58,237,.7);
-  animation: rl-boot-pop .9s cubic-bezier(.16,1,.3,1) both; }
-.rl-boot-mark .rl-mark path { fill: #fff; }
-.rl-boot-mark .rl-spark { display: none; }
-.rl-boot-word { display: flex; font-size: clamp(40px, 7vw, 72px); font-weight: 500; line-height: 1; letter-spacing: -.04em; overflow: hidden; }
-.rl-boot-word span { display: inline-block; animation: rl-boot-rise .8s cubic-bezier(.16,1,.3,1) both; }
-.rl-boot-status { margin: 4px 0 0; font-size: 17px; color: rgba(255,255,255,.85); animation: rl-boot-fade .8s .3s ease-out both; }
-.rl-boot-bar { width: min(260px, 60vw); height: 3px; border-radius: 3px; overflow: hidden; background: rgba(255,255,255,.14); }
-.rl-boot-bar i { display: block; height: 100%; width: 40%; border-radius: 3px; background: linear-gradient(90deg, #c4b5fd, #fff, #a78bfa); animation: rl-boot-slide 1.6s cubic-bezier(.65,0,.35,1) infinite; transition: width .4s ease; }
-.rl-boot-warm { margin: 0; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: rgba(255,255,255,.5); }
-.rl-boot-warm b { display: inline-block; font-weight: 600; color: #ddd6fe; animation: rl-boot-rise .5s cubic-bezier(.16,1,.3,1) both; }
-.rl-boot-hint { margin: 6px 0 0; max-width: 380px; padding: 8px 14px; border-radius: 12px; background: rgba(11,6,24,.45); font-size: 13px; line-height: 1.5; color: rgba(255,255,255,.8); animation: rl-boot-fade .6s ease-out both; }
-.rl-boot-foot { position: absolute; bottom: 20px; left: 0; right: 0; margin: 0; text-align: center; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: rgba(255,255,255,.35); }
-
-@keyframes rl-boot-fade { from { opacity: 0; } to { opacity: 1; } }
-@keyframes rl-boot-pop { from { opacity: 0; transform: scale(.6) rotate(-12deg); } to { opacity: 1; transform: none; } }
-@keyframes rl-boot-rise { from { opacity: 0; transform: translateY(110%); } to { opacity: 1; transform: none; } }
-@keyframes rl-boot-slide { 0% { transform: translateX(-120%); } 100% { transform: translateX(300%); } }
-@keyframes rl-boot-breathe { 0%, 100% { opacity: .75; } 50% { opacity: 1; } }
-@keyframes rl-boot-ripple { to { width: 360px; height: 360px; margin: -180px 0 0 -180px; opacity: 0; border-width: .5px; } }
-
 /* ===== Sign-in: a light card inside the public site frame (Login.tsx SignInStage). Tokens only. ===== */
 .si-light .ap-si-card { display: grid; gap: var(--spacing-3); text-align: center; }
 .si-light .ap-si-mark { display: grid; place-items: center; width: var(--spacing-12); height: var(--spacing-12); margin: 0 auto var(--spacing-1); border-radius: var(--radius-container); background: var(--color-background-muted); color: var(--color-text-primary); }
@@ -81,9 +29,3 @@
 .si-light .si-dev-name { display: flex; gap: var(--spacing-2); }
 .si-light .si-dev-name input { flex: 1; min-width: 0; }
 .si-light .ap-si-foot { margin: var(--spacing-2) 0 0; font-size: var(--font-size-xs); color: var(--color-text-secondary); }
-
-
-@media (prefers-reduced-motion: reduce) {
-  .rl-boot-video, .rl-boot-glow, .rl-boot-lockup { transform: none !important; animation: none !important; }
-  .rl-boot-word span, .rl-boot-mark { animation: none; }
-}
