@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ClipboardEvent } from 'react';
 import type { FileAttachment } from '../types.ts';
 import { useRelayCtx } from '../ctx.ts';
@@ -52,6 +52,14 @@ export function Composer({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const lastTyping = useRef(0);
   const ref = useRef<HTMLTextAreaElement>(null);
+
+  // Grows with what is typed, up to the CSS max-height, for browsers without `field-sizing: content`.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || CSS.supports?.('field-sizing', 'content')) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [text]);
 
   const mentionQuery = /(?:^|\s)@(\w*)$/.exec(text)?.[1];
   const mentionMatches =
@@ -158,7 +166,8 @@ export function Composer({
   };
 
   const submit = () => {
-    if (!text.trim() && files.length === 0) return;
+    // Offline, the status line above the box already says so; the draft simply waits.
+    if (!online || (!text.trim() && files.length === 0)) return;
     const why = problem();
     setFileError(why);
     if (why) return;
@@ -234,13 +243,25 @@ export function Composer({
           ))}
         </div>
       )}
-      {fileError && <div className="field-error">{fileError}</div>}
+      {!online && (
+        <div className="composer-status" role="status">
+          <span className="clip-dot" aria-hidden="true" /> Reconnecting to Relay… Your draft stays here and you can send it once you're back.
+        </div>
+      )}
+      {fileError && (
+        <div className="composer-error" role="alert">
+          <span>{fileError}</span>
+          <button className="icon-btn" aria-label="Dismiss" onClick={() => setFileError('')}>×</button>
+        </div>
+      )}
       <div className="composer-box">
         <textarea
           ref={ref}
           rows={1}
           value={text}
           placeholder={placeholder}
+          aria-label={placeholder}
+          aria-keyshortcuts="Enter Shift+Enter"
           onChange={(e) => onChange(e.target.value)}
           onPaste={onPaste}
           onKeyDown={(e) => {
@@ -252,12 +273,12 @@ export function Composer({
           }}
         />
         <div className="composer-actions">
-          <label className="icon-btn" title="Attach files" aria-label="Attach files">
+          <label className="icon-btn" title="Attach files (up to 5, 4 MB each)" aria-label="Attach files">
             <Icon n="plus" size={15} />
             <input type="file" multiple hidden onChange={(e) => { void addFiles(e.target.files); e.target.value = ''; }} />
           </label>
-          <button className="icon-btn" title="Emoji" onClick={() => setPicker(!picker)}><Icon n="smile" /></button>
-          <button className="icon-btn" title="Mention" onClick={() => setText(text + '@')}>@</button>
+          <button className="icon-btn" title="Emoji" aria-label="Emoji" aria-expanded={picker} onClick={() => setPicker(!picker)}><Icon n="smile" /></button>
+          <button className="icon-btn" title="Mention someone" aria-label="Mention someone" onClick={() => { setText(text + (text && !/\s$/.test(text) ? ' @' : '@')); ref.current?.focus(); }}>@</button>
           {recording ? (
             <span className="clip-live" role="status" aria-live="off">
               <span className="clip-dot" aria-hidden="true" />
@@ -266,17 +287,18 @@ export function Composer({
             </span>
           ) : (
             <>
-              <button className="icon-btn" title="Record audio clip" onClick={() => void startClip('audio')}><Icon n="mic" /></button>
-              <button className="icon-btn" title="Record screen clip" onClick={() => void startClip('screen')}><Icon n="video" /></button>
+              <button className="icon-btn" title="Record audio clip" aria-label="Record audio clip" onClick={() => void startClip('audio')}><Icon n="mic" /></button>
+              <button className="icon-btn" title="Record screen clip" aria-label="Record screen clip" onClick={() => void startClip('screen')}><Icon n="video" /></button>
             </>
           )}
           <span className="spacer" />
+          <span className="composer-hint" aria-hidden="true"><kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span>
           {onSchedule && (
             <button className="ghost-btn" disabled={!text.trim()} onClick={() => { const why = problem(); setFileError(why); if (!why) onSchedule(text, () => setText('')); }}>
               <Icon n="clock" /> Schedule
             </button>
           )}
-          <button className="send-btn" disabled={!text.trim() && files.length === 0} onClick={submit}>
+          <button className="send-btn" disabled={!online || (!text.trim() && files.length === 0)} title={online ? 'Send (Enter)' : 'Reconnecting…'} onClick={submit}>
             Send <Icon n="send" />
           </button>
         </div>

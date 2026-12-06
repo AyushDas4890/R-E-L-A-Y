@@ -183,7 +183,7 @@ kbd { font: 11px var(--font); border: 1px solid var(--line); border-radius: 5px;
 .composer-box { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 6px 10px 8px; }
 .composer-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 .composer-box textarea { border: 0; background: transparent; box-shadow: none !important; resize: none; padding: 6px 2px; max-height: 200px; field-sizing: content; min-height: 38px; }
-.composer-actions { display: flex; align-items: center; gap: 4px; }
+.composer-actions { display: flex; align-items: center; gap: 2px; min-height: 32px; }
 .popover { position: absolute; bottom: 100%; left: 0; margin-bottom: 8px; background: var(--raised); border: 1px solid var(--line); border-radius: 12px; padding: 6px; display: flex; flex-wrap: wrap; gap: 2px; box-shadow: 0 12px 30px rgba(0,0,0,.35); z-index: 20; }
 .actions .popover { right: 0; left: auto; width: 220px; top: 100%; bottom: auto; margin: 6px 0 0; }
 .emoji-pop { width: 220px; }
@@ -194,6 +194,15 @@ kbd { font: 11px var(--font); border: 1px solid var(--line); border-radius: 5px;
 .chip { background: var(--raised); border: 1px solid var(--line); border-radius: 99px; padding: 2px 10px; font-size: 13px; }
 .chip button { margin-left: 6px; color: var(--muted); }
 .field-error { color: #ff7a8c; font-size: 12px; }
+.composer-status, .composer-error { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; padding: 6px 8px 6px 12px; border-radius: 10px; font-size: 13px; }
+.composer-status { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--text); }
+.composer-error { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--text); box-shadow: inset 3px 0 var(--danger); }
+.composer-error > span { flex: 1; }
+.composer-error .icon-btn { width: 24px; height: 24px; }
+.composer-hint { font-size: 11px; color: var(--muted); margin-right: 6px; white-space: nowrap; }
+.composer-hint kbd { font: inherit; padding: 0 4px; border-radius: 4px; box-shadow: 0 0 0 1px var(--line); }
+.composer-box textarea { overflow-y: auto; }
+@media (max-width: 768px) { .composer-hint { display: none; } }
 .join-bar { margin: 0 20px 16px; padding: 14px; border: 1px dashed var(--line); border-radius: 14px; display: flex; justify-content: space-between; align-items: center; }
 
 .panel { width: 380px; flex: none; background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-width: 0; }
