@@ -37,13 +37,13 @@ export const storedType = (type: string): string => {
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
-// Rebuilds an attachment from what a client sent. Only an inline data URL is accepted: a
+// Rebuilds an attachment from what a client sent. Parameters may hold commas (`codecs=vp8,opus` from a recorder). Only an inline data URL is accepted: a
 // client-supplied `url` could point the server (file summaries) or other members' browsers
 // (javascript: links) anywhere, so it is dropped. Returns null when nothing usable is left.
 export function cleanUpload(raw: unknown): FileAttachment | null {
   if (!raw || typeof raw !== 'object') return null;
   const f = raw as Record<string, unknown>;
-  if (typeof f.dataUrl !== 'string' || !/^data:[\w.+-]+\/[\w.+-]+(;[\w=.+-]+)*;base64,/i.test(f.dataUrl)) return null;
+  if (typeof f.dataUrl !== 'string' || !/^data:[\w.+-]+\/[\w.+-]+(;[\w=.+,-]+)*;base64,/i.test(f.dataUrl)) return null;
   const size = Buffer.byteLength(f.dataUrl.slice(f.dataUrl.indexOf(',') + 1), 'base64');
   if (size > MAX_FILE_BYTES) return null;
   const type = typeof f.type === 'string' ? f.type.slice(0, 100) : '';

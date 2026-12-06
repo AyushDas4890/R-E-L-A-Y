@@ -151,6 +151,11 @@ kbd { font: 11px var(--font); border: 1px solid var(--line); border-radius: 5px;
 .meta { display: flex; gap: 8px; align-items: baseline; }
 .meta time, .edited { font-size: 12px; color: var(--muted); }
 .text > .edited { margin-left: 4px; cursor: default; }
+.clip-live { display: inline-flex; align-items: center; gap: 8px; }
+.clip-live time { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--text); }
+.clip-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); animation: clip-pulse 1s ease-in-out infinite; }
+@keyframes clip-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .clip-dot { animation: none; } }
 .edit-closed { margin: 6px 0 0; font-size: 12px; color: var(--danger); }
 .text { overflow-wrap: anywhere; }
 .mention { background: color-mix(in srgb, var(--signal) 28%, transparent); color: inherit; border-radius: 4px; padding: 0 4px; font-weight: 650; }

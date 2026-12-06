@@ -6,6 +6,7 @@ import { EMOJI } from '../format.tsx';
 import { Icon } from './Icon.tsx';
 import { useFileDrop } from '../dnd.ts';
 import { readDraft, saveDraft } from '../unsent.ts';
+import { CLIP_AUDIO_BITS, SCREEN_VIDEO_BITS, baseType, clipClock, clipName, clipStopReason, pickClipType } from '../clip.ts';
 import '../dnd.css';
 
 const MAX_FILE = 4 * 1024 * 1024;
@@ -47,6 +48,7 @@ export function Composer({
   const [picker, setPicker] = useState(false);
   const [fileError, setFileError] = useState('');
   const [recording, setRecording] = useState<null | 'audio' | 'screen'>(null);
+  const [elapsed, setElapsed] = useState(0);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const lastTyping = useRef(0);
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -64,37 +66,89 @@ export function Composer({
             .map((u) => ({ key: u.id, label: `@${u.name}`, token: `<@${u.id}>` })),
         ].slice(0, 6);
 
+  // Asks for the screen with sound first; some browsers refuse a request that includes audio, so it retries without.
+  const captureScreen = async (): Promise<MediaStream> => {
+    const video = { frameRate: { ideal: 15, max: 30 }, width: { max: 1920 }, height: { max: 1080 } };
+    try {
+      return await navigator.mediaDevices.getDisplayMedia({ video, audio: true });
+    } catch (err) {
+      if ((err as Error).name !== 'TypeError' && (err as Error).name !== 'NotSupportedError') throw err;
+      return navigator.mediaDevices.getDisplayMedia({ video });
+    }
+  };
+
   const startClip = async (kind: 'audio' | 'screen') => {
     setFileError('');
+    if (!navigator.mediaDevices || typeof MediaRecorder === 'undefined' || (kind === 'screen' && !navigator.mediaDevices.getDisplayMedia)) {
+      setFileError(`This browser can't record ${kind === 'screen' ? 'the screen' : 'audio'}.`);
+      return;
+    }
     let stream: MediaStream;
     try {
-      stream = kind === 'audio'
-        ? await navigator.mediaDevices.getUserMedia({ audio: true })
-        : await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      stream = kind === 'audio' ? await navigator.mediaDevices.getUserMedia({ audio: true }) : await captureScreen();
     } catch (err) {
+      const e = err as Error;
+      setFileError(e.name === 'NotAllowedError' ? 'Recording was cancelled or blocked by the browser.' : `Can't record: ${e.message}`);
+      return;
+    }
+    const mimeType = pickClipType(kind, (t) => MediaRecorder.isTypeSupported(t));
+    let recorder: MediaRecorder;
+    try {
+      recorder = new MediaRecorder(stream, {
+        ...(mimeType ? { mimeType } : {}),
+        audioBitsPerSecond: CLIP_AUDIO_BITS,
+        ...(kind === 'screen' ? { videoBitsPerSecond: SCREEN_VIDEO_BITS } : {}),
+      });
+    } catch (err) {
+      stream.getTracks().forEach((t) => t.stop());
       setFileError(`Can't record: ${(err as Error).message}`);
       return;
     }
     const chunks: Blob[] = [];
-    const recorder = new MediaRecorder(stream);
-    recorder.ondataavailable = (e) => chunks.push(e.data);
+    let bytes = 0;
+    let stoppedFor: '' | 'size' | 'time' = '';
+    const began = Date.now();
+    const tick = window.setInterval(() => {
+      const seconds = (Date.now() - began) / 1000;
+      setElapsed(seconds);
+      const why = clipStopReason(bytes, seconds);
+      if (why && recorder.state === 'recording') { stoppedFor = why; recorder.stop(); }
+    }, 250);
+    recorder.ondataavailable = (e) => {
+      if (e.data.size === 0) return;
+      chunks.push(e.data);
+      bytes += e.data.size;
+    };
     recorder.onstop = async () => {
+      window.clearInterval(tick);
       stream.getTracks().forEach((t) => t.stop());
+      recorderRef.current = null;
       setRecording(null);
-      const blob = new Blob(chunks, { type: recorder.mimeType });
+      setElapsed(0);
+      const type = baseType(recorder.mimeType || mimeType, kind);
+      const blob = new Blob(chunks, { type });
+      if (blob.size === 0) {
+        setFileError('Nothing was recorded. Try again.');
+        return;
+      }
       if (blob.size > MAX_FILE) {
         setFileError('Clip is over 4 MB. Record a shorter one.');
         return;
       }
-      const clip = await readBlob(blob, `${kind}-clip-${Date.now()}.webm`);
+      const clip = await readBlob(blob, clipName(kind, type, Date.now()));
       setFiles((prev) => [...prev, clip].slice(0, 5));
+      if (stoppedFor) setFileError(stoppedFor === 'size' ? 'Recording stopped at the 4 MB clip limit. The clip is attached.' : 'Recording stopped at the 2-minute limit. The clip is attached.');
     };
     // Stopping screen share from the browser bar ends the clip too.
     stream.getVideoTracks()[0]?.addEventListener('ended', () => recorder.state === 'recording' && recorder.stop());
     recorderRef.current = recorder;
-    recorder.start();
+    // Chunks every second, so the size check above sees the clip grow.
+    recorder.start(1000);
     setRecording(kind);
   };
+
+  // A clip still recording when the composer goes away (channel switch) is stopped, so the camera light goes off.
+  useEffect(() => () => { if (recorderRef.current?.state === 'recording') recorderRef.current.stop(); }, []);
 
   // Why the text can't go out right now, or an empty string.
   const problem = () => {
@@ -205,7 +259,11 @@ export function Composer({
           <button className="icon-btn" title="Emoji" onClick={() => setPicker(!picker)}><Icon n="smile" /></button>
           <button className="icon-btn" title="Mention" onClick={() => setText(text + '@')}>@</button>
           {recording ? (
-            <button className="ghost-btn danger" onClick={() => recorderRef.current?.stop()}><Icon n="stop" /> Stop {recording} clip</button>
+            <span className="clip-live" role="status" aria-live="off">
+              <span className="clip-dot" aria-hidden="true" />
+              <time aria-label="Recording time">{clipClock(elapsed)}</time>
+              <button className="ghost-btn danger" onClick={() => recorderRef.current?.stop()}><Icon n="stop" /> Stop {recording} clip</button>
+            </span>
           ) : (
             <>
               <button className="icon-btn" title="Record audio clip" onClick={() => void startClip('audio')}><Icon n="mic" /></button>

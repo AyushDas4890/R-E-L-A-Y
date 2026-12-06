@@ -4,7 +4,7 @@ import { createTally } from './guards.ts';
 import { costOf, createBucket, createLimiter, isDevUserId, pathOf, table } from './guards.ts';
 import { mergeWorkflows } from './access.ts';
 import { identityFromUser } from './auth.ts';
-import { storedType } from './files.ts';
+import { cleanUpload, storedType } from './files.ts';
 import { summarizeText, searchAnswer } from '../src/premium.ts';
 import type { Message, Workflow } from '../src/types.ts';
 
@@ -84,4 +84,11 @@ test('a numbered change counts once per tab, and the server knows how far each t
   t = 2 * 60 * 60 * 1000;
   tally.take('c', 1);
   assert.deepEqual(['a', 'b', 'c'].map(tally.last), [0, 0, 1]);
+});
+
+test('an upload whose type lists codecs is accepted', () => {
+  const dataUrl = 'data:video/webm;codecs=vp8,opus;base64,GkXfow==';
+  assert.equal(cleanUpload({ name: 'screen-clip.webm', type: 'video/webm;codecs=vp8,opus', dataUrl })?.dataUrl, dataUrl);
+  assert.equal(cleanUpload({ name: 'x', type: 'text/html', dataUrl: 'javascript:alert(1)' }), null);
+  assert.equal(cleanUpload({ name: 'x', type: 'video/webm', dataUrl: 'data:video/webm;a=<b>;base64,AA==' }), null);
 });

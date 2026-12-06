@@ -929,7 +929,10 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
           }
           return;
         }
-        const uploads = Array.isArray(ev.files) ? ev.files.slice(0, 5).map(cleanUpload).filter((f) => f !== null) : [];
+        const offered = Array.isArray(ev.files) ? ev.files.slice(0, 5) : [];
+        const uploads = offered.map(cleanUpload).filter((f) => f !== null);
+        // Say so when a file is dropped, instead of sending the message without it (or not at all) in silence.
+        if (uploads.length < offered.length) send(ws, { t: 'error', message: `${offered.length - uploads.length === 1 ? 'A file' : 'Some files'} couldn't be attached: each must be under 10 MB.` });
         if (!ev.text.trim() && !uploads.length) return;
         const stored = uploads.length ? await Promise.all(uploads.map((f) => files.offload(f))) : undefined;
         const posted = postMessage(ev.channelId, userId, ev.text, { threadId: threadId, files: stored });
