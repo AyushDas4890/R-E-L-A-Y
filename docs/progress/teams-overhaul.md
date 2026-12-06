@@ -394,7 +394,11 @@ change. Each step is tested, pushed to the branch and fast-forwarded to `main`.
       refused; it now goes through the same path as the sidebar (connect first, then message). The account card's
       label is now announced (it was on a role-less div). Checked and fine: drafts per channel and thread (each
       composer is keyed), emails in profiles (only admins and the person get them), the long-press timer.
-- [ ] 8. Pipeline board on phones.
+- [x] 8. Pipeline board on phones. The item drawer had no close button, so on a phone (no Escape key, a thin
+      strip of scrim) it was hard to leave: it now has a header with the item's title, the pipeline's name and
+      a close button that stays at the top while the drawer scrolls. Below 768 px the board snaps to one stage
+      column at a time when swiped. Checked at 375 and 1440 px: one title, close and Escape both close it, and
+      desktop scrolling doesn't snap.
 - [ ] 9. Final report.
 
 Left for the owner (need access I don't have, or a hard limit): verify `mail.flostudio.co` in GoDaddy DNS;

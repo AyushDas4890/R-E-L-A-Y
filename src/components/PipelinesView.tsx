@@ -18,7 +18,8 @@ import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { ClickableCard } from '@astryxdesign/core/ClickableCard';
 import { Card } from '@astryxdesign/core/Card';
 import { Banner } from '@astryxdesign/core/Banner';
-import { Drawer } from '@astryxdesign/core/Drawer';
+import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
+import { Layout, LayoutContent } from '@astryxdesign/core/Layout';
 import { Dialog } from '@astryxdesign/core/Dialog';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Link } from '@astryxdesign/core/Link';
@@ -109,7 +110,7 @@ function Board({ pipeline, items, onOpen }: { pipeline: Pipeline; items: WorkIte
   const { columns, done } = columnsOf(pipeline, items);
   return (
     // The stages sit side by side and scroll sideways on a narrow screen, like the line they stand for.
-    <ScrollableArea axis="inline" label={`${pipeline.name} board`}>
+    <ScrollableArea axis="inline" label={`${pipeline.name} board`} className="pipeline-board">
       <HStack gap={3} vAlign="start">
         {columns.map(({ stage, items: here }) => (
           <Column key={stage.id} title={stage.name} subtitle={teamName(stage.team, snap)} count={here.length}>
@@ -126,7 +127,7 @@ function Board({ pipeline, items, onOpen }: { pipeline: Pipeline; items: WorkIte
 
 function Column({ title, subtitle, count, children }: { title: string; subtitle: string; count: number; children: ReactNode }) {
   return (
-    <Card padding={3} variant="muted" width={272}>
+    <Card padding={3} variant="muted" width={272} className="pipeline-column">
       <VStack gap={2}>
         <HStack gap={2} hAlign="between" vAlign="center">
           <VStack gap={0.5}>
@@ -214,97 +215,101 @@ function ItemDrawer({ item, pipeline, onClose }: { item: WorkItem; pipeline: Pip
   // refusals from the server and problems with a file are shown in here.
   const [notice, setNotice] = useState('');
   useEffect(() => listen((ev) => { if (ev.t === 'error') setNotice(ev.message); }), [listen]);
+  const closeOnFalse = (isOpen: boolean) => { if (!isOpen) onClose(); };
 
   return (
-    <Drawer isOpen onOpenChange={(o) => { if (!o) onClose(); }} label={item.title} width={480} padding={5}>
-      <VStack gap={5}>
-        {notice && <Banner status="error" title={notice} endContent={<Button size="sm" label="Dismiss" onClick={() => setNotice('')} />} />}
-        <VStack gap={2}>
-          <Text type="supporting" size="sm">{pipeline.name}</Text>
-          <Heading level={2}>{item.title}</Heading>
-          <HStack gap={1} wrap="wrap">
-            <Token size="sm" color={item.state === 'done' ? 'green' : 'blue'} label={item.state === 'done' ? 'Done' : `${stage?.name} · ${stage ? teamName(stage.team, snap) : ''}`} />
-            {overdue(item, today()) && <Token size="sm" color="orange" label="Overdue" />}
-          </HStack>
-          <ProgressBar label={`Stage ${Math.min(at + 1, pipeline.stages.length)} of ${pipeline.stages.length}`} value={progressOf(pipeline, item) * 100} variant={item.blocked ? 'error' : item.state === 'done' ? 'success' : 'accent'} />
-        </VStack>
-
-        {item.blocked && <Banner status="error" title="Blocked" description={`${item.blocked.reason} (${nameOf(item.blocked.by)})`} endContent={working ? <Button size="sm" label="Unblock" onClick={() => op({ op: 'block', reason: null })} /> : undefined} />}
-        {item.handoff && (
-          <Banner status="warning" title={`Waiting for ${stageOf(pipeline, item.handoff.to)?.name} to accept`} description={item.handoff.note ? `“${item.handoff.note}” (${nameOf(item.handoff.by)})` : `Handed on by ${nameOf(item.handoff.by)}`}
-            endContent={
-              <HStack gap={1}>
-                {receiving && <Button size="sm" variant="primary" label="Accept" onClick={() => op({ op: 'accept' })} />}
-                {receiving && <Button size="sm" label="Return" onClick={giveBack} />}
-                {sender && !receiving && <Button size="sm" label="Withdraw" onClick={() => op({ op: 'withdraw' })} />}
+    // The header's close button is the way out on a phone, where there is no Escape key and little scrim to tap.
+    <Drawer isOpen onOpenChange={closeOnFalse} label={item.title} width={480} padding={5}>
+      <Layout header={<DrawerHeader title={item.title} subtitle={pipeline.name} onOpenChange={closeOnFalse} />}>
+        <LayoutContent>
+          <VStack gap={5}>
+            {notice && <Banner status="error" title={notice} endContent={<Button size="sm" label="Dismiss" onClick={() => setNotice('')} />} />}
+            <VStack gap={2}>
+              <HStack gap={1} wrap="wrap">
+                <Token size="sm" color={item.state === 'done' ? 'green' : 'blue'} label={item.state === 'done' ? 'Done' : `${stage?.name} · ${stage ? teamName(stage.team, snap) : ''}`} />
+                {overdue(item, today()) && <Token size="sm" color="orange" label="Overdue" />}
               </HStack>
-            } />
-        )}
+              <ProgressBar label={`Stage ${Math.min(at + 1, pipeline.stages.length)} of ${pipeline.stages.length}`} value={progressOf(pipeline, item) * 100} variant={item.blocked ? 'error' : item.state === 'done' ? 'success' : 'accent'} />
+            </VStack>
 
-        {working && !item.handoff && (
-          <HStack gap={2} wrap="wrap">
-            <Button variant="primary" label={next ? `Hand off to ${next.name}` : 'Finish'} isDisabled={!!item.blocked || open > 0} onClick={handOn} />
-            {!item.blocked && <Button label="Mark blocked" onClick={block} />}
-            {me.manages && <Selector label="Move to stage" isLabelHidden placeholder="Move to…" size="md" options={pipeline.stages.filter((s) => s.id !== item.stageId).map((s) => ({ value: s.id, label: s.name }))} onChange={moveTo} />}
-          </HStack>
-        )}
-        {working && open > 0 && !item.handoff && <Text type="supporting" size="sm">{open} checklist {open === 1 ? 'item' : 'items'} left before it can be handed on.</Text>}
+            {item.blocked && <Banner status="error" title="Blocked" description={`${item.blocked.reason} (${nameOf(item.blocked.by)})`} endContent={working ? <Button size="sm" label="Unblock" onClick={() => op({ op: 'block', reason: null })} /> : undefined} />}
+            {item.handoff && (
+              <Banner status="warning" title={`Waiting for ${stageOf(pipeline, item.handoff.to)?.name} to accept`} description={item.handoff.note ? `“${item.handoff.note}” (${nameOf(item.handoff.by)})` : `Handed on by ${nameOf(item.handoff.by)}`}
+                endContent={
+                  <HStack gap={1}>
+                    {receiving && <Button size="sm" variant="primary" label="Accept" onClick={() => op({ op: 'accept' })} />}
+                    {receiving && <Button size="sm" label="Return" onClick={giveBack} />}
+                    {sender && !receiving && <Button size="sm" label="Withdraw" onClick={() => op({ op: 'withdraw' })} />}
+                  </HStack>
+                } />
+            )}
 
-        {item.state === 'active' && (
-          <VStack gap={2}>
-            <Heading level={3}>{stage?.name} checklist</Heading>
-            {checks.length === 0 && <Text type="supporting" size="sm">No checklist for this stage.</Text>}
-            {checks.map((c, i) => <CheckboxInput key={i} label={c.text} value={c.done} isDisabled={!working} onChange={(done) => op({ op: 'check', index: i, done })} />)}
-            {working && <TextInput label="Add a checklist item" isLabelHidden placeholder="Add a checklist item, press Enter" value={check} onChange={setCheck} onEnter={() => { if (check.trim()) { op({ op: 'itemUpdate', patch: { addCheck: check } }); setCheck(''); } }} />}
+            {working && !item.handoff && (
+              <HStack gap={2} wrap="wrap">
+                <Button variant="primary" label={next ? `Hand off to ${next.name}` : 'Finish'} isDisabled={!!item.blocked || open > 0} onClick={handOn} />
+                {!item.blocked && <Button label="Mark blocked" onClick={block} />}
+                {me.manages && <Selector label="Move to stage" isLabelHidden placeholder="Move to…" size="md" options={pipeline.stages.filter((s) => s.id !== item.stageId).map((s) => ({ value: s.id, label: s.name }))} onChange={moveTo} />}
+              </HStack>
+            )}
+            {working && open > 0 && !item.handoff && <Text type="supporting" size="sm">{open} checklist {open === 1 ? 'item' : 'items'} left before it can be handed on.</Text>}
+
+            {item.state === 'active' && (
+              <VStack gap={2}>
+                <Heading level={3}>{stage?.name} checklist</Heading>
+                {checks.length === 0 && <Text type="supporting" size="sm">No checklist for this stage.</Text>}
+                {checks.map((c, i) => <CheckboxInput key={i} label={c.text} value={c.done} isDisabled={!working} onChange={(done) => op({ op: 'check', index: i, done })} />)}
+                {working && <TextInput label="Add a checklist item" isLabelHidden placeholder="Add a checklist item, press Enter" value={check} onChange={setCheck} onEnter={() => { if (check.trim()) { op({ op: 'itemUpdate', patch: { addCheck: check } }); setCheck(''); } }} />}
+              </VStack>
+            )}
+
+            <VStack gap={3}>
+              <Selector label="Assignee" hasClear options={assignable.map((u) => ({ value: u.id, label: u.name }))} value={item.assignee ?? null} isDisabled={!working} onChange={(v: string | null) => op({ op: 'itemUpdate', patch: { assignee: v ?? null } })} />
+              <DateInput label="Due" value={item.due as ComponentProps<typeof DateInput>['value']} isDisabled={!working} onChange={(v) => op({ op: 'itemUpdate', patch: { due: v ?? null } })} />
+              <TextArea label="Notes" value={notes} rows={4} isDisabled={!working} onChange={setNotes} onBlur={() => { if (notes !== item.notes) op({ op: 'itemUpdate', patch: { notes } }); }} />
+            </VStack>
+
+            <VStack gap={2}>
+              <Heading level={3}>Files</Heading>
+              {item.files.length === 0 && <Text type="supporting" size="sm">No files yet.</Text>}
+              {item.files.length > 0 && (
+                <List hasDividers density="compact">
+                  {item.files.map((f) => {
+                    const latest = f.versions.at(-1)!;
+                    const href = latest.url ?? latest.dataUrl;
+                    return (
+                      <ListItem key={f.id} label={f.name} description={`${f.versions.length > 1 ? `Version ${f.versions.length} · ` : ''}${Math.max(1, Math.round(latest.size / 1024))} KB · ${stageOf(pipeline, f.stageId)?.name ?? ''} · ${nameOf(latest.by)}`}
+                        endContent={href ? <Link href={href} isExternalLink>Open</Link> : undefined} />
+                    );
+                  })}
+                </List>
+              )}
+              {working && (me.uploads
+                ? <FileInput label="Add a file" description={`Up to ${LIMITS.fileBytes / 1024 / 1024} MB. A file with the same name becomes its next version.`} value={picked} maxSize={LIMITS.fileBytes} onChange={(f) => void upload(Array.isArray(f) ? f[0] ?? null : f)} />
+                : <Text type="supporting" size="sm">Your role in this workspace can’t upload files.</Text>)}
+            </VStack>
+
+            <VStack gap={2}>
+              <Heading level={3}>Links</Heading>
+              {item.links.map((l) => <Link key={l.id} href={l.url} isExternalLink>{l.title}</Link>)}
+              {working && <TextInput label="Add a link" isLabelHidden type="url" placeholder="https://… then Enter" value={link} onChange={setLink} onEnter={() => { if (link.trim()) { op({ op: 'link', url: link.trim(), title: '' }); setLink(''); } }} />}
+            </VStack>
+
+            <VStack gap={2}>
+              <Heading level={3}>Comments</Heading>
+              {item.comments.map((c) => <Text key={c.id} as="p"><Text weight="semibold">{nameOf(c.userId)}</Text> {c.text}</Text>)}
+              <TextInput label="Comment" isLabelHidden placeholder="Write a comment, press Enter" value={comment} onChange={setComment} onEnter={() => { if (comment.trim()) { op({ op: 'comment', text: comment }); setComment(''); } }} />
+            </VStack>
+
+            <VStack gap={2}>
+              <Heading level={3}>Timeline</Heading>
+              <List density="compact">
+                {[...item.timeline].reverse().map((e, i) => <ListItem key={i} label={timelineText(e, nameOf, pipeline)} description={new Date(e.at).toLocaleString()} />)}
+              </List>
+            </VStack>
           </VStack>
-        )}
-
-        <VStack gap={3}>
-          <Selector label="Assignee" hasClear options={assignable.map((u) => ({ value: u.id, label: u.name }))} value={item.assignee ?? null} isDisabled={!working} onChange={(v: string | null) => op({ op: 'itemUpdate', patch: { assignee: v ?? null } })} />
-          <DateInput label="Due" value={item.due as ComponentProps<typeof DateInput>['value']} isDisabled={!working} onChange={(v) => op({ op: 'itemUpdate', patch: { due: v ?? null } })} />
-          <TextArea label="Notes" value={notes} rows={4} isDisabled={!working} onChange={setNotes} onBlur={() => { if (notes !== item.notes) op({ op: 'itemUpdate', patch: { notes } }); }} />
-        </VStack>
-
-        <VStack gap={2}>
-          <Heading level={3}>Files</Heading>
-          {item.files.length === 0 && <Text type="supporting" size="sm">No files yet.</Text>}
-          {item.files.length > 0 && (
-            <List hasDividers density="compact">
-              {item.files.map((f) => {
-                const latest = f.versions.at(-1)!;
-                const href = latest.url ?? latest.dataUrl;
-                return (
-                  <ListItem key={f.id} label={f.name} description={`${f.versions.length > 1 ? `Version ${f.versions.length} · ` : ''}${Math.max(1, Math.round(latest.size / 1024))} KB · ${stageOf(pipeline, f.stageId)?.name ?? ''} · ${nameOf(latest.by)}`}
-                    endContent={href ? <Link href={href} isExternalLink>Open</Link> : undefined} />
-                );
-              })}
-            </List>
-          )}
-          {working && (me.uploads
-            ? <FileInput label="Add a file" description={`Up to ${LIMITS.fileBytes / 1024 / 1024} MB. A file with the same name becomes its next version.`} value={picked} maxSize={LIMITS.fileBytes} onChange={(f) => void upload(Array.isArray(f) ? f[0] ?? null : f)} />
-            : <Text type="supporting" size="sm">Your role in this workspace can’t upload files.</Text>)}
-        </VStack>
-
-        <VStack gap={2}>
-          <Heading level={3}>Links</Heading>
-          {item.links.map((l) => <Link key={l.id} href={l.url} isExternalLink>{l.title}</Link>)}
-          {working && <TextInput label="Add a link" isLabelHidden type="url" placeholder="https://… then Enter" value={link} onChange={setLink} onEnter={() => { if (link.trim()) { op({ op: 'link', url: link.trim(), title: '' }); setLink(''); } }} />}
-        </VStack>
-
-        <VStack gap={2}>
-          <Heading level={3}>Comments</Heading>
-          {item.comments.map((c) => <Text key={c.id} as="p"><Text weight="semibold">{nameOf(c.userId)}</Text> {c.text}</Text>)}
-          <TextInput label="Comment" isLabelHidden placeholder="Write a comment, press Enter" value={comment} onChange={setComment} onEnter={() => { if (comment.trim()) { op({ op: 'comment', text: comment }); setComment(''); } }} />
-        </VStack>
-
-        <VStack gap={2}>
-          <Heading level={3}>Timeline</Heading>
-          <List density="compact">
-            {[...item.timeline].reverse().map((e, i) => <ListItem key={i} label={timelineText(e, nameOf, pipeline)} description={new Date(e.at).toLocaleString()} />)}
-          </List>
-        </VStack>
-      </VStack>
-      {ask && <AskDialog ask={ask} onClose={() => setAsk(null)} />}
+          {ask && <AskDialog ask={ask} onClose={() => setAsk(null)} />}
+        </LayoutContent>
+      </Layout>
     </Drawer>
   );
 }

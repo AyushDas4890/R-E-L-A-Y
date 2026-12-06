@@ -143,3 +143,9 @@
   outline: 2px solid var(--accent); outline-offset: 1px;
 }
 
+
+/* Pipelines: on a phone the board moves one stage at a time instead of stopping between columns. */
+@media (max-width: 768px) {
+  .pipeline-board { scroll-snap-type: x mandatory; }
+  .pipeline-board .pipeline-column { scroll-snap-align: start; }
+}
