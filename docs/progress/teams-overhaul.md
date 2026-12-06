@@ -280,3 +280,81 @@ no pending-invite card on Home because the invite is used at sign-in.
 4. Can guests send connection requests to people outside their workspace? (Built: yes.)
 5. Make the `relay-files` Supabase bucket private. Files are already served through signed `/f/` links, but
    the bucket is a Supabase change, so it's a hard limit.
+
+## Phase 5: Pipelines (done; three owner questions open)
+
+Spec: `docs/specs/2026-12-pipelines.md`. No package, schema, bucket, env or deploy change. A new entity,
+separate from Workflows.
+
+- ✅ 5.1 Model and rules. `src/pipelines.ts` holds the types (pipeline, stage owned by a team, work item with
+  checklist per stage, assignee, due date, notes, versioned files, links, comments, timeline) and every
+  transition as a pure function that returns a verdict: `handoff` (`:134`; the last stage finishes the item),
+  `accept` (`:161`), `giveBack` (`:173`), `withdraw`, `setBlocked`, `move` (`:208`, pipeline managers only,
+  with a note), `check`, `edit`, `addFile` (`:266`, a same-name file becomes the next version; limits from
+  section 6 of the spec), `addLink` (http/https only), `comment`. A team is a teamspace or a user group.
+  `cleanPipelines` / `cleanItems` fill and repair stored data from `normalize()` (`server/index.ts:268`); IDs
+  such as `__proto__` are refused.
+- ✅ 5.2 Server. `server/pipelineRuntime.ts` applies the rules (`handle`, `:78`) for the `pipeline` event
+  (`server/index.ts:899`, rate-limited in `server/guards.ts`). Only **Manage pipelines** creates, edits or
+  archives a pipeline, and stage teams must exist. Each person gets only the pipelines that have a stage on one
+  of their teams (`stateFor`, `:43`) in the snapshot (`server/index.ts:552`) and in `pipelines` pushes; state is
+  pushed again when teamspace or group membership changes. A file upload is first tried on a copy
+  (`structuredClone`, `:187`), so a refused file is never stored, then goes through the existing `FileStore`
+  and its signed `/f/` links. A handoff tells the receiving team (`pipelineNews` toast) and adds to their
+  `waiting` count. Audit: `pipeline.create`, `pipeline.update`, `pipeline.archive`, `item.move`.
+- ✅ 5.3 Client. Company → **Pipelines** (`src/components/PipelinesView.tsx`, all Astryx): a pipeline picker, a
+  column per stage plus Done, item cards with stage token, progress bar, blocked/overdue state, assignee and
+  file count. The item drawer (`:168`) shows the blocked and handoff banners with **Accept / Return /
+  Withdraw**, **Hand off to …** (disabled until the checklist is done), **Mark blocked**, **Move** for managers,
+  checklist, assignee, due date, notes, files with versions, links, comments and the timeline in sentences.
+  The pipeline editor (`:334`) sets stages, their team and checklist. The sidebar's Pipelines row carries a
+  badge of handoffs waiting for your teams, and each teamspace gets a **Handoffs** row (`src/App.tsx:500`)
+  that filters the view to handoffs waiting for that space. Buttons are hidden with the same rules the server
+  uses (`src/pipelineView.ts` `actorFromSnapshot`); the server checks again.
+- ✅ Tests: `src/pipelines.test.ts` (10: every transition allowed and refused, progress, limits, cleaning),
+  `src/pipelineView.test.ts` (4), `server/pipelines.test.ts` (5, real server: only managers create; Design →
+  Development with a file, two versions, the checklist gate, news and waiting count, Design can't accept its
+  own handoff, Dan accepts; a stranger never receives an event naming the item; a role without **Upload
+  files** is refused; restart).
+
+Three-user browser run (fresh `DATA_DIR`, outbox email, headless Chromium, real sign-up and confirmation):
+Bo created "Motors" and an invite; Ann and Dan joined. Bo made a **Design team** user group with Ann and an
+**Engineering** teamspace Dan joined, then the **Car line** pipeline: Design (Design team, checklist "Specs")
+→ Development (Engineering) → QA → Release. Ann saw the pipeline, created **Door handle**, and **Hand off to
+Development** was disabled. She attached `door-spec.txt`, ticked Specs and handed off with "Specs are in
+door-spec.txt"; the banner read "Waiting for Development to accept" and she had no Accept button. Dan got the
+toast "“Door handle” is waiting for Development to accept it", a **1** on Pipelines and on Engineering →
+Handoffs. The Handoffs view listed the item with the note; Dan accepted. The board then showed Door handle in
+Development (stage 2 of 4, 1 file), the Handoffs count was gone, the file was on the item and the timeline read
+"Dan Dev accepted it into Development". Screenshots (scratchpad `shots/p5-*`): empty state, new pipeline,
+empty board, item in Design, handed off, space handoffs, board after, item in Development, board at 375.
+
+Fixed during the run: the drawer's questions (hand off, return, block, move) opened behind it and couldn't be
+used. The Astryx Drawer is a native modal `<dialog>`, so everything outside it is inert, including the app's
+`promptDialog`, which `DialogHost` draws as a normal modal (`src/components/DialogHost.tsx:39`). The drawer
+now asks inside itself with an Astryx Dialog (`AskDialog`, `src/components/PipelinesView.tsx:308`).
+
+Verification: `npm test` 488 pass / 0 fail; `npm run lint` clean; `npm run build` ok;
+`npx astryx doctor --built dist` no failures, one warning (theme fonts, from before). `PipelinesView.tsx`
+passes the Astryx purity check with no findings.
+
+Not verified: storage in Supabase. Locally `FileStore` keeps files inline, so the run's file link was a
+`data:` URL; the signed-link path is shared with message files and covered there, not by this run. Relay's
+own toasts (for example a server refusal) show under the drawer's scrim while it is open: readable, but
+dimmed and not dismissable until the drawer closes. On a phone the board scrolls sideways one column at a time.
+
+### Decisions taken without the owner (Phase 5)
+
+From the spec: pipelines live in the workspace document (no schema change); a team is a teamspace or a user
+group; handoffs go to the next stage only, and managers can **Move** with a note; a stage's checklist must be
+done before handoff; the receiving team can **Return** with a note; visibility follows the stage teams;
+notifications are in-app only; storage option A (existing FileStore, 8 MB a file, 10 versions, 50 files and
+100 MB an item).
+
+### Blockers and open questions for the owner (Phase 5)
+
+1. Storage: stay with A, or add a private `relay-pipelines` bucket (B) and signed direct uploads for large
+   files (D)? B and D are a bucket change, so they wait for you.
+2. Should handoffs also be emailed to the receiving team when they're away?
+3. Should a stage be able to hand off to a team other than the next stage's (routing), or is **Move** enough?
+4. Still open from Phase 4: make the `relay-files` bucket private. Pipeline files use it too.

@@ -122,7 +122,7 @@ base64-encoded; the composer keeps its own 4 MB), 10 versions a file (the oldest
 
 **Proposed, waiting for the owner:**
 - B. A dedicated private bucket `relay-pipelines` with Supabase's own size limit (for example 50 MB a file) and
-  signed URLs, so big design files fit and the 10 MB cap rises for pipelines only. That's a bucket change.
+  signed URLs, so big design files fit and the 8 MB cap rises for pipelines only. That's a bucket change.
 - C. Make `relay-files` private (Phase 4, question 5). With A, that is enough for private storage.
 - D. Uploading big files straight to storage with signed upload URLs, rather than through the WebSocket
   (12 MB frame limit today). This needs the bucket from B and some client work, but no new package.
