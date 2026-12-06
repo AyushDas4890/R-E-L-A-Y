@@ -3,6 +3,9 @@
 import { useLayoutEffect, useRef, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { formatDateId, formatRange, hasFlag, inlineMarkdown, parseMarkdown, plain, richLength, sameRich, setColor, setLink, tidy, trigger, type Draft } from '../../editor.ts';
 import type { Rich } from '../../types.ts';
+import { promptDialog } from '../../dialogs.ts';
+
+const linkProblem = (url: string) => (/^(https?:\/\/|mailto:)\S+/i.test(url.trim()) ? '' : 'Start the link with https://, http:// or mailto:');
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -242,8 +245,10 @@ export function Editable(p: EditableProps) {
       }
       if (k === 'k' && i.start !== i.end) {
         e.preventDefault();
-        const url = window.prompt('Link to (https://…)', 'https://');
-        if (url && /^(https?:\/\/|mailto:)/i.test(url)) commit(setLink(i.spans, i.start, i.end, url), i.start, i.end);
+        void promptDialog({ title: 'Add link', label: 'Link to', defaultValue: 'https://', confirmLabel: 'Add link', validate: linkProblem }).then((url) => {
+          // The block may have changed while the dialog was open; only apply the link to the text it was meant for.
+          if (url && ref.current && plain(fromDom(ref.current)) === plain(i.spans)) commit(setLink(i.spans, i.start, i.end, url.trim()), i.start, i.end);
+        });
         return;
       }
     }

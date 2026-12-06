@@ -4,6 +4,7 @@ import { useRelayCtx } from '../ctx.ts';
 import { channelLabel, timeLabel } from '../format.tsx';
 import { inviteEnds, inviteWorks } from '../premium.ts';
 import { Modal } from './Modals.tsx';
+import { confirmDialog } from '../dialogs.ts';
 
 type Tab = 'analytics' | 'members' | 'invites' | 'groups' | 'policies' | 'flags' | 'audit';
 const TABS: { id: Tab; label: string }[] = [
@@ -107,7 +108,7 @@ function MembersTab() {
             <option value="member">Member</option>
             <option value="guest">Guest</option>
           </select>
-          {u.id !== snap.me && <button className="ghost-btn danger" onClick={() => { if (confirm(`Remove ${u.name} from ${snap.workspace.name}? They are signed out at once and can't rejoin, even with an invite, until you restore them.`)) send({ t: 'removeMember', userId: u.id }); }}>Remove</button>}
+          {u.id !== snap.me && <button className="ghost-btn danger" onClick={async () => { if (await confirmDialog({ title: `Remove ${u.name}?`, message: `They are signed out of ${snap.workspace.name} at once and can't rejoin, even with an invite, until you restore them.`, confirmLabel: 'Remove', danger: true })) send({ t: 'removeMember', userId: u.id }); }}>Remove</button>}
         </div>
       ))}
       {removed.length > 0 && <p className="muted small">Removed people</p>}

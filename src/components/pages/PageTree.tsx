@@ -4,6 +4,7 @@ import type { ClientEvent, PageNode, Teamspace } from '../../types.ts';
 import { DB_PRESETS } from '../../templates.ts';
 import { Icon } from '../Icon.tsx';
 import { Popover, usePopover } from '../ui/Popover.tsx';
+import { confirmDialog } from '../../dialogs.ts';
 
 const loadOpen = (): Record<string, boolean> => {
   try {
@@ -342,9 +343,9 @@ export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOp
                   className="icon-btn danger"
                   title="Delete permanently"
                   aria-label="Delete permanently"
-                  onClick={(e) => {
+                  onClick={async (e) => {
                     e.stopPropagation();
-                    if (confirm(`Permanently delete "${n.title || 'Untitled'}"? This cannot be undone.`)) {
+                    if (await confirmDialog({ title: `Permanently delete "${n.title || 'Untitled'}"?`, message: 'This cannot be undone.', confirmLabel: 'Delete', danger: true })) {
                       send({ t: 'pageDelete', id: n.id });
                     }
                   }}

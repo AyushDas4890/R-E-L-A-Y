@@ -8,12 +8,34 @@ import type { Appearance } from '../appearance.ts';
 import { AppearanceSettings } from './Appearance.tsx';
 import { Icon } from './Icon.tsx';
 
+// Modals can stack (a confirm opened from inside another modal), so only the newest one answers Escape.
+const openModals: object[] = [];
+
+/** Keeps Tab and Shift+Tab inside the dialog: from the last focusable control Tab wraps to the first, and back. */
+function trapTab(e: React.KeyboardEvent<HTMLDivElement>) {
+  if (e.key !== 'Tab') return;
+  const focusable = [...e.currentTarget.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+    .filter((el) => !(el as HTMLButtonElement).disabled && el.offsetParent !== null);
+  if (focusable.length === 0) { e.preventDefault(); return; }
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  const active = document.activeElement;
+  if (e.shiftKey && (active === first || active === e.currentTarget)) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
+}
+
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
+  const [token] = useState(() => ({}));
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    openModals.push(token);
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && openModals[openModals.length - 1] === token) onClose(); };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      const at = openModals.indexOf(token);
+      if (at >= 0) openModals.splice(at, 1);
+    };
+  }, [onClose, token]);
   // Focus moves into the dialog on open (unless a field inside already took it with autoFocus) and goes
   // back to whatever had it before when the dialog closes.
   const dialog = useRef<HTMLDivElement>(null);
@@ -34,7 +56,7 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
   useEffect(() => { if (pending.current) { clearTimeout(pending.current); pending.current = 0; } });
   return (
     <div className="scrim" onMouseDown={onClose}>
-      <div ref={dialog} tabIndex={-1} className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} onMouseDown={(e) => e.stopPropagation()}>
+      <div ref={dialog} tabIndex={-1} className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} onKeyDown={trapTab} onMouseDown={(e) => e.stopPropagation()}>
         <header>
           <h2>{title}</h2>
           <button className="icon-btn" aria-label="Close" onClick={onClose}>×</button>

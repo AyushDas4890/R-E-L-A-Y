@@ -32,6 +32,7 @@ import { Icon } from './Icon.tsx';
 import { carriesFiles, carriesTextOrLink, classifyDrop, isTextFile, moveBefore, nudge, orderBy, useReorder, useSavedOrder, WORKSPACE_ORDER_KEY } from '../dnd.ts';
 import '../home.css';
 import '../dnd.css';
+import { confirmDialog } from '../dialogs.ts';
 
 interface Props {
   name: string;
@@ -81,7 +82,7 @@ function HomeCard({ item, send, order }: { item: HomeItem; send: Props['send']; 
           {/* The grip stays a native button: useReorder spreads drag and key handlers onto it. */}
           <button className="hs-grip" aria-label={`Move ${label.toLowerCase()}: drag, or press the arrow keys`} title="Drag to reorder" {...order.handleProps(item.id, () => cardRef.current)} {...order.keyProps((d) => order.nudge(item.id, d))}>⠿</button>
           <Text type="supporting" className="hs-kind">{label}</Text>
-          <IconButton size="sm" variant="ghost" label={`Delete ${label.toLowerCase()}`} tooltip="Delete" icon={<AxIcon icon="close" />} onClick={() => { if (confirm(`Delete this ${label.toLowerCase()}?`)) send({ t: 'homeRemove', id: item.id }); }} />
+          <IconButton size="sm" variant="ghost" label={`Delete ${label.toLowerCase()}`} tooltip="Delete" icon={<AxIcon icon="close" />} onClick={async () => { if (await confirmDialog({ title: `Delete this ${label.toLowerCase()}?`, confirmLabel: 'Delete', danger: true })) send({ t: 'homeRemove', id: item.id }); }} />
         </HStack>
         <Field size="lg" label="Title" placeholder="Untitled" value={item.title} onCommit={(title) => patch({ title })} />
         {item.kind === 'note' && <Field multiline label="Note text" placeholder="Write anything…" value={item.text} onCommit={(text) => patch({ text })} />}

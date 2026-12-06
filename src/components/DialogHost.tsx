@@ -8,7 +8,7 @@ export function DialogHost() {
   const state = useSyncExternalStore(dialogs.subscribe, dialogs.get);
   const top = state.dialogs[0];
   return (
-    <>
+    <div className="dialog-layer">
       {top && <DialogView key={top.id} dialog={top} />}
       {state.toasts.length > 0 && (
         <div className="toast-stack" role="status" aria-live="polite">
@@ -20,7 +20,7 @@ export function DialogHost() {
           ))}
         </div>
       )}
-    </>
+    </div>
   );
 }
 

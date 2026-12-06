@@ -17,6 +17,7 @@ import { usePopover } from '../ui/Popover.tsx';
 import { ShareMenu } from './ShareMenu.tsx';
 import { AssistantPanel, CommentsPanel, HistoryPanel } from './SidePanels.tsx';
 import { Editable, caretLine, formatSelection, selectionIn, setSelection, type CaretInfo, type MentionLabel } from './Editable.tsx';
+import { confirmDialog, promptDialog, toast } from '../../dialogs.ts';
 
 const COLORS = ['gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'];
 const COVERS = ['sunrise', 'ocean', 'forest', 'dusk', 'slate', 'rose', 'sand', 'mint'];
@@ -459,7 +460,7 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
     if (popup.kind === 'cover') {
       return [
         ...COVERS.map((c) => ({ key: c, label: c[0].toUpperCase() + c.slice(1), run: () => { patchMeta({ cover: `preset:${c}` }); close(); } })),
-        { key: 'url', label: 'Image link…', run: () => { const u = window.prompt('Image link (https://…)', 'https://'); if (u) patchMeta({ cover: u }); close(); } },
+        { key: 'url', label: 'Image link…', run: async () => { close(); const u = await promptDialog({ title: 'Cover image', label: 'Image link', defaultValue: 'https://', confirmLabel: 'Use image', validate: (v) => (/^https?:\/\/\S+/i.test(v.trim()) ? '' : 'Use a link that starts with https://') }); if (u) patchMeta({ cover: u.trim() }); } },
         { key: 'none', label: 'Remove cover', run: () => { patchMeta({ cover: '' }); close(); } },
       ];
     }
@@ -740,7 +741,7 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
 
   // Sends a chosen file to the server, which stores it and answers with its link.
   const upload = (blockId: string, file: File) => {
-    if (file.size > 10 * 1024 * 1024) return window.alert('That file is too large (limit 10 MB).');
+    if (file.size > 10 * 1024 * 1024) return toast('That file is too large (limit 10 MB).', 'error');
     setUploading(blockId);
     const reader = new FileReader();
     reader.onload = () => send({ t: 'pageUpload', id: pageId, blockId, file: { name: file.name, type: file.type, size: file.size, dataUrl: String(reader.result) } });
@@ -772,7 +773,7 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
         <div className="pg-banner">
           <span>This page is in the trash.</span>
           <button className="ghost-btn" onClick={() => send({ t: 'pageRestore', id: pageId })}>Restore</button>
-          <button className="ghost-btn danger" onClick={() => { if (confirm('Delete this page and everything inside it for good?')) send({ t: 'pageDelete', id: pageId }); }}>Delete permanently</button>
+          <button className="ghost-btn danger" onClick={async () => { if (await confirmDialog({ title: 'Delete this page for good?', message: 'The page and everything inside it are removed. This cannot be undone.', confirmLabel: 'Delete permanently', danger: true })) send({ t: 'pageDelete', id: pageId }); }}>Delete permanently</button>
         </div>
       )}
       {meta.locked && !trashed && <div className="pg-banner"><Icon n="lock" size={14} /> <span>This page is locked. {doc.level === 'full' ? 'Unlock it from the ••• menu to edit.' : 'Ask someone with full access to unlock it.'}</span></div>}
@@ -912,6 +913,18 @@ function Menu({ rect, items, sel, onClose, grid }: { rect: DOMRect; items: Item[
   );
 }
 
+// The link dialog takes focus, which clears the text selection, so the range is remembered and put back
+// before the link is applied.
+async function addLink(el: HTMLElement) {
+  const s = selectionIn(el);
+  if (!s || s.start === s.end) return;
+  const url = await promptDialog({ title: 'Add link', label: 'Link to', defaultValue: 'https://', confirmLabel: 'Add link', validate: (v) => (/^(https?:\/\/|mailto:)\S+/i.test(v.trim()) ? '' : 'Start the link with https://, http:// or mailto:') });
+  if (!url || !el.isConnected) return;
+  el.focus();
+  setSelection(el, s.start, s.end);
+  formatSelection(el, { kind: 'link', url: url.trim() });
+}
+
 function SelectionBar({ rect, el, onTurn }: { rect: DOMRect; el: HTMLElement; onTurn: (r: DOMRect) => void }) {
   const [colors, setColors] = useState(false);
   const act = (a: Parameters<typeof formatSelection>[1]) => formatSelection(el, a);
@@ -925,7 +938,7 @@ function SelectionBar({ rect, el, onTurn }: { rect: DOMRect; el: HTMLElement; on
       <button className="u" onClick={() => act({ kind: 'flag', flag: 'u' })} title="Underline (Ctrl+U)">U</button>
       <button className="s" onClick={() => act({ kind: 'flag', flag: 's' })} title="Strikethrough (Ctrl+Shift+S)">S</button>
       <button className="c" onClick={() => act({ kind: 'flag', flag: 'c' })} title="Code (Ctrl+E)">{'</>'}</button>
-      <button onClick={() => { const s = selectionIn(el); const url = window.prompt('Link to (https://…)', 'https://'); if (s && url && /^(https?:\/\/|mailto:)/i.test(url)) act({ kind: 'link', url }); }} title="Link (Ctrl+K)">🔗</button>
+      <button onClick={() => { void addLink(el); }} title="Link (Ctrl+K)">🔗</button>
       <button onClick={() => setColors((c) => !c)} title="Color">A▾</button>
       {colors && (
         <div className="pg-colors">

@@ -9,6 +9,7 @@ import { pictures } from '../pictures.ts';
 import { isAdmin } from '../premium.ts';
 import { Avatar } from './Avatar.tsx';
 import { Icon } from './Icon.tsx';
+import { confirmDialog, promptDialog } from '../dialogs.ts';
 
 export function MessageRow({ m, compact, inThread }: { m: Message; compact: boolean; inThread?: boolean }) {
   const { snap, send, openThread } = useRelayCtx();
@@ -115,12 +116,12 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
         <button title={m.pinned ? 'Unpin' : 'Pin'} onClick={() => send({ t: 'pin', id: m.id })}><Icon n="pin" /></button>
         <button title={saved ? 'Unsave' : 'Save for later'} onClick={() => send({ t: 'save', id: m.id })}><Icon n="star" fill={saved} /></button>
         {mine && <button title="Edit" onClick={() => { setDraft(m.text); setEditing(true); }}><Icon n="pencil" /></button>}
-        {(mine || canModerate) && <button title="Delete" onClick={() => { if (confirm('Delete this message?')) send({ t: 'delete', id: m.id }); }}><Icon n="trash" /></button>}
+        {(mine || canModerate) && <button title="Delete" onClick={async () => { if (await confirmDialog({ title: 'Delete message?', message: 'This removes the message for everyone. It cannot be undone.', confirmLabel: 'Delete', danger: true })) send({ t: 'delete', id: m.id }); }}><Icon n="trash" /></button>}
         {!mine && (
           <button
             title="Flag for admin review"
-            onClick={() => {
-              const reason = prompt('Why are you flagging this message?');
+            onClick={async () => {
+              const reason = await promptDialog({ title: 'Flag for admin review', label: 'Why are you flagging this message?', confirmLabel: 'Flag' });
               if (reason?.trim()) send({ t: 'flag', id: m.id, reason: reason.trim() });
             }}
           >

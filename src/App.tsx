@@ -47,6 +47,7 @@ import { TeamspaceModal } from './components/pages/TeamspaceModal.tsx';
 import { pushRecent } from './recent.ts';
 import { nextChannel } from './shortcuts.ts';
 import { PageView } from './components/pages/PageView.tsx';
+import { confirmDialog, promptDialog } from './dialogs.ts';
 
 type Modal = null | 'spaces' | 'search' | 'new' | 'profile' | 'plan' | 'scheduled' | 'admin' | 'invite' | 'shortcuts' | { schedule: string; done: () => void };
 type Panel = null | { kind: 'thread'; id: string } | { kind: 'canvas' } | { kind: 'list' } | { kind: 'details' };
@@ -386,13 +387,13 @@ export default function App() {
   const admin = isAdmin(me);
   const guest = me?.role === 'guest';
   const sectioned = new Set(snap.sections.flatMap((sec) => sec.channelIds));
-  const addSection = () => {
-    const name = prompt('Name the new sidebar section');
+  const addSection = async () => {
+    const name = await promptDialog({ title: 'New sidebar section', label: 'Section name', confirmLabel: 'Create' });
     if (name?.trim()) send({ t: 'sections', sections: [...snap.sections, { id: crypto.randomUUID(), name: name.trim(), channelIds: [] }] });
   };
   const removeSection = (id: string) => send({ t: 'sections', sections: snap.sections.filter((sec) => sec.id !== id) });
-  const renameWorkspace = () => {
-    const name = prompt('Rename this workspace', snap.workspace.name);
+  const renameWorkspace = async () => {
+    const name = await promptDialog({ title: 'Rename workspace', label: 'Workspace name', defaultValue: snap.workspace.name, confirmLabel: 'Rename' });
     if (name?.trim()) send({ t: 'renameWorkspace', name: name.trim() });
   };
 
@@ -595,8 +596,8 @@ export default function App() {
                   {workspaces.mine.filter((w) => w.id !== snap.workspace.id).map((w) => (
                     <button key={w.id} role="menuitem" className="ws-item" onClick={() => { switchWorkspace(w.id); setMenu(null); }}><WorkspaceTile ws={w} size={22} /> {w.name}</button>
                   ))}
-                  <button role="menuitem" className="danger" onClick={() => { if (confirm(`Leave ${snap.workspace.name}? You can rejoin later if it is open or you have an invite.`)) send({ t: 'leaveWorkspace' }); setMenu(null); }}>Leave workspace</button>
-                  <button role="menuitem" className="danger" onClick={() => { if (confirm(`Delete your account in ${snap.workspace.name}? Your messages stay but show "Deleted user", and your saved items, reminders and settings here are erased. This cannot be undone.`)) send({ t: 'deleteMyAccount' }); setMenu(null); }}>Delete my account</button>
+                  <button role="menuitem" className="danger" onClick={async () => { setMenu(null); if (await confirmDialog({ title: `Leave ${snap.workspace.name}?`, message: 'You can rejoin later if it is open or you have an invite.', confirmLabel: 'Leave', danger: true })) send({ t: 'leaveWorkspace' }); }}>Leave workspace</button>
+                  <button role="menuitem" className="danger" onClick={async () => { setMenu(null); if (await confirmDialog({ title: `Delete your account in ${snap.workspace.name}?`, message: 'Your messages stay but show "Deleted user", and your saved items, reminders and settings here are erased. This cannot be undone.', confirmLabel: 'Delete account', danger: true })) send({ t: 'deleteMyAccount' }); }}>Delete my account</button>
                   <button role="menuitem" className="danger" onClick={leave}>Sign out</button>
                 </div>
               )}

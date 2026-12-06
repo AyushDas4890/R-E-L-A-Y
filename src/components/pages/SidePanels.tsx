@@ -5,6 +5,7 @@ import { emptyBlock } from '../../editor.ts';
 import { actionItems, answer, keyPoints, lines, suggestTitle, summarize } from '../../localAi.ts';
 import type { PageDocApi } from '../../pages-store.ts';
 import type { Block, PageComment, PageLevel, PageVersion, SearchHit, Suggestion } from '../../types.ts';
+import { confirmDialog } from '../../dialogs.ts';
 
 const ago = (t: number): string => {
   const m = Math.round((Date.now() - t) / 60_000);
@@ -181,7 +182,7 @@ export function HistoryPanel({ pageId, canRestore, onClose }: { pageId: string; 
         <div className="hist-preview">
           <h3>Preview</h3>
           <div className="hist-lines">{ls.length ? ls.map((l, i) => <p key={i} style={{ paddingLeft: l.depth * 14 }} className={/^h[123]$/.test(l.type) ? 'h' : ''}>{l.type === 'todo' ? (l.checked ? '☑ ' : '☐ ') : l.type === 'bullet' ? '• ' : ''}{l.text}</p>) : <p className="muted">This version was empty.</p>}</div>
-          {canRestore && <button className="primary" onClick={() => { if (confirm('Restore this version? What is on the page now is kept in the history.')) { send({ t: 'pageRestoreVersion', id: pageId, versionId: preview.id }); onClose(); } }}>Restore this version</button>}
+          {canRestore && <button className="primary" onClick={async () => { if (await confirmDialog({ title: 'Restore this version?', message: 'What is on the page now is kept in the history.', confirmLabel: 'Restore' })) { send({ t: 'pageRestoreVersion', id: pageId, versionId: preview.id }); onClose(); } }}>Restore this version</button>}
         </div>
       )}
     </aside>

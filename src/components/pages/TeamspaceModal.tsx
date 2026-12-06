@@ -4,6 +4,7 @@ import { useRelayCtx } from '../../ctx.ts';
 import type { Teamspace } from '../../types.ts';
 import { isAdmin } from '../../premium.ts';
 import { Modal } from '../db/DbSettings.tsx';
+import { confirmDialog } from '../../dialogs.ts';
 
 const KINDS: [Teamspace['kind'], string, string][] = [
   ['open', 'Open', 'Anyone in the workspace can see it and join. Non-members can read its pages.'],
@@ -88,7 +89,7 @@ export function TeamspaceModal({ onClose }: { onClose: () => void }) {
                       <option value="">Add a member…</option>
                       {people.filter((u) => !space.members[u.id]).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
                     </select>
-                    <button className="danger" onClick={() => { if (confirm(`Delete the teamspace “${space.name}”? It must have no pages.`)) { send({ t: 'teamspace', op: 'delete', id: space.id }); setSel(null); } }}>Delete teamspace</button>
+                    <button className="danger" onClick={async () => { if (await confirmDialog({ title: `Delete the teamspace “${space.name}”?`, message: 'It must have no pages.', confirmLabel: 'Delete', danger: true })) { send({ t: 'teamspace', op: 'delete', id: space.id }); setSel(null); } }}>Delete teamspace</button>
                   </div>
                 )}
               </>
