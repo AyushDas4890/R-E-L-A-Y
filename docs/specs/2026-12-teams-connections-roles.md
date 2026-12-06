@@ -49,9 +49,9 @@ That spec's goals section now says so.
   person has no workspace. It has three choices:
   1. **Create a company workspace.** Name it, and you become its owner (`createWorkspace`).
   2. **Join with an invite link or code.** A pasted link or code is sent as `invite` on `auth`.
-  3. **Accept a pending invite.** An invite link opened before signing in is kept in the session (it already
-     is today, `sessionStorage`). Home shows it as "You were invited to <workspace>", with Join and Dismiss.
-     Invites aren't addressed to people, so this is the only kind of pending invite.
+  3. **Accept a pending invite.** An invite link opened before signing in is kept in the session and used on
+     sign-in, which takes the person straight into that workspace. So no invite ever waits on Home, and there
+     is no separate card for it (decision 13).
 - **Checklist**, shown on Home until it's finished or dismissed:
   - add a profile title or picture;
   - find a connection (send or accept one request);
@@ -291,6 +291,10 @@ Teamspace.roles?: string[]   // the same, for spaces
 10. **Anyone with a verified email can create a company workspace**, not only HQ members. Without this, the
     new-user path can't work once HQ is closed.
 11. **`RELAY_OPEN_HQ=1`** (dev and tests only, refused in production) keeps HQ open for the old suites.
+12. **A closed HQ with no owner can be claimed only through `RELAY_OWNER_EMAIL`.** Before, the first person to
+    arrive in an ownerless HQ became its owner; once HQ is closed, that would hand it to a stranger.
+13. **No "pending invite" card on Home.** The invite from a link is used at sign-in (see section 2), so the card
+    would never have anything to show.
 
 ## Owner questions
 

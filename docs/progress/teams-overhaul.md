@@ -190,3 +190,93 @@ none was changed.
    Without one, nobody can confirm their email.
 5. `jose` is still in `package.json` but no longer used by app code. Removing a package is a dependency change,
    so it stays until you say so.
+
+## Phase 4: Teams, connections and roles (done; four owner questions open)
+
+Spec: `docs/specs/2026-12-teams-connections-roles.md`. No package, schema, bucket, env or deploy change.
+
+- ✅ 4.1 Closed workspaces. Relay HQ stops taking newcomers: on boot `closeDoors()` makes it invite-only once
+  and stamps `meta.closedAt` (`server/index.ts:1829`, run at `:2080`); its members stay. `pickWorkspace`
+  (`server/index.ts:2163`) no longer falls back to HQ, so someone with no workspace gets `no-workspace` and the
+  client opens Home (`src/store.ts`). A closed ownerless HQ can't be claimed by whoever arrives first, only
+  through `RELAY_OWNER_EMAIL`. `RELAY_OPEN_HQ=1` keeps the old open lobby for dev and the older suites, and is
+  ignored in production (`server/index.ts:2078`). Anyone signed in can create a company workspace and owns it.
+- ✅ 4.2 New-user path. Home shows **Get started** when you have no workspace: create a company workspace, or
+  paste an invite link or code (`src/components/GetStarted.tsx`, `inviteCodeFrom` in `src/connect.ts`).
+  A checklist (workspace, profile, connection, space, first message) is worked out on the server from data it
+  already has (`server/onboarding.ts`) and sent with the connections state until it's done or dismissed, which
+  sets `onboarded` in the people document.
+- ✅ 4.3 Connections. A new `people` document (`DATA_DIR/people.json` or `relay_state` row `people`, through
+  the existing Store) holds profiles with handles, requests, connections and blocks (`server/connections.ts`,
+  `server/handles.ts`). Handles are suggested on first sign-in and can be changed. Search matches handles and
+  names, and whole emails only, never part of one; it never shows blocked people, and results carry no emails.
+  Requests notify by toast when online and by email when not; declining is silent. The DM rule `mayDM`
+  (`server/connections.ts:112`): yourself and the bot always; anyone else needs an accepted connection, the
+  role's **DM members** permission and no information barrier. It's enforced in `openDM` (`server/index.ts:1097`),
+  on `send` to a DM, for DM huddles, and in `mayPost`, through `dmVerdict` (`server/index.ts:390`). Existing DM
+  pairs with messages were turned into connections once, so no conversation went quiet. The client: a
+  **Connections** page on Home (handle, search, requests both ways, connections, blocked), and People /
+  sidebar DM shortcuts ask to connect or accept instead of opening a DM (`src/connect.ts` `personAction`).
+- ✅ 4.4 Roles. A permission matrix per workspace (`src/roles.ts`): 11 permissions, the four built-in roles
+  (owner locked to everything; admin, member and guest editable) and up to 30 custom roles. Every check is on
+  the server (`server/access.ts` `can` and the verdicts): a non-owner can only grant permissions they hold,
+  can't edit their own role, and ownership moves only through **Transfer ownership** (the old owner becomes
+  admin). Uploads need **Upload files** in messages and pages; channels, deletes, huddle moderation, invites,
+  removals, analytics and workspace settings each need their permission. Channels and teamspaces can be
+  limited to roles; others don't see them at all (`roleAllowed`, `server/pages.ts` `spaceRoleOk`). Every role
+  change is audited (`role.create`, `role.update`, `role.delete`, `role.assign`, `owner.transfer`,
+  `channel.roles`, `space.roles`). Client: Admin console → **Roles** tab (matrix, new, rename, colour, delete;
+  `src/components/RolesTab.tsx`), a role picker and **Make owner** in Members, console tabs shown by permission,
+  "Who can see this" in channel details and teamspace settings, the composer hides attach without upload, and
+  the sidebar footer names a custom role.
+- ✅ Tests: `server/connections.test.ts` (11), `server/onboarding.test.ts` (3), `src/connect.test.ts` (2),
+  `src/roles.test.ts` (2), role-matrix cases in `server/access.test.ts`, and `server/people.test.ts` (7, real
+  server with HQ closed): no HQ auto-join; invite → can't DM until accepted → DM → removing closes it again;
+  search and block; a custom role without **Upload files** is refused, with audit entries; a role-limited
+  channel; transfer ownership; persistence across a restart. `server/security.test.ts` DM cases now connect
+  first.
+
+Two-user browser run (fresh `DATA_DIR`, outbox email, headless Chromium, real sign-up and email confirmation
+for both):
+Ann landed on Home with Get started, not in Relay HQ, created "Acme" and made an invite link. Bea signed up,
+landed on Home with no workspace, pasted the link into Get started and joined Acme. In People, the button
+next to Ann read **Connect**; Bea sent a request and it turned to **Requested**. The sidebar shortcut to Ann
+didn't open a DM; it said "Your request to Ann Founder is waiting for an answer." Ann's Home showed
+"Connections · 1 waiting"; she accepted. Bea's button became **Message**, the DM opened, and "hello Ann" was
+sent. Ann made a **Viewer** role with only **DM members** and gave it to Bea from Members. Bea's composer then
+had no attach button, a dropped file showed "Your role in this workspace can’t upload files.", and her footer
+read "Viewer". The server-side refusal of an upload is in `server/people.test.ts`. Screenshots
+(scratchpad `shots/p4-*`): Get started, People → Connect, the connect confirm, the blocked DM, Connections
+with a request and connected, the DM after acceptance, the roles matrix, Members with the picker, the Viewer
+composer, Home and Connections at 375.
+
+Fixed during the run: the roles matrix clipped its last column at five roles (narrower role columns now), and
+the footer showed the base role instead of the custom one.
+
+Verification: `npm test` 469 pass / 0 fail; `npm run lint` clean; `npm run build` ok;
+`npx astryx doctor --built dist` 20 pass / 2 warn / 0 fail (the warnings are the theme font check and the
+older non-Astryx source, both from before). The three new components (Connections, GetStarted, RolesTab)
+pass the Astryx purity check with no findings. The Admin console, channel details and teamspace settings were
+extended in their existing (non-Astryx) markup to match those files; converting them is a separate job.
+
+Not verified: the email sent for a connection request to someone offline (covered only by reading the code
+path; the test kit's people run keeps both online). With more than about seven roles the matrix gets wider
+than the console and the console scrolls sideways.
+
+### Decisions taken without the owner (Phase 4)
+
+The spec lists all 13. In short: HQ becomes invite-only; colleagues need a connection to DM; existing DM pairs
+became connections; connections live in a new `people` document; handles are automatic and editable, email
+search is exact; declining is silent; custom roles sit on top of the base roles; the owner role is locked;
+no "archive channels" permission (Relay has no archiving); anyone signed in can create a workspace;
+`RELAY_OPEN_HQ` for dev and tests only; a closed ownerless HQ is claimable only through `RELAY_OWNER_EMAIL`;
+no pending-invite card on Home because the invite is used at sign-in.
+
+### Blockers and open questions for the owner (Phase 4)
+
+1. Close HQ to newcomers (built), or keep it as an open lobby?
+2. Should colleagues in one company workspace need a connection to DM, or does **DM members** cover them?
+3. Should a declined request tell the sender? (Built: no.)
+4. Can guests send connection requests to people outside their workspace? (Built: yes.)
+5. Make the `relay-files` Supabase bucket private. Files are already served through signed `/f/` links, but
+   the bucket is a Supabase change, so it's a hard limit.
