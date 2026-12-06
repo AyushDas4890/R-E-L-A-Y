@@ -4,10 +4,12 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { localDay } from '../../dbquery.ts';
 import { useRelayCtx } from '../../ctx.ts';
-import { addDay, buildSpan, clock, daysBetween, hasTime, lanes, minutesOf, moveToDay, moveToTime, spanOf, stepAnchor, viewDays, type SpanInput } from '../../calendarMath.ts';
+import { addDay, buildSpan, clock, daysBetween, hasTime, lanes, localeFirstDay, minutesOf, moveToDay, moveToTime, sourceColor, spanOf, stepAnchor, viewDays, type SpanInput } from '../../calendarMath.ts';
 import type { CalendarDb, CalendarItem, DateValue } from '../../types.ts';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const FIRST_DAY = localeFirstDay(typeof navigator === 'undefined' ? 'en-US' : navigator.language);
+const WEEKDAYS = [...DAYS.slice(FIRST_DAY), ...DAYS.slice(0, FIRST_DAY)];
 const HOUR = 44; // px per hour in the week and day grids
 type View = 'month' | 'week' | 'day';
 
@@ -29,12 +31,21 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [undo, setUndo] = useState<{ text: string; dbId: string; rowId: string } | null>(null);
   const dragged = useRef<CalendarItem | null>(null);
+  const dayRef = useRef<HTMLHeadingElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
+  // The empty state's button stays off until the new database shows up, so a double click makes one.
+  const [creating, setCreating] = useState(false);
+  // Minutes since midnight, for the now-line; moves once a minute.
+  const [nowMins, setNowMins] = useState(() => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); });
+  useEffect(() => {
+    const t = setInterval(() => { const d = new Date(); setNowMins(d.getHours() * 60 + d.getMinutes()); }, 60_000);
+    return () => clearInterval(t);
+  }, []);
 
   const refresh = () => send({ t: 'calendarFeed' });
   useEffect(() => {
     const off = listen((ev) => {
-      if (ev.t === 'calendarFeed') { setItems(ev.items); setDbs(ev.dbs); }
+      if (ev.t === 'calendarFeed') { setItems(ev.items); setDbs(ev.dbs); if (ev.dbs.length) setCreating(false); }
     });
     refresh();
     return off;
@@ -44,11 +55,11 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
     const t = setInterval(() => { if (!document.hidden) refresh(); }, 30_000);
     return () => clearInterval(t);
   }, [send]);
-  // The week and day grids open scrolled to the morning.
-  useEffect(() => { if (view !== 'month' && gridRef.current) gridRef.current.scrollTop = 7 * HOUR; }, [view]);
+  // The week and day grids open scrolled to the morning, with the 07:00 label in full under the header.
+  useEffect(() => { if (view !== 'month' && gridRef.current) gridRef.current.scrollTop = 7 * HOUR - 8; }, [view]);
 
   const editable = dbs.filter((d) => d.canEdit);
-  const days = viewDays(view, anchor);
+  const days = viewDays(view, anchor, FIRST_DAY);
   const month = anchor.slice(0, 7);
 
   // Items per day: an all-day item covers every day of its range; a timed one is cut to the day shown.
@@ -130,7 +141,7 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
   const chip = (it: CalendarItem, cls = '') => (
     <button
       key={keyOf(it)}
-      className={`db-cal-item bg-blue ${cls}`}
+      className={`db-cal-item bg-${sourceColor(it.dbId)} ${cls}`}
       title={`${it.title} · ${it.dbTitle}`}
       onClick={(e) => { e.stopPropagation(); setSelected(it.start.slice(0, 10)); openEdit(it); }}
       {...dragProps(it)}
@@ -177,10 +188,11 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
                   {Array.from({ length: 24 }, (_, h) => (
                     <div key={h} className="cal-slot" style={{ height: HOUR }} onClick={() => openNew(d, h * 60)} {...dropOn(d, h * 60)} />
                   ))}
+                  {d === today() && <div className="cal-now" style={{ top: (nowMins / 60) * HOUR }} aria-hidden />}
                   {timed.map((it, i) => (
                     <button
                       key={keyOf(it)}
-                      className="cal-event bg-blue"
+                      className={`cal-event bg-${sourceColor(it.dbId)}`}
                       style={{ top: (spans[i].start / 60) * HOUR, height: Math.max(((spans[i].end - spans[i].start) / 60) * HOUR - 2, 18), left: `${(place[i].lane / place[i].of) * 100}%`, width: `calc(${100 / place[i].of}% - 2px)` }}
                       title={`${it.title} · ${it.dbTitle}`}
                       onClick={(e) => { e.stopPropagation(); setSelected(d); openEdit(it); }}
@@ -201,7 +213,7 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
   function monthGrid() {
     return (
       <div className="db-cal-grid" role="grid" aria-label={title}>
-        {DAYS.map((d) => <div key={d} className="db-cal-dow" role="columnheader">{d}</div>)}
+        {WEEKDAYS.map((d) => <div key={d} className="db-cal-dow" role="columnheader">{d}</div>)}
         {days.map((day) => {
           const list = byDay.get(day) ?? [];
           return (
@@ -209,7 +221,7 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
               <button className="db-cal-num" aria-label={`${day}, ${list.length} item${list.length === 1 ? '' : 's'}`} onClick={() => setSelected(day)}>{Number(day.slice(8))}</button>
               {editable.length > 0 && <button className="db-cal-add icon-btn" aria-label={`Add an event on ${day}`} onClick={(e) => { e.stopPropagation(); openNew(day); }}>+</button>}
               {list.slice(0, 3).map((it) => chip(it))}
-              {list.length > 3 && <small className="muted">+{list.length - 3} more</small>}
+              {list.length > 3 && <button className="db-cal-more" onClick={(e) => { e.stopPropagation(); setSelected(day); dayRef.current?.focus(); }}>+{list.length - 3} more</button>}
             </div>
           );
         })}
@@ -275,7 +287,7 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
       {dbs.length > 1 && (
         <div className="cal-filters" role="group" aria-label="Databases shown">
           {dbs.map((d) => (
-            <label key={d.id} className="db-check-row"><input type="checkbox" checked={!hidden[d.id]} onChange={(e) => setHidden((h) => ({ ...h, [d.id]: !e.target.checked }))} /> {d.title}</label>
+            <label key={d.id} className="db-check-row"><input type="checkbox" checked={!hidden[d.id]} onChange={(e) => setHidden((h) => ({ ...h, [d.id]: !e.target.checked }))} /> <span className={`cal-swatch bg-${sourceColor(d.id)}`} aria-hidden /> {d.title}</label>
           ))}
         </div>
       )}
@@ -286,7 +298,7 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
         <div className="empty-card">
           <p><b>Nothing on the calendar yet.</b></p>
           <p className="muted">Events are rows in a database with a date property.</p>
-          <button className="primary" onClick={() => { send({ t: 'dbCreate', parentId: null, title: 'Events', preset: 'tasks', layout: 'calendar', teamspaceId: 'general', shared: true }); settle(); }}>Create a calendar database</button>
+          <button className="primary" disabled={creating} onClick={() => { setCreating(true); send({ t: 'dbCreate', parentId: null, title: 'Events', preset: 'tasks', layout: 'calendar', teamspaceId: 'general', shared: true }); settle(); setTimeout(() => setCreating(false), 5000); }}>{creating ? 'Creating…' : 'Create a calendar database'}</button>
           {snap.pages.some((n) => n.kind === 'database') && <p className="muted db-note">Or add a date property to a database you already have.</p>}
         </div>
       ) : (
@@ -295,7 +307,7 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
           <aside className="cal-day" aria-label="Selected day">
             {draft ? form() : (
               <>
-                <h2>{long(selected, { weekday: 'long', month: 'long', day: 'numeric' })}</h2>
+                <h2 ref={dayRef} tabIndex={-1}>{long(selected, { weekday: 'long', month: 'long', day: 'numeric' })}</h2>
                 {dayItems.length === 0 ? <p className="muted">Nothing on this day.</p> : (
                   <ul className="home-list">
                     {dayItems.map((it) => (

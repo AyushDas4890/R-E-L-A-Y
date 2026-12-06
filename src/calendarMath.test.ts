@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSpan, lanes, moveToDay, moveToTime, spanOf, stepAnchor, viewDays } from './calendarMath.ts';
+import { buildSpan, lanes, moveToDay, moveToTime, spanOf, stepAnchor, viewDays, localeFirstDay, sourceColor } from './calendarMath.ts';
 
 test('moveToDay keeps time of day and length, across month ends', () => {
   assert.deepEqual(moveToDay({ start: '2026-11-20' }, '2026-12-02'), { start: '2026-12-02' });
@@ -43,4 +43,21 @@ test('viewDays and stepAnchor', () => {
   assert.equal(stepAnchor('month', '2026-01-15', -1), '2025-12-01');
   assert.equal(stepAnchor('week', '2026-11-04', 1), '2026-11-11');
   assert.equal(stepAnchor('day', '2026-12-31', 1), '2027-01-01');
+});
+
+test('weeks start on the locale’s first day', () => {
+  // 2026-12-06 is a Sunday.
+  assert.equal(viewDays('week', '2026-12-09')[0], '2026-12-06');
+  assert.equal(viewDays('week', '2026-12-09', 1)[0], '2026-12-07');
+  assert.equal(viewDays('week', '2026-12-06', 1)[0], '2026-11-30', 'a Sunday belongs to the week that began Monday');
+  const month = viewDays('month', '2026-12-15', 1);
+  assert.equal(month[0], '2026-11-30');
+  assert.equal(new Date(`${month[0]}T00:00:00Z`).getUTCDay(), 1);
+  assert.equal(localeFirstDay('not a locale!!'), 0);
+  assert.ok([0, 1, 6].includes(localeFirstDay('en-GB')));
+});
+
+test('a source keeps its colour', () => {
+  assert.equal(sourceColor('db-1'), sourceColor('db-1'));
+  assert.ok(['blue', 'green', 'purple', 'pink', 'yellow', 'red'].includes(sourceColor('anything')));
 });

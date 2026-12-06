@@ -70,9 +70,10 @@ export function lanes(spans: { start: number; end: number }[]): { lane: number; 
   return out;
 }
 
-// The days a view shows around `anchor`: one day, the Sunday-start week, or the month grid (5 or 6 weeks).
-export function viewDays(view: 'month' | 'week' | 'day', anchor: string): string[] {
-  const weekStart = (d: string) => addDay(d, -new Date(`${d}T00:00:00Z`).getUTCDay());
+// The days a view shows around `anchor`: one day, a week, or the month grid (5 or 6 weeks). Weeks begin on
+// `firstDay` (0 Sunday … 6 Saturday), the locale's first day of the week.
+export function viewDays(view: 'month' | 'week' | 'day', anchor: string, firstDay = 0): string[] {
+  const weekStart = (d: string) => addDay(d, -((new Date(`${d}T00:00:00Z`).getUTCDay() - firstDay + 7) % 7));
   if (view === 'day') return [anchor];
   if (view === 'week') return Array.from({ length: 7 }, (_, i) => addDay(weekStart(anchor), i));
   const month = anchor.slice(0, 7);
@@ -87,4 +88,24 @@ export function stepAnchor(view: 'month' | 'week' | 'day', anchor: string, dir: 
   if (view === 'week') return addDay(anchor, 7 * dir);
   const [y, m] = anchor.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1 + dir, 1)).toISOString().slice(0, 10);
+}
+
+// The locale's first day of the week (0 Sunday … 6 Saturday). Intl gives it as 1 Monday … 7 Sunday, as
+// `weekInfo` in some browsers and `getWeekInfo()` in others; Sunday when neither is there.
+export function localeFirstDay(locale: string): number {
+  try {
+    const l = new Intl.Locale(locale) as Intl.Locale & { weekInfo?: { firstDay: number }; getWeekInfo?: () => { firstDay: number } };
+    const first = (l.getWeekInfo?.() ?? l.weekInfo)?.firstDay;
+    return typeof first === 'number' && first >= 1 && first <= 7 ? first % 7 : 0;
+  } catch {
+    return 0;
+  }
+}
+
+// Each source database keeps one colour, so its events can be told apart and matched to its filter.
+const SOURCE_COLORS = ['blue', 'green', 'purple', 'pink', 'yellow', 'red'] as const;
+export function sourceColor(dbId: string): (typeof SOURCE_COLORS)[number] {
+  let h = 0;
+  for (const ch of dbId) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return SOURCE_COLORS[h % SOURCE_COLORS.length];
 }

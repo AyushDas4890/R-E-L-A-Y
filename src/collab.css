@@ -27,7 +27,24 @@
 .cal-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .cal-views { display: inline-flex; margin-right: 6px; box-shadow: 0 0 0 1px var(--line); border-radius: 8px; overflow: hidden; }
 .cal-views .ghost-btn { border-radius: 0; }
-.cal-views .ghost-btn.on { background: var(--accent); color: var(--on-accent, #fff); }
+/* The themes grey every pressed or hovered ghost button and keep this white text, which hid the chosen view;
+   the extra [data-theme] outranks their rules, hover included. */
+.cal-views .ghost-btn.on,
+[data-theme] .cal-views .ghost-btn.on,
+[data-theme] .cal-views .ghost-btn.on:hover:not(:disabled) { background: var(--accent); color: var(--on-accent, #fff); }
+/* A grid, not a document: the calendar uses the page's full width and height. */
+.home-view.cal-app { max-width: none; padding: 28px 28px 24px; display: flex; flex-direction: column; }
+.home-view.cal-app h1 { margin: 0; }
+.cal-app .cal-layout { flex: 1; min-height: 0; align-items: stretch; margin-top: 12px; }
+.cal-app .db-cal-grid { grid-auto-rows: minmax(96px, 1fr); grid-template-rows: auto; align-content: stretch; min-height: 0; }
+.cal-app .cal-time { display: flex; flex-direction: column; min-height: 0; }
+.cal-app .cal-time-scroll { flex: 1; max-height: none; min-height: 320px; }
+.cal-app .cal-day { overflow-y: auto; min-height: 0; }
+.cal-now { position: absolute; left: 0; right: 0; height: 2px; background: #e03e3e; z-index: 2; pointer-events: none; }
+.cal-now::before { content: ''; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: #e03e3e; }
+.db-cal-more { background: none; border: 0; padding: 0 2px; font: inherit; font-size: 12px; color: var(--muted); text-align: left; cursor: pointer; }
+.db-cal-more:hover { color: var(--text); text-decoration: underline; }
+.cal-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; vertical-align: -1px; }
 .cal-undo { margin: 4px 0 8px; }
 .cal-app .db-cal-item[draggable="true"] { cursor: grab; }
 .cal-app .db-cal-day.out { opacity: .75; }
@@ -112,6 +129,9 @@
   .side-panel { flex: none; max-width: none; border-left: 0; border-top: 1px solid var(--line); max-height: 55vh; }
   .cal-layout { grid-template-columns: 1fr; }
   .home-view { padding: 24px 16px 96px; }
+  .home-view.cal-app { padding: 20px 12px 96px; display: block; }
+  .cal-app .db-cal-grid { grid-auto-rows: minmax(64px, auto); }
+  .cal-app .cal-time-scroll { max-height: 60vh; }
 }
 
 /* Touch targets and keyboard focus for the new views */

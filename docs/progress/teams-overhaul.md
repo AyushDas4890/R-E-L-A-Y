@@ -368,7 +368,11 @@ change. Each step is tested, pushed to the branch and fast-forwarded to `main`.
 - [x] 1. Sign-up tells people when the confirmation email couldn't be sent (today it says "check your inbox"
       while Resend refuses the unverified domain).
 - [x] 2. Handoff emails to the receiving team when none of them is online (one per item and stage, capped).
-- [ ] 3. UI audit, section 1: calendar fixes, starting with the invisible selected view button.
+- [x] 3. UI audit, section 1: calendar fixes, starting with the invisible selected view button. Done: C1
+      (readable selected view, hover included), C2–C3 (full-width page, month rows fill the height), C4 (a stable
+      colour per source database, shown on the filter too), C5 ("+N more" is a button that opens the day list),
+      C6 (now-line), C8 (week starts on the locale's first day), C12 (button disabled while creating) and C13.
+      Not yet: C7 keyboard moves, C9 time zones (a data-format change), C10 push updates, C11 more sources.
 - [ ] 4. UI audit, section 2: more room for messages at 1440×900 and 375×812.
 - [ ] 5. UI audit, section 3: duplicates (bot welcome per join, repeated workspace name, unqualified "Untitled").
 - [ ] 6. Sign-in and reset pages: the background stops at 768 px and leaves a white band.
