@@ -38,6 +38,7 @@ import {
   explainTerm,
   fillWorkflow,
   huddleNote,
+  huddleWorthNoting,
   INVITE_MS,
   isAdmin,
   pruneRetention,
@@ -179,7 +180,7 @@ function seed(name = 'Relay HQ', createdBy?: string, inviteOnly = false): DB {
         name: 'Welcome new members',
         enabled: true,
         trigger: { type: 'join', channelId: 'general' },
-        reply: 'Welcome aboard. Try `/remind me stretch in 10m`, open a canvas, or press ⌘K to search.',
+        reply: WELCOME_REPLY,
       },
       {
         id: 'wf-help',
@@ -242,6 +243,12 @@ const authAdmin =
     ? createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } })
     : null;
 
+// The seeded welcome names who joined; before, every join posted the same unnamed text (UI audit D1).
+const WELCOME_REPLY = 'Welcome, {user}! Try `/remind me stretch in 10m`, open a canvas, or press ⌘K to search.';
+const OLD_WELCOME_REPLY = 'Welcome aboard. Try `/remind me stretch in 10m`, open a canvas, or press ⌘K to search.';
+// Joins this close together share one welcome while it is still the newest message in the channel.
+const WELCOME_BATCH_MS = 10 * 60_000;
+
 function normalize(stored: Partial<DB> & Pick<DB, 'users' | 'channels' | 'messages'>): DB {
   // Databases written before newer features lack some fields; fill defaults.
   const db: DB = {
@@ -269,6 +276,8 @@ function normalize(stored: Partial<DB> & Pick<DB, 'users' | 'channels' | 'messag
     workItems: [],
   };
   db.workItems = cleanItems(stored.workItems, db.pipelines);
+  // A workspace that still has the old default welcome gets the named one; edited welcomes stay as written.
+  for (const wf of db.workflows) if (wf.id === 'wf-welcome' && wf.reply === OLD_WELCOME_REPLY) wf.reply = WELCOME_REPLY;
   // Everything looked up with an id that came from a client.
   db.users = table(db.users);
   db.channels = table(db.channels);
@@ -367,7 +376,6 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     index: outside.pageIndex,
     clients: () => clients,
     workspaceId: id,
-    workspaceName: () => db.meta.name,
     offload: (f) => files.offload(f),
     unfurl: preview,
     barred: (a, b) => barred(a, b, db.groups, db.settings.barriers),
@@ -630,11 +638,26 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     }
   }
 
+  // The welcome each join workflow last posted per channel, and whom it greets.
+  const welcomes = new Map<string, { messageId: string; userIds: string[]; at: number }>();
+
   function runJoinWorkflows(channelId: string, userId?: string): void {
+    const ch = db.channels[channelId];
     for (const wf of db.workflows) {
-      if (wf.enabled && wf.trigger.type === 'join' && wf.trigger.channelId === channelId && workflowMayPost(wf, db.channels[channelId])) {
-        postMessage(channelId, BOT_ID, fillWorkflow(wf.reply, { userId, channel: db.channels[channelId]?.name }));
+      if (!wf.enabled || wf.trigger.type !== 'join' || wf.trigger.channelId !== channelId || !workflowMayPost(wf, ch)) continue;
+      const key = `${wf.id} ${channelId}`;
+      const last = welcomes.get(key);
+      const newest = db.messages.findLast((m) => m.channelId === channelId && !m.threadId);
+      // Someone joining right after another, with nothing said in between, is added to the same welcome.
+      if (ch && userId && last && newest?.id === last.messageId && Date.now() - last.at < WELCOME_BATCH_MS) {
+        if (!last.userIds.includes(userId)) last.userIds.push(userId);
+        newest.text = fillWorkflow(wf.reply, { userIds: last.userIds, channel: ch.name });
+        broadcastChannel(ch, { t: 'message', message: newest });
+        persist();
+        continue;
       }
+      const posted = postMessage(channelId, BOT_ID, fillWorkflow(wf.reply, { userId, channel: ch?.name }));
+      if (posted && userId) welcomes.set(key, { messageId: posted.id, userIds: [userId], at: posted.ts });
     }
   }
 
@@ -1761,7 +1784,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     huddleSessions.delete(channelId);
     if (!session || !db.channels[channelId]) return;
     const now = Date.now();
-    if (now - session.startedAt < 30_000) return;
+    if (!huddleWorthNoting(channelId, session.startedAt, now, db.messages, BOT_ID)) return;
     postMessage(channelId, BOT_ID, huddleNote(channelId, session.startedAt, now, [...session.everyone], db.messages, db.users), { system: true });
   }
 

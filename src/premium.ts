@@ -64,9 +64,17 @@ export function scheduleDue(trigger: Extract<Workflow['trigger'], { type: 'sched
 }
 
 // {user} becomes a mention of whoever triggered the workflow; {channel} the channel's name.
-export function fillWorkflow(text: string, vars: { userId?: string; channel?: string }): string {
+// Mentions for a list of people: "<@a>", "<@a> and <@b>", "<@a>, <@b> and <@c>", then "<@a>, <@b> and 3 others".
+export function mentionList(userIds: string[]): string {
+  const tags = userIds.map((id) => `<@${id}>`);
+  if (tags.length > 3) return `${tags[0]}, ${tags[1]} and ${tags.length - 2} others`;
+  return tags.length < 2 ? (tags[0] ?? '') : `${tags.slice(0, -1).join(', ')} and ${tags[tags.length - 1]}`;
+}
+
+export function fillWorkflow(text: string, vars: { userId?: string; userIds?: string[]; channel?: string }): string {
+  const who = vars.userIds?.length ? mentionList(vars.userIds) : vars.userId ? `<@${vars.userId}>` : 'there';
   return text
-    .replace(/\{user\}/gi, vars.userId ? `<@${vars.userId}>` : 'there')
+    .replace(/\{user\}/gi, who)
     .replace(/\{channel\}/gi, vars.channel ? `#${vars.channel}` : 'this channel');
 }
 
@@ -175,6 +183,14 @@ export function dailyRecap(
       return `• **#${channels[cid].name}** — ${msgs.length} messages from ${people.slice(0, 3).join(', ')}. Highlight: ${top.text.slice(0, 90)}`;
     });
   return `**Daily recap** — ${recent.length} messages across ${byChannel.size} channels.\n${lines.join('\n')}`;
+}
+
+// A huddle gets notes when it lasted two minutes or something was written in the channel while it ran; before,
+// every huddle past 30 seconds posted them (UI audit D8).
+export const HUDDLE_NOTE_MIN_MS = 2 * 60_000;
+export function huddleWorthNoting(channelId: string, startedAt: number, endedAt: number, messages: Message[], botId: string): boolean {
+  if (endedAt - startedAt >= HUDDLE_NOTE_MIN_MS) return true;
+  return messages.some((m) => m.channelId === channelId && m.ts >= startedAt && m.ts <= endedAt && !m.system && m.userId !== botId);
 }
 
 export function huddleNote(

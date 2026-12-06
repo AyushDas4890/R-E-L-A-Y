@@ -21,13 +21,14 @@ const MAX_SEARCH_LOADS = 400;
 const LEVELS = new Set(['view', 'comment', 'edit-content', 'edit', 'full']);
 const MENTION = /@\[([A-Za-z0-9_-]{1,64})\]/g;
 
-// The teamspaces a person can see: the default one, open and closed ones, and private ones they belong to.
+// The teamspaces a person can see: the default one, open and closed ones, and private ones they belong to. The
+// default one is "Company", not the workspace's name, which the switcher already shows (UI audit D2).
 export function visibleSpaces(core: Core, userId: string): Teamspace[] {
   const who = core.deps.who(userId);
   if (!who || who.inactive) return [];
   const guest = who.role === 'guest';
   const out: Teamspace[] = [];
-  if (!guest) out.push({ id: GENERAL, name: core.deps.workspaceName() || 'General', icon: '🏢', description: 'Everyone in the workspace', kind: 'default', members: {} });
+  if (!guest) out.push({ id: GENERAL, name: 'Company', icon: '🏢', description: 'Everyone in the workspace', kind: 'default', members: {} });
   for (const s of Object.values(core.index.teamspaces)) {
     if (!spaceRoleOk(s, who)) continue;
     if (s.members[userId] || (!guest && s.kind !== 'private')) out.push(s);

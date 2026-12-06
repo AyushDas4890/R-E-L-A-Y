@@ -5,6 +5,7 @@ import { channelLabel } from '../format.tsx';
 import { searchAnswer } from '../premium.ts';
 import { COMMANDS, rankCommands, type Command } from '../commands.ts';
 import { readRecentEntries, recordRecent } from '../recent.ts';
+import { pageLabel } from '../sidebar.ts';
 import { Avatar } from './Avatar.tsx';
 import { Icon, type IconName } from './Icon.tsx';
 
@@ -107,7 +108,11 @@ export function SearchPalette({ onClose, onPick, onOpenPage, onCommand, onPerson
         if (c) out.push(commandRow(c, 'Recent', key));
         else if (ch) out.push({ key, section: 'Recent', icon: channelIcon(ch.kind), title: channelLabel(ch, snap.users, snap.me), hint: 'Channel', run: openChannel(id) });
         else if (u) out.push({ key, section: 'Recent', icon: <Avatar user={u} size={20} />, title: u.name, hint: 'Person', run: openPerson(id) });
-        else if (p) out.push({ key, section: 'Recent', icon: <span aria-hidden>{p.icon || '📄'}</span>, title: p.title || 'Untitled', hint: 'Page', run: openPage(id) });
+        else if (p) {
+          // Where the page lives, so two pages of the same name (or two untitled ones) can be told apart.
+          const parent = p.parentId ? snap.pages.find((x) => x.id === p.parentId) : undefined;
+          out.push({ key, section: 'Recent', icon: <span aria-hidden>{p.icon || '📄'}</span>, title: pageLabel(p), hint: parent ? `in ${pageLabel(parent)}` : 'Page', run: openPage(id) });
+        }
       }
     } else {
       for (const c of rankCommands(needle, COMMANDS, isAdmin).slice(0, 5)) out.push(commandRow(c, 'Commands'));

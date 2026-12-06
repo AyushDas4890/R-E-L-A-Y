@@ -14,7 +14,6 @@ export interface PageDeps {
   who: (userId: string) => Who | undefined;
   // People who can be named in a share or a mention: id -> display name.
   people: () => Record<string, string>;
-  workspaceName: () => string;
   // Stores an upload and returns it with a public url (absent when there is no file storage).
   offload?: (file: FileAttachment) => Promise<FileAttachment>;
   unfurl?: (url: string) => Promise<LinkPreview | null>;

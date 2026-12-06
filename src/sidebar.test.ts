@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SPACES_SHOWN, companyRows, roleLine, searchHint, spaceHue, visibleSpaceIds } from './sidebar.ts';
+import { SPACES_SHOWN, companyRows, pageLabel, roleLine, searchHint, spaceHue, visibleSpaceIds } from './sidebar.ts';
 
 const counts = { admin: false, updates: 3, directMessages: 2, liveHuddles: 1, flagged: 4, handoffs: 5 };
 
@@ -41,4 +41,12 @@ test('role line and search hint', () => {
   assert.equal(roleLine('owner', 'Viewer'), 'Workspace Owner');
   assert.equal(searchHint('MacIntel'), '⌘K');
   assert.equal(searchHint('Win32'), 'Ctrl K');
+});
+
+test('an untitled page is labelled with when it was last edited: the time today, the day before', () => {
+  const noon = new Date(2026, 11, 6, 12, 5).getTime();
+  assert.equal(pageLabel({ title: 'Plans', editedAt: 0 }), 'Plans');
+  assert.equal(pageLabel({ title: '  ', editedAt: noon }, 'en-GB', noon + 3_600_000), 'Untitled · 12:05');
+  assert.equal(pageLabel({ title: '  ', editedAt: noon }, 'en-GB', noon + 2 * 86_400_000), 'Untitled · 6 Dec');
+  assert.equal(pageLabel({ title: '', editedAt: 0 }), 'Untitled');
 });

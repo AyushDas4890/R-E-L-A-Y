@@ -83,6 +83,14 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
   useEffect(() => {
     if (!titleFocus.current) setTitle(meta?.title ?? '');
   }, [meta?.title]);
+  // An untitled page opens with the caret in its title, so it gets a name right away (UI audit D6).
+  const titleBox = useRef<HTMLHeadingElement | null>(null);
+  const askedForTitle = useRef(false);
+  useEffect(() => {
+    if (askedForTitle.current || !meta || !canEdit || meta.title.trim()) return;
+    askedForTitle.current = true;
+    titleBox.current?.focus();
+  }, [meta, canEdit]);
   useEffect(() => {
   }, [doc.state]);
 
@@ -806,7 +814,7 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
           data-ph="Untitled"
           role="textbox"
           aria-label="Page title"
-          ref={(el) => { if (el && !titleFocus.current && el.textContent !== title) el.textContent = title; }}
+          ref={(el) => { titleBox.current = el; if (el && !titleFocus.current && el.textContent !== title) el.textContent = title; }}
           onFocus={() => { titleFocus.current = true; }}
           onBlur={() => { titleFocus.current = false; }}
           onInput={(e) => {

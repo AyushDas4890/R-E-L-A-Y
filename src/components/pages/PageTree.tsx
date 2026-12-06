@@ -4,7 +4,7 @@ import type { ClientEvent, PageNode, Teamspace } from '../../types.ts';
 import { DB_PRESETS } from '../../templates.ts';
 import { Icon } from '../Icon.tsx';
 import { Popover, usePopover } from '../ui/Popover.tsx';
-import { SPACES_SHOWN, spaceHue, visibleSpaceIds } from '../../sidebar.ts';
+import { SPACES_SHOWN, pageLabel, spaceHue, visibleSpaceIds } from '../../sidebar.ts';
 import { confirmDialog } from '../../dialogs.ts';
 
 const loadOpen = (): Record<string, boolean> => {
@@ -194,9 +194,9 @@ export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOp
               />
             </div>
           ) : (
-            <button type="button" className="pt-main" onClick={() => onOpen(n.id)} onDoubleClick={(e) => { e.stopPropagation(); setRenaming(n.id); }} title={`${n.title || 'Untitled'} (double-click to rename)`}>
+            <button type="button" className="pt-main" onClick={() => onOpen(n.id)} onDoubleClick={(e) => { e.stopPropagation(); setRenaming(n.id); }} title={`${pageLabel(n)} (double-click to rename)`}>
               <span className="hash pt-icon" aria-hidden>{iconOf(n)}</span>
-              <span className="label">{n.title || 'Untitled'}</span>
+              <span className="label">{pageLabel(n)}</span>
               {n.published && <span className="pt-pub" title="Published to the web" aria-label="Published"><Icon n="globe" size={14} /></span>}
             </button>
           )}

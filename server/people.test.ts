@@ -172,3 +172,40 @@ test('creating workspaces from many tabs at once still stops at the cap', async 
   assert.ok(made >= 1);
   for (const t of tabs) t.ws.close();
 });
+
+test('people joining one after another share one welcome that names them; a message in between starts a new one', async () => {
+  const owner = await Tab.open();
+  const made = await owner.ask({ t: 'auth', token: await tokenOf(srv.port, 'gail') }, 200);
+  assert.equal(made.find((e) => e.t === 'error')?.code, 'no-workspace');
+  const id = (await owner.ask({ t: 'createWorkspace', name: 'Greeters' }, 300)).find((e) => e.t === 'workspaceCreated')!.id;
+  owner.ws.close();
+  const gail = await Tab.join('gail', id);
+  await gail.ask({ t: 'inviteCreate' });
+  const code = gail.last('admin')!.admin.invites[0].code;
+  const join = async (who: string) => {
+    const t = await Tab.open();
+    await t.ask({ t: 'auth', token: await tokenOf(srv.port, who), invite: code }, 250);
+    return t;
+  };
+  // A fresh tab's snapshot, since a joiner's own snapshot comes before the welcome that names them.
+  const welcomes = async () => {
+    const t = await Tab.join('gail', id);
+    t.ws.close();
+    return t.snap.messages.filter((m) => m.channelId === 'general' && m.userId === 'relaybot' && /^Welcome, /.test(m.text));
+  };
+  const hal = await join('hal');
+  const ivy = await join('ivy');
+  const jo = await join('jo');
+  await sleep(150);
+  const seen = await welcomes();
+  assert.equal(seen.length, 1, seen.map((m) => m.text).join(' | '));
+  assert.match(seen[0].text, /^Welcome, <@gail>, <@hal> and 2 others!/);
+  // Someone talks; the next person gets a welcome of their own.
+  await jo.ask({ t: 'send', channelId: 'general', text: 'hello all' });
+  const kim = await join('kim');
+  await sleep(150);
+  const after = await welcomes();
+  assert.equal(after.length, 2);
+  assert.match(after[1].text, /^Welcome, <@kim>!/);
+  for (const t of [gail, hal, ivy, jo, kim]) t.ws.close();
+});

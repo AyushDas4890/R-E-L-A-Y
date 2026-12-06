@@ -379,7 +379,14 @@ change. Each step is tested, pushed to the branch and fast-forwarded to `main`.
       a one-line draft keeps the composer's buttons on its row; Schedule and Send are icons on a phone; the
       typing note floats instead of keeping an empty row; message text stops at 75 characters. Not done: the
       compact-frame preference (S3) and hiding the phone tab bar on scroll (S5).
-- [ ] 5. UI audit, section 3: duplicates (bot welcome per join, repeated workspace name, unqualified "Untitled").
+- [x] 5. UI audit, section 3: duplicates (bot welcome per join, repeated workspace name, unqualified "Untitled").
+      D1: the welcome names who joined, and people joining one after another share one welcome while it is
+      still the newest message (workspaces with the old default text get the new one). D2/D3: the default
+      space is "Company", not the workspace's name again. D6: untitled pages show when they were edited in the
+      tree and recent search, recent pages say which page they're in, and a new page opens with the caret in
+      its title. D7 was C12. D8: huddle notes only after two minutes, or when something was written. Left: D4
+      (which DM entry point stays is the owner's call), D5 (handles exist; the DM list doesn't show them yet)
+      and D9 (the menu lists scheduled messages and the composer makes them: not really a duplicate).
 - [ ] 6. Sign-in and reset pages: the background stops at 768 px and leaves a white band.
 - [ ] 7. Review of the Phase 1–2 interface code (composer, huddle menu, sidebar) for bugs.
 - [ ] 8. Pipeline board on phones.

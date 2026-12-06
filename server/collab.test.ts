@@ -28,7 +28,6 @@ async function room() {
     store,
     index,
     workspaceId: 'ws',
-    workspaceName: () => 'Test',
     barred: (a, b) => (a === 'root' && b === 'gus') || (a === 'gus' && b === 'root'),
     groupMembers: (g) => (g === 'g-gus' ? ['gus'] : []),
     offload: async (f) => ({ name: f.name, type: f.type, size: f.size, url: `https://files.example/${f.name}` }),

@@ -67,3 +67,13 @@ export const roleLine = (role: Role | undefined, customName?: string): string =>
 
 /** The search hint: ⌘K on Apple keyboards, Ctrl K elsewhere. */
 export const searchHint = (platform: string): string => (/mac|iphone|ipad|ipod/i.test(platform) ? '⌘K' : 'Ctrl K');
+
+// A page's name in lists. Untitled pages carry when they were last edited (the time today, the day before
+// that), so several of them in one tree can be told apart (UI audit D6).
+export function pageLabel(page: { title: string; editedAt: number }, locale?: string, now = Date.now()): string {
+  if (page.title.trim()) return page.title;
+  if (!page.editedAt) return 'Untitled';
+  const at = new Date(page.editedAt);
+  const today = at.toDateString() === new Date(now).toDateString();
+  return `Untitled · ${today ? at.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) : at.toLocaleDateString(locale, { day: 'numeric', month: 'short' })}`;
+}

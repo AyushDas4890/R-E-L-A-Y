@@ -8,6 +8,8 @@ import {
   computeAnalytics,
   explainTerm,
   fillWorkflow,
+  huddleWorthNoting,
+  mentionList,
   mentionsUser,
   pruneRetention,
   scheduleDue,
@@ -129,4 +131,20 @@ test('schedules read the clock in the publisher’s time zone', () => {
 
 test('workflow placeholders fill in the user and channel', () => {
   assert.equal(fillWorkflow('Welcome {user} to {channel}!', { userId: 'u1', channel: 'general' }), 'Welcome <@u1> to #general!');
+});
+
+test('a welcome for several people names two and counts the rest', () => {
+  assert.equal(mentionList(['a']), '<@a>');
+  assert.equal(mentionList(['a', 'b']), '<@a> and <@b>');
+  assert.equal(mentionList(['a', 'b', 'c']), '<@a>, <@b> and <@c>');
+  assert.equal(mentionList(['a', 'b', 'c', 'd', 'e']), '<@a>, <@b> and 3 others');
+  assert.equal(fillWorkflow('Welcome, {user}!', { userIds: ['a', 'b'] }), 'Welcome, <@a> and <@b>!');
+});
+
+test('huddle notes only for a huddle that lasted two minutes or where something was written', () => {
+  const said = (ts: number, extra: Partial<Message> = {}): Message => ({ id: `m${ts}`, channelId: 'c1', userId: 'u1', text: 'hi', ts, reactions: {}, ...extra });
+  assert.equal(huddleWorthNoting('c1', 0, 60_000, [], 'bot'), false, 'a minute, silent');
+  assert.equal(huddleWorthNoting('c1', 0, 120_000, [], 'bot'), true, 'two minutes');
+  assert.equal(huddleWorthNoting('c1', 0, 60_000, [said(30_000)], 'bot'), true, 'short, but someone wrote');
+  assert.equal(huddleWorthNoting('c1', 0, 60_000, [said(30_000, { userId: 'bot' }), said(30_000, { system: true }), said(30_000, { channelId: 'c2' }), said(90_000)], 'bot'), false, 'bots, system lines, other channels and later messages don’t count');
 });
