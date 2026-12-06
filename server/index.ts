@@ -52,7 +52,7 @@ import { addItem, cleanHome, moveItem, removeItem, updateItem } from './home.ts'
 import { createClient } from '@supabase/supabase-js';
 import { legacyIds, type Identity } from './auth.ts';
 import { createAuthStore, emptyAuthDoc, type AuthDoc } from './authStore.ts';
-import { createRelayAuth } from './betterAuth.ts';
+import { CLIENT_IP_HEADER, createRelayAuth } from './betterAuth.ts';
 import { generateCode, validateInvite, decideRole } from './invites.ts';
 import { decideSignup, normalizeDomains, type SignupVerdict } from './signup.ts';
 import { cleanUpload, createFiles } from './files.ts';
@@ -1984,7 +1984,9 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (url.pathname.startsWith('/api/auth/') || url.pathname === '/api/auth') {
-    // Better Auth reads the body itself, so nothing else may touch the request first.
+    // Better Auth reads the body itself, so nothing else may touch the request first. Its rate limits count
+    // per caller through this header, which is always overwritten here, never taken from the request.
+    req.headers[CLIENT_IP_HEADER] = callerOf(req);
     void relayAuth.handler(req, res).catch((err: Error) => {
       console.error('auth request failed:', err.message);
       if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json' });
@@ -2210,6 +2212,10 @@ function connectionsState(userId: string): ConnectionsState {
   return state;
 }
 const pushConnections = (userId: string) => toPerson(userId, { t: 'connections', state: connectionsState(userId) });
+// Requests can be withdrawn and sent again at once, so emails are capped: one per pair and kind a day, and a
+// day's worth per sender. The toast for people who are online is not capped.
+const connectionEmailPerPair = createLimiter(1, 24 * 3600_000);
+const connectionEmailPerSender = createLimiter(20, 24 * 3600_000);
 // A request or an acceptance: a toast in every open tab, or one email when they have none open.
 function tellConnection(to: string, from: string, kind: 'request' | 'accepted'): void {
   const sender = people.profiles[from];
@@ -2221,6 +2227,7 @@ function tellConnection(to: string, from: string, kind: 'request' | 'accepted'):
   }
   const address = [...runtimes.values()].map((rt) => rt.db.users[to]?.email).find((e) => !!e);
   if (!mail || !address) return;
+  if (!connectionEmailPerPair(`${kind} ${from} ${to}`) || !connectionEmailPerSender(from)) return;
   const what = kind === 'request' ? `${sender.name} (@${sender.handle}) wants to connect with you on Relay.` : `${sender.name} (@${sender.handle}) accepted your request. You can message each other now.`;
   mail.send({ to: address, subject: kind === 'request' ? `${sender.name} wants to connect` : `${sender.name} accepted your request`, text: `${what}${appUrl ? `\n\nOpen Relay: ${appUrl}/` : ''}` }).catch((err) => console.error('email failed:', err instanceof Error ? err.message : err));
 }
@@ -2307,6 +2314,9 @@ function giveImageKey(ws: WebSocket, conn: Conn): void {
   conn.imageKey = key;
 }
 const imageKeys = setInterval(() => { for (const [ws, conn] of conns) giveImageKey(ws, conn); }, linkWindow ? linkWindow / 6 : 10 * 60_000);
+
+// Workspaces each person is creating right now, counted against their cap.
+const creatingWorkspaces = new Map<string, number>();
 
 async function route(ws: WebSocket, ev: ClientEvent): Promise<void> {
   const conn = conns.get(ws) ?? {};
@@ -2417,17 +2427,25 @@ async function route(ws: WebSocket, ev: ClientEvent): Promise<void> {
     // it. Before Phase 4 only Relay HQ members could, which left newcomers nowhere to go once HQ closed.
     const name = typeof ev.name === 'string' ? ev.name.trim().slice(0, 40) : '';
     if (!name) return;
-    const owned = directory.workspaces.filter((w) => w.createdBy === conn.identity!.userId).length;
+    const createdBy = conn.identity.userId;
+    // Ones still being made count too, or several tabs asking at once would all pass the check.
+    const owned = directory.workspaces.filter((w) => w.createdBy === createdBy).length + (creatingWorkspaces.get(createdBy) ?? 0);
     if (owned >= MAX_OWNED_WORKSPACES) {
       send(ws, { t: 'error', message: `You can create up to ${MAX_OWNED_WORKSPACES} workspaces.` });
       return;
     }
     const id = randomUUID().slice(0, 8);
-    const createdBy = conn.identity.userId;
-    // The workspace row goes first: a directory entry without one would reseed as an open workspace.
-    await loadRuntime(id, () => seed(name, createdBy, true));
-    directory.workspaces.push({ id, createdAt: Date.now(), createdBy });
-    await dirStore.save(directory);
+    creatingWorkspaces.set(createdBy, (creatingWorkspaces.get(createdBy) ?? 0) + 1);
+    try {
+      // The workspace row goes first: a directory entry without one would reseed as an open workspace.
+      await loadRuntime(id, () => seed(name, createdBy, true));
+      directory.workspaces.push({ id, createdAt: Date.now(), createdBy });
+      await dirStore.save(directory);
+    } finally {
+      const left = (creatingWorkspaces.get(createdBy) ?? 1) - 1;
+      if (left > 0) creatingWorkspaces.set(createdBy, left);
+      else creatingWorkspaces.delete(createdBy);
+    }
     send(ws, { t: 'workspaceCreated', id });
     return;
   }

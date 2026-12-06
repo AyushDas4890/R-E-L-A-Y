@@ -2,7 +2,7 @@
 // This server runs as production does: Relay HQ is closed and nobody is sent into it.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { serve, tabsOf, tokenOf, type Ev, type Served } from './testKit.ts';
+import { emailsTo, serve, sleep, tabsOf, tokenOf, type Ev, type Served } from './testKit.ts';
 
 let srv: Served;
 const Tab = tabsOf(() => srv.port);
@@ -133,4 +133,42 @@ test('connections and handles survive a restart', async () => {
   assert.equal(state.me.handle, 'bea.builds');
   assert.deepEqual(state.connected.map((p: { id: string }) => p.id), ['founder']);
   assert.ok((await again.ask({ t: 'openDM', userId: 'founder' })).some((e) => e.t === 'channel'));
+});
+
+test('asking again and again doesn’t flood someone’s inbox: one request email a day per pair', async () => {
+  await founder.ask({ t: 'inviteCreate' });
+  const code = founder.last('admin')!.admin.invites.at(-1)!.code;
+  const join = async (who: string) => {
+    const t = await Tab.open();
+    await t.ask({ t: 'auth', token: await tokenOf(srv.port, who), invite: code }, 250);
+    return t;
+  };
+  const dora = await join('dora');
+  dora.ws.close();
+  const eve = await join('eve');
+  await sleep(200);
+  for (let i = 0; i < 4; i++) {
+    await eve.ask({ t: 'connect', userId: 'dora' }, 150);
+    const mine = eve.last('connections')!.state.outgoing.find((o: { person: { id: string } }) => o.person.id === 'dora');
+    if (mine) await eve.ask({ t: 'connectWithdraw', id: mine.id }, 150);
+  }
+  await sleep(200);
+  assert.equal(emailsTo(srv.port, 'dora@relay.test').filter((m) => /wants to connect/.test(m.subject)).length, 1);
+  eve.ws.close();
+});
+
+test('creating workspaces from many tabs at once still stops at the cap', async () => {
+  const token = await tokenOf(srv.port, 'fred');
+  const tabs: Tab[] = [];
+  for (let i = 0; i < 10; i++) {
+    const t = await Tab.open();
+    await t.ask({ t: 'auth', token }, 150);
+    tabs.push(t);
+  }
+  for (const t of tabs) for (let i = 0; i < 3; i++) t.send({ t: 'createWorkspace', name: `Rush ${i}` });
+  await sleep(1500);
+  const made = tabs.flatMap((t) => t.ev.filter((e) => e.t === 'workspaceCreated')).length;
+  assert.ok(made <= 20, `${made} workspaces made`);
+  assert.ok(made >= 1);
+  for (const t of tabs) t.ws.close();
 });
