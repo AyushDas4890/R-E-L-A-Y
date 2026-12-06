@@ -387,7 +387,8 @@ change. Each step is tested, pushed to the branch and fast-forwarded to `main`.
       its title. D7 was C12. D8: huddle notes only after two minutes, or when something was written. Left: D4
       (which DM entry point stays is the owner's call), D5 (handles exist; the DM list doesn't show them yet)
       and D9 (the menu lists scheduled messages and the composer makes them: not really a duplicate).
-- [ ] 6. Sign-in and reset pages: the background stops at 768 px and leaves a white band.
+- [x] 6. Sign-in and reset pages: the background stops at 768 px and leaves a white band. The page now fills
+      the window and its glow covers all of it, on tall desktops and on phones.
 - [ ] 7. Review of the Phase 1–2 interface code (composer, huddle menu, sidebar) for bugs.
 - [ ] 8. Pipeline board on phones.
 - [ ] 9. Final report.

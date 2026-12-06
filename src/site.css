@@ -61,9 +61,10 @@ html:has(.site)::-webkit-scrollbar { display: none; }
 /* "Why it is free": one full screen, centred. */
 /* Hero: a soft aurora of three slow blobs behind the headline. */
 /* The aurora is part of the shared frame, so every public page gets the same wash behind its top. */
-.site-page { position: relative; }
+/* The page fills the window and the glow covers all of it: at a fixed 720 px it ended in a white band below. */
+.site-page { position: relative; min-height: 100%; }
 .site-page > :not(.site-aurora) { position: relative; z-index: 1; }
-.site-aurora { position: absolute; left: 0; right: 0; top: 0; height: 720px; overflow: hidden; pointer-events: none; z-index: 0; }
+.site-aurora { position: absolute; inset: 0; min-height: 720px; overflow: hidden; pointer-events: none; z-index: 0; }
 .site-aurora i { position: absolute; width: 46vw; max-width: 640px; aspect-ratio: 1; border-radius: var(--radius-full); filter: blur(70px); opacity: .55; animation: site-drift 18s ease-in-out infinite alternate; }
 .site-aurora i:nth-child(1) { left: -8%; top: -18%; background: var(--color-background-purple); }
 .site-aurora i:nth-child(2) { right: -10%; top: 4%; background: var(--color-background-yellow); animation-duration: 22s; animation-delay: -6s; }
