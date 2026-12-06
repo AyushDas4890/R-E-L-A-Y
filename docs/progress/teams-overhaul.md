@@ -439,3 +439,16 @@ Audit items left undone, with the reason:
   Each is a feature of its own, not a fix.
 - S3 compact frame preference; S5 hiding the phone tab bar on scroll.
 - D5: handles aren't shown in the DM list yet.
+
+## Overnight work, round 2 (owner repeated: "do everything step by step to make this Relay complete")
+
+The audit items left after round 1 that need no owner decision, no data-format change, no new package and no
+env var. Same routine: each step is tested, pushed to the branch and fast-forwarded to `main`.
+
+- [ ] 1. D5: people with the same name are told apart in the DM list (handle, initials).
+- [ ] 2. Calendar keyboard support (C7): arrows between days, Enter, N to create, Alt+arrow moves an event.
+- [ ] 3. On a phone, the tab bar hides while scrolling down the messages (S5).
+- [ ] 4. A "Compact frame" preference, on by default on short windows (S3).
+- [ ] 5. The calendar updates live when a dated row changes (audit item 9).
+- [ ] 6. Read-only calendar sources for what Relay already knows the date of (audit item 10).
+- [ ] 7. Report.
