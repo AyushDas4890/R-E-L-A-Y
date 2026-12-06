@@ -399,8 +399,43 @@ change. Each step is tested, pushed to the branch and fast-forwarded to `main`.
       a close button that stays at the top while the drawer scrolls. Below 768 px the board snaps to one stage
       column at a time when swiped. Checked at 375 and 1440 px: one title, close and Escape both close it, and
       desktop scrolling doesn't snap.
-- [ ] 9. Final report.
+- [x] 9. Final report (below).
 
 Left for the owner (need access I don't have, or a hard limit): verify `mail.flostudio.co` in GoDaddy DNS;
 make the `relay-files` bucket private; a private pipelines bucket; removing the unused `jose` package;
 calendar times in UTC (a format change).
+
+### Final report (overnight)
+
+All nine steps are on `main` (last commit `c2c5b4b`). `npm test` (501 tests), `npm run lint` and `npm run build`
+pass. Vercel reports the deployment of `c2c5b4b` as successful. The Render server answers `/healthz` and offers
+GitHub and email sign-in. Render doesn't report which commit it runs, so that it picked up the last push is
+assumed from auto-deploy, not checked.
+
+What changed overnight, by commit:
+- `a401041` sign-up and reset say when the email couldn't be sent, instead of "check your inbox".
+- `82db184` the receiving team gets an email for a handoff when none of them is online (capped).
+- `28253ea` calendar: readable view toggle, full-size grid, colours per source, now-line, locale week start.
+- `eff5832` more room for messages: the channel head is one row on desktop (the app bar folds into it), the
+  composer keeps its buttons inline until the text needs more lines, the typing note floats.
+- `3e00242` duplicates: one welcome per burst of joins naming who joined, the default space is "Company",
+  untitled pages are told apart by when they were edited.
+- `473247e` the sign-in backdrop covers the whole window.
+- `47b3ba8` the huddle menu's Message goes through connect-first like the sidebar.
+- `c2c5b4b` pipelines on a phone: the item drawer has a close button, the board snaps to columns.
+
+Still open, needing the owner:
+- Verify `mail.flostudio.co` in GoDaddy DNS. Until then Resend refuses mail, and sign-up now says so.
+  `emailWorking` on `/api/sign-in-options` only means no send has failed in the last 15 minutes.
+- Make the `relay-files` bucket private and add a private bucket for pipeline files (no bucket changes was a
+  hard limit).
+- Remove the unused `jose` package (no package changes beyond `better-auth` was a hard limit).
+- Calendar times in UTC (a data-format change).
+- D4: which DM entry point stays.
+- The open owner questions under Phases 2–5 above.
+
+Audit items left undone, with the reason:
+- C7 calendar keyboard navigation; C9 time zones; C10 push reminders; C11 adding sources from the calendar.
+  Each is a feature of its own, not a fix.
+- S3 compact frame preference; S5 hiding the phone tab bar on scroll.
+- D5: handles aren't shown in the DM list yet.
