@@ -48,7 +48,7 @@ function reduce(state: State, action: Action): State {
   const ev = action.ev;
   // An older server sends no `history`: then the snapshot already holds everything.
   if (ev.t === 'home') return { ...state, home: { items: ev.items, name: ev.name } };
-  if (ev.t === 'init') return { ...state, atHome: false, epoch: state.snap?.workspace.id === ev.snapshot.workspace.id ? state.epoch + 1 : state.epoch, snap: { ...ev.snapshot, history: ev.snapshot.history ?? {}, pages: ev.snapshot.pages ?? [], pageFavorites: ev.snapshot.pageFavorites ?? [], teamspaces: ev.snapshot.teamspaces ?? [], inbox: ev.snapshot.inbox ?? [], roles: ev.snapshot.roles ?? [], myPermissions: ev.snapshot.myPermissions ?? [] }, authError: null };
+  if (ev.t === 'init') return { ...state, atHome: false, epoch: state.snap?.workspace.id === ev.snapshot.workspace.id ? state.epoch + 1 : state.epoch, snap: { ...ev.snapshot, history: ev.snapshot.history ?? {}, pages: ev.snapshot.pages ?? [], pageFavorites: ev.snapshot.pageFavorites ?? [], teamspaces: ev.snapshot.teamspaces ?? [], inbox: ev.snapshot.inbox ?? [], roles: ev.snapshot.roles ?? [], myPermissions: ev.snapshot.myPermissions ?? [], pipelines: ev.snapshot.pipelines ?? { pipelines: [], items: [], waiting: 0 } }, authError: null };
   // Auth/invite rejections block the session, so they are kept apart from transient errors.
   // Leaving a workspace lands on Home. The message is shown as a notice there.
   if (ev.t === 'error' && ev.code === 'left') return { ...state, atHome: true, snap: null, authError: null, error: ev.message };
@@ -118,6 +118,8 @@ function reduce(state: State, action: Action): State {
       return { ...state, snap: { ...snap, admin: ev.admin } };
     case 'roles':
       return { ...state, snap: { ...snap, roles: ev.roles, myPermissions: ev.myPermissions } };
+    case 'pipelines':
+      return { ...state, snap: { ...snap, pipelines: { pipelines: ev.pipelines, items: ev.items, waiting: ev.waiting } } };
     case 'pageNodes': {
       const byId = new Map(snap.pages.map((n) => [n.id, n]));
       for (const id of ev.gone) byId.delete(id);
@@ -308,6 +310,8 @@ export function useRelay(session: Session | null) {
         }
         else if (ev.t === 'connectionNews') {
           toast(ev.kind === 'request' ? `${ev.person.name} (@${ev.person.handle}) wants to connect. See Connections on Home.` : `${ev.person.name} accepted your request. You can message each other now.`);
+        } else if (ev.t === 'pipelineNews') {
+          toast(ev.kind === 'handoff' ? `“${ev.title}” is waiting for ${ev.stage} to accept it. See Pipelines.` : ev.kind === 'returned' ? `“${ev.title}” was returned to ${ev.stage}.` : `“${ev.title}” is finished.`);
         } else if (ev.t === 'error' && ev.code === 'no-workspace') {
           // Not in any workspace (yet): Home, where they can start a company workspace or join one.
           target.current = 'home';

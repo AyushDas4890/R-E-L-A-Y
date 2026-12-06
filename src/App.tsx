@@ -28,6 +28,8 @@ import { AdminModal, TermsGate } from './components/Admin.tsx';
 import { ListPanel } from './components/Lists.tsx';
 import { DirectoryView, DmsView, HuddlesView, SavedView } from './components/Views.tsx';
 import { HomeScreen } from './components/HomeScreen.tsx';
+import { PipelinesView } from './components/PipelinesView.tsx';
+import { handoffsForSpace } from './pipelineView.ts';
 import { InviteModal, WorkspaceTile } from './components/Workspaces.tsx';
 import { canPost, isAdmin } from './premium.ts';
 import { keepWorkspaceLink } from './session.ts';
@@ -55,7 +57,7 @@ import { useMediaQuery } from '@astryxdesign/core/hooks';
 
 type Modal = null | 'spaces' | 'search' | 'new' | 'profile' | 'plan' | 'scheduled' | 'admin' | 'invite' | 'shortcuts' | { schedule: string; done: () => void };
 type Panel = null | { kind: 'thread'; id: string } | { kind: 'canvas' } | { kind: 'list' } | { kind: 'details' };
-type View = 'channel' | 'activity' | 'dms' | 'saved' | 'directory' | 'huddles' | 'page' | 'home' | 'calendar' | 'library' | 'workflows';
+type View = 'channel' | 'activity' | 'dms' | 'saved' | 'directory' | 'huddles' | 'page' | 'home' | 'calendar' | 'library' | 'workflows' | 'pipelines';
 type Menu = null | 'workspace' | 'switcher' | 'dnd' | 'bell' | 'addTab' | 'addChannel';
 interface Place { view: View; channel: string; page?: string }
 
@@ -68,7 +70,7 @@ try { keepWorkspaceLink({ href: window.location.href, storage: sessionStorage, r
 // Back would drop the visitor mid-page, on a section they didn't ask for.
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 const LEVEL_LABEL: Record<ChannelLevel, string> = { all: 'All new posts', mentions: 'Just mentions', mute: 'Mute' };
-const VIEW_LABEL: Record<Exclude<View, 'channel' | 'page'>, string> = { activity: 'Inbox', dms: 'Direct messages', saved: 'Later', directory: 'People', huddles: 'Huddles', home: 'Home', calendar: 'Calendar', library: 'Templates', workflows: 'Workflows' };
+const VIEW_LABEL: Record<Exclude<View, 'channel' | 'page'>, string> = { activity: 'Inbox', dms: 'Direct messages', saved: 'Later', directory: 'People', huddles: 'Huddles', home: 'Home', calendar: 'Calendar', library: 'Templates', workflows: 'Workflows', pipelines: 'Pipelines' };
 const remember = (key: string, value: string) => {
   try { localStorage.setItem(key, value); } catch { /* storage blocked: the setting just won't persist */ }
 };
@@ -103,6 +105,8 @@ export default function App() {
   const view = place.view;
   const [panel, setPanel] = useState<Panel>(null);
   const [modal, setModal] = useState<Modal>(null);
+  // A space's Handoffs row opens Pipelines on the handoffs waiting for that space.
+  const [handoffSpace, setHandoffSpace] = useState<string | null>(null);
   const [menu, setMenu] = useState<Menu>(null);
   const appearance = useAppearance();
   // On phones the sidebar is a full sheet, so the collapsed icon rail only applies on wider screens.
@@ -492,15 +496,31 @@ export default function App() {
   const rail = sideCollapsed && !phone;
   let dmUnread = 0;
   for (const c of dms) if (levels.levelOf(c.id) !== 'mute') dmUnread += unread[c.id]?.count ?? 0;
+  // Each space's tree ends with its Handoffs: the pipeline items waiting for one of its stages to accept them.
+  const spaceHandoffs = (spaceId: string) => {
+    const n = handoffsForSpace(snap.pipelines, spaceId).length;
+    const here = view === 'pipelines' && handoffSpace === spaceId;
+    return (
+      <button type="button" className={`side-item ${here ? 'active' : ''}`} onClick={() => { setHandoffSpace(spaceId); showView('pipelines'); }}>
+        <span className="hash"><Icon n="route" size={13} /></span>
+        <span className="label">Handoffs</span>
+        {n > 0 && <span className="count">{n}</span>}
+      </button>
+    );
+  };
   const company = companyRows({
     admin: may('viewAnalytics'),
     updates: totalUnread + snap.inbox.filter((i) => !i.read).length,
     directMessages: dmUnread,
     liveHuddles: snap.huddles.length,
     flagged: snap.admin?.flags.length ?? 0,
+    handoffs: snap.pipelines.waiting,
   });
-  const activeRow: CompanyRow | null = (['home', 'activity', 'dms', 'directory', 'huddles', 'saved', 'calendar', 'workflows'] as const).find((v) => v === view) ?? null;
-  const pickRow = (id: CompanyRow) => (id === 'analytics' ? setModal('admin') : showView(id));
+  const activeRow: CompanyRow | null = (['home', 'activity', 'dms', 'directory', 'huddles', 'saved', 'calendar', 'workflows', 'pipelines'] as const).find((v) => v === view) ?? null;
+  const pickRow = (id: CompanyRow) => {
+    if (id === 'pipelines') setHandoffSpace(null);
+    return id === 'analytics' ? setModal('admin') : showView(id);
+  };
   const createWorkspace = async () => {
     setMenu(null);
     const name = await promptDialog({ title: 'Create a workspace', message: 'A private space for your company. Only people you invite can join.', label: 'Workspace name', placeholder: 'Acme Inc', confirmLabel: 'Create', validate: (v) => (v.trim().length > 40 ? 'Use 40 characters or fewer.' : '') });
@@ -594,7 +614,7 @@ export default function App() {
             {rail ? (
               <RailSpaces spaces={snap.teamspaces} onNew={() => setModal('spaces')} onPick={() => setSideCollapsed(false)} />
             ) : (
-            <PageTree nodes={snap.pages} favorites={snap.pageFavorites} teamspaces={snap.teamspaces} me={snap.me} current={view === 'page' ? place.page ?? null : null} send={send} onOpen={openPage} onCreate={createPage} onLibrary={() => showView('library')} onManageSpaces={() => setModal('spaces')} between={<>
+            <PageTree nodes={snap.pages} favorites={snap.pageFavorites} teamspaces={snap.teamspaces} me={snap.me} current={view === 'page' ? place.page ?? null : null} send={send} onOpen={openPage} onCreate={createPage} onLibrary={() => showView('library')} onManageSpaces={() => setModal('spaces')} extraSpaceRows={spaceHandoffs} between={<>
 
             {section('starred', 'Favorites')}
             {!collapsed.starred && starred.map((c) => sidebarItem(c, 'starred'))}
@@ -682,6 +702,7 @@ export default function App() {
             : view === 'calendar' ? <CalendarApp onOpen={openPage} />
             : view === 'library' ? <LibraryView onOpen={openPage} />
             : view === 'workflows' ? <WorkflowsView />
+            : view === 'pipelines' ? <PipelinesView spaceFilter={handoffSpace} onClearFilter={() => setHandoffSpace(null)} />
             : view === 'activity' ? <InboxView onOpen={openPage} />
             : view === 'saved' ? <SavedView />
             : view === 'dms' ? <DmsView onNew={() => showView('directory')} />

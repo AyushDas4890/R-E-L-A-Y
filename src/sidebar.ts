@@ -2,7 +2,7 @@
 // spaces show before "Show N more", the color behind each space icon, and the role line on the user card.
 import type { Role } from './types.ts';
 
-export type CompanyRow = 'home' | 'activity' | 'dms' | 'directory' | 'huddles' | 'saved' | 'calendar' | 'workflows' | 'analytics';
+export type CompanyRow = 'home' | 'activity' | 'dms' | 'directory' | 'huddles' | 'saved' | 'calendar' | 'workflows' | 'pipelines' | 'analytics';
 
 export interface CompanyRowInfo {
   id: CompanyRow;
@@ -19,6 +19,8 @@ export interface CompanyCounts {
   directMessages: number;
   liveHuddles: number;
   flagged: number;
+  // Handoffs waiting for one of your teams to accept (src/pipelines.ts).
+  handoffs: number;
 }
 
 /** The Company section, in order. Analytics only for admins, because only they can open the admin console. */
@@ -32,6 +34,7 @@ export function companyRows(c: CompanyCounts): CompanyRowInfo[] {
     { id: 'calendar', label: 'Calendar', icon: 'calendar', badge: 0 },
     { id: 'saved', label: 'Later', icon: 'bookmark', badge: 0 },
     { id: 'workflows', label: 'Workflows', icon: 'zap', badge: 0 },
+    { id: 'pipelines', label: 'Pipelines', icon: 'route', badge: c.handoffs },
   ];
   if (c.admin) rows.push({ id: 'analytics', label: 'Analytics', icon: 'chart', badge: c.flagged });
   return rows;

@@ -1,0 +1,377 @@
+// Pipelines: a board per pipeline (a column per stage), an item drawer with the handoff buttons the rules allow
+// for you, and a dialog to set up a pipeline. Built on Astryx. The server applies every rule
+// (server/pipelineRuntime.ts); this only shows what it would accept. Spec: docs/specs/2026-12-pipelines.md.
+import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react';
+import { VStack } from '@astryxdesign/core/VStack';
+import { HStack } from '@astryxdesign/core/HStack';
+import { Heading } from '@astryxdesign/core/Heading';
+import { Text } from '@astryxdesign/core/Text';
+import { Button } from '@astryxdesign/core/Button';
+import { Token } from '@astryxdesign/core/Token';
+import { Selector } from '@astryxdesign/core/Selector';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import { TextArea } from '@astryxdesign/core/TextArea';
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
+import { DateInput } from '@astryxdesign/core/DateInput';
+import { FileInput } from '@astryxdesign/core/FileInput';
+import { ProgressBar } from '@astryxdesign/core/ProgressBar';
+import { ClickableCard } from '@astryxdesign/core/ClickableCard';
+import { Card } from '@astryxdesign/core/Card';
+import { Banner } from '@astryxdesign/core/Banner';
+import { Drawer } from '@astryxdesign/core/Drawer';
+import { Dialog } from '@astryxdesign/core/Dialog';
+import { List, ListItem } from '@astryxdesign/core/List';
+import { Link } from '@astryxdesign/core/Link';
+import { EmptyState } from '@astryxdesign/core/EmptyState';
+import { ScrollableArea } from '@astryxdesign/core/ScrollableArea';
+import { useRelayCtx } from '../ctx.ts';
+import { promptDialog, toast } from '../dialogs.ts';
+import { checksAt, LIMITS, progressOf, sees, stageIndex, stageOf, waitingFor, type Pipeline, type PipelineEvent, type Stage, type WorkItem } from '../pipelines.ts';
+import { actorFromSnapshot, columnsOf, handoffsForSpace, overdue, teamFromValue, teamName, teamOptions, teamValue, timelineText } from '../pipelineView.ts';
+import { Icon } from './Icon.tsx';
+
+const today = () => new Date().toISOString().slice(0, 10);
+const readFile = (f: File) => new Promise<string>((ok, fail) => {
+  const r = new FileReader();
+  r.onload = () => ok(String(r.result));
+  r.onerror = () => fail(r.error ?? new Error('read failed'));
+  r.readAsDataURL(f);
+});
+
+export function PipelinesView({ spaceFilter, onClearFilter }: { spaceFilter: string | null; onClearFilter: () => void }) {
+  const { snap, send } = useRelayCtx();
+  const state = snap.pipelines;
+  const me = useMemo(() => actorFromSnapshot(snap), [snap]);
+  const live = state.pipelines.filter((p) => !p.archived);
+  const [picked, setPicked] = useState<string | null>(null);
+  const pipeline = live.find((p) => p.id === picked) ?? live[0];
+  const [open, setOpen] = useState<string | null>(null);
+  const [setup, setSetup] = useState<Pipeline | 'new' | null>(null);
+  const item = state.items.find((i) => i.id === open);
+  const itemPipeline = item && state.pipelines.find((p) => p.id === item.pipelineId);
+  const space = spaceFilter ? snap.teamspaces.find((t) => t.id === spaceFilter) : undefined;
+
+  const newItem = async () => {
+    if (!pipeline) return;
+    const title = await promptDialog({ title: `New item in ${pipeline.name}`, message: `It starts in ${pipeline.stages[0].name}.`, label: 'Title', placeholder: 'Door handle v2', confirmLabel: 'Create', validate: (v) => (v.trim().length > LIMITS.text ? `Use ${LIMITS.text} characters or fewer.` : '') });
+    if (title?.trim()) send({ t: 'pipeline', op: 'item', id: pipeline.id, title: title.trim() });
+  };
+
+  return (
+    <VStack gap={4} padding={6}>
+      <HStack gap={2} hAlign="between" vAlign="center" wrap="wrap">
+        <VStack gap={1}>
+          <Heading level={1}>Pipelines</Heading>
+          <Text type="supporting" as="p">Work moves from team to team. A stage hands an item on when its checklist is done, and the next team accepts it.</Text>
+        </VStack>
+        <HStack gap={2} wrap="wrap">
+          {live.length > 1 && !space && <Selector label="Pipeline" isLabelHidden options={live.map((p) => ({ value: p.id, label: p.name }))} value={pipeline?.id} onChange={setPicked} />}
+          {pipeline && !space && (me.manages || me.on(pipeline.stages[0].team)) && <Button variant="primary" label="New item" icon={<Icon n="plus" />} onClick={() => void newItem()} />}
+          {pipeline && !space && me.manages && <Button label="Edit pipeline" onClick={() => setSetup(pipeline)} />}
+          {me.manages && !space && <Button label="New pipeline" onClick={() => setSetup('new')} />}
+        </HStack>
+      </HStack>
+
+      {space ? (
+        <HandoffList title={`Handoffs waiting for ${space.name}`} rows={handoffsForSpace(state, space.id)} onOpen={setOpen} onBack={onClearFilter} />
+      ) : !pipeline ? (
+        <EmptyState headingLevel={2} title="No pipelines yet" description={me.manages ? 'Set one up: name the stages, like Design → Development → QA → Release, and give each to a team.' : 'Someone with “Manage pipelines” sets them up. You’ll see the ones your teams are on.'} />
+      ) : (
+        <Board pipeline={pipeline} items={state.items} onOpen={setOpen} />
+      )}
+
+      {item && itemPipeline && <ItemDrawer key={item.id} item={item} pipeline={itemPipeline} onClose={() => setOpen(null)} />}
+      {setup && <PipelineDialog initial={setup === 'new' ? null : setup} onClose={() => setSetup(null)} />}
+    </VStack>
+  );
+}
+
+function HandoffList({ title, rows, onOpen, onBack }: { title: string; rows: { pipeline: Pipeline; item: WorkItem }[]; onOpen: (id: string) => void; onBack: () => void }) {
+  return (
+    <VStack gap={2}>
+      <HStack gap={2} vAlign="center">
+        <Button size="sm" variant="ghost" label="All pipelines" icon={<Icon n="back" />} onClick={onBack} />
+        <Heading level={2}>{title}</Heading>
+      </HStack>
+      {rows.length ? (
+        <List hasDividers>
+          {rows.map(({ pipeline, item }) => (
+            <ListItem key={item.id} label={item.title} description={`${pipeline.name}: ${stageOf(pipeline, item.handoff!.from)?.name} → ${stageOf(pipeline, item.handoff!.to)?.name}${item.handoff!.note ? ` · “${item.handoff!.note}”` : ''}`} onClick={() => onOpen(item.id)} />
+          ))}
+        </List>
+      ) : <EmptyState isCompact headingLevel={3} title="Nothing waiting" description="Handoffs to this space’s stages show here until they’re accepted." />}
+    </VStack>
+  );
+}
+
+function Board({ pipeline, items, onOpen }: { pipeline: Pipeline; items: WorkItem[]; onOpen: (id: string) => void }) {
+  const { snap } = useRelayCtx();
+  const { columns, done } = columnsOf(pipeline, items);
+  return (
+    // The stages sit side by side and scroll sideways on a narrow screen, like the line they stand for.
+    <ScrollableArea axis="inline" label={`${pipeline.name} board`}>
+      <HStack gap={3} vAlign="start">
+        {columns.map(({ stage, items: here }) => (
+          <Column key={stage.id} title={stage.name} subtitle={teamName(stage.team, snap)} count={here.length}>
+            {here.map((i) => <ItemCard key={i.id} item={i} pipeline={pipeline} onOpen={onOpen} />)}
+          </Column>
+        ))}
+        <Column title="Done" subtitle="Finished on the last stage" count={done.length}>
+          {done.slice(0, 20).map((i) => <ItemCard key={i.id} item={i} pipeline={pipeline} onOpen={onOpen} />)}
+        </Column>
+      </HStack>
+    </ScrollableArea>
+  );
+}
+
+function Column({ title, subtitle, count, children }: { title: string; subtitle: string; count: number; children: ReactNode }) {
+  return (
+    <Card padding={3} variant="muted" width={272}>
+      <VStack gap={2}>
+        <HStack gap={2} hAlign="between" vAlign="center">
+          <VStack gap={0.5}>
+            <Heading level={3}>{title}</Heading>
+            <Text type="supporting" size="sm">{subtitle}</Text>
+          </VStack>
+          <Token size="sm" label={String(count)} />
+        </HStack>
+        {count === 0 ? <Text type="supporting" size="sm">Nothing here</Text> : children}
+      </VStack>
+    </Card>
+  );
+}
+
+function ItemCard({ item, pipeline, onOpen }: { item: WorkItem; pipeline: Pipeline; onOpen: (id: string) => void }) {
+  const { snap } = useRelayCtx();
+  const stage = stageOf(pipeline, item.stageId);
+  return (
+    <ClickableCard label={`Open ${item.title}`} padding={3} onClick={() => onOpen(item.id)}>
+      <VStack gap={2}>
+        <Text weight="semibold">{item.title}</Text>
+        <HStack gap={1} wrap="wrap">
+          <Token size="sm" label={item.state === 'done' ? 'Done' : stage?.name ?? ''} color={item.state === 'done' ? 'green' : 'blue'} />
+          {item.blocked && <Token size="sm" color="red" label="Blocked" />}
+          {item.handoff && <Token size="sm" color="yellow" label={`Waiting for ${stageOf(pipeline, item.handoff.to)?.name}`} />}
+          {overdue(item, today()) && <Token size="sm" color="orange" label="Overdue" />}
+        </HStack>
+        <ProgressBar label={`${Math.round(progressOf(pipeline, item) * 100)}% through ${pipeline.name}`} isLabelHidden value={progressOf(pipeline, item) * 100} variant={item.blocked ? 'error' : item.state === 'done' ? 'success' : 'accent'} />
+        <HStack gap={2} hAlign="between">
+          <Text type="supporting" size="sm">{item.assignee ? snap.users[item.assignee]?.name ?? 'Someone' : 'Unassigned'}</Text>
+          {item.due && <Text type="supporting" size="sm">Due {item.due}</Text>}
+          {item.files.length > 0 && <Text type="supporting" size="sm">{item.files.length} {item.files.length === 1 ? 'file' : 'files'}</Text>}
+        </HStack>
+      </VStack>
+    </ClickableCard>
+  );
+}
+
+function ItemDrawer({ item, pipeline, onClose }: { item: WorkItem; pipeline: Pipeline; onClose: () => void }) {
+  const { snap, send } = useRelayCtx();
+  const me = actorFromSnapshot(snap);
+  const op = (ev: Omit<PipelineEvent, 't' | 'id'>) => send({ t: 'pipeline', id: item.id, ...ev });
+  const at = stageIndex(pipeline, item.stageId);
+  const stage = pipeline.stages[at];
+  const next = pipeline.stages[at + 1];
+  const onHere = me.manages || (!!stage && me.on(stage.team));
+  const working = onHere && item.state === 'active' && !pipeline.archived;
+  const receiving = !!item.handoff && (me.manages || waitingFor(pipeline, item, me));
+  const sender = !!item.handoff && (me.manages || me.on(stageOf(pipeline, item.handoff.from)!.team));
+  const checks = checksAt(pipeline, item, item.stageId);
+  const open = checks.filter((c) => !c.done).length;
+  const [notes, setNotes] = useState(item.notes);
+  useEffect(() => setNotes(item.notes), [item.notes]);
+  const [link, setLink] = useState('');
+  const [check, setCheck] = useState('');
+  const [comment, setComment] = useState('');
+  const [picked, setPicked] = useState<File | null>(null);
+  const nameOf = (id: string) => snap.users[id]?.name ?? 'Someone';
+  // People who could see this pipeline: the server checks again when one is picked.
+  const assignable = Object.values(snap.users).filter((u) => !u.bot && !u.inactive && sees(pipeline, actorFromSnapshot({ ...snap, me: u.id })));
+
+  // Questions open inside the drawer: it is a native modal <dialog>, so anything outside it (the app's
+  // promptDialog included) is inert while it is open.
+  const [ask, setAsk] = useState<Ask | null>(null);
+  const handOn = () => setAsk(next
+    ? { title: `Hand off to ${next.name}`, message: `${teamName(next.team, snap)} will be asked to accept it.`, label: 'Note for the next team', placeholder: 'What they need to know', confirmLabel: `Hand off to ${next.name}`, onOk: (note) => op({ op: 'handoff', note }) }
+    : { title: `Finish ${item.title}`, message: `${stage.name} is the last stage.`, label: 'Note', placeholder: 'Optional', confirmLabel: 'Finish', onOk: (note) => op({ op: 'handoff', note }) });
+  const giveBack = () => setAsk({ title: 'Return to the sender', label: 'What’s missing', confirmLabel: 'Return', required: 'Say why you’re returning it.', onOk: (note) => op({ op: 'return', note }) });
+  const block = () => setAsk({ title: 'Mark as blocked', label: 'What is it waiting on?', confirmLabel: 'Mark blocked', required: 'Say what it’s waiting on.', onOk: (reason) => op({ op: 'block', reason }) });
+  const moveTo = (stageId: string) => setAsk({ title: `Move to ${stageOf(pipeline, stageId)?.name}`, message: 'Moving skips the handoff. It’s noted on the timeline and in the audit log.', label: 'Why', confirmLabel: 'Move', required: 'Say why you’re moving it.', onOk: (note) => op({ op: 'move', stageId, note }) });
+  const upload = async (f: File | null) => {
+    setPicked(f);
+    if (!f) return;
+    if (f.size > LIMITS.fileBytes) return toast(`Files can be up to ${LIMITS.fileBytes / 1024 / 1024} MB.`, 'error');
+    try {
+      op({ op: 'file', file: { name: f.name, type: f.type, size: f.size, dataUrl: await readFile(f) } });
+    } catch (e) {
+      console.error('reading a pipeline file failed', e);
+      toast('That file couldn’t be read.', 'error');
+    }
+    setPicked(null);
+  };
+
+  return (
+    <Drawer isOpen onOpenChange={(o) => { if (!o) onClose(); }} label={item.title} width={480} padding={5}>
+      <VStack gap={5}>
+        <VStack gap={2}>
+          <Text type="supporting" size="sm">{pipeline.name}</Text>
+          <Heading level={2}>{item.title}</Heading>
+          <HStack gap={1} wrap="wrap">
+            <Token size="sm" color={item.state === 'done' ? 'green' : 'blue'} label={item.state === 'done' ? 'Done' : `${stage?.name} · ${stage ? teamName(stage.team, snap) : ''}`} />
+            {overdue(item, today()) && <Token size="sm" color="orange" label="Overdue" />}
+          </HStack>
+          <ProgressBar label={`Stage ${Math.min(at + 1, pipeline.stages.length)} of ${pipeline.stages.length}`} value={progressOf(pipeline, item) * 100} variant={item.blocked ? 'error' : item.state === 'done' ? 'success' : 'accent'} />
+        </VStack>
+
+        {item.blocked && <Banner status="error" title="Blocked" description={`${item.blocked.reason} (${nameOf(item.blocked.by)})`} endContent={working ? <Button size="sm" label="Unblock" onClick={() => op({ op: 'block', reason: null })} /> : undefined} />}
+        {item.handoff && (
+          <Banner status="warning" title={`Waiting for ${stageOf(pipeline, item.handoff.to)?.name} to accept`} description={item.handoff.note ? `“${item.handoff.note}” (${nameOf(item.handoff.by)})` : `Handed on by ${nameOf(item.handoff.by)}`}
+            endContent={
+              <HStack gap={1}>
+                {receiving && <Button size="sm" variant="primary" label="Accept" onClick={() => op({ op: 'accept' })} />}
+                {receiving && <Button size="sm" label="Return" onClick={giveBack} />}
+                {sender && !receiving && <Button size="sm" label="Withdraw" onClick={() => op({ op: 'withdraw' })} />}
+              </HStack>
+            } />
+        )}
+
+        {working && !item.handoff && (
+          <HStack gap={2} wrap="wrap">
+            <Button variant="primary" label={next ? `Hand off to ${next.name}` : 'Finish'} isDisabled={!!item.blocked || open > 0} onClick={handOn} />
+            {!item.blocked && <Button label="Mark blocked" onClick={block} />}
+            {me.manages && <Selector label="Move to stage" isLabelHidden placeholder="Move to…" size="md" options={pipeline.stages.filter((s) => s.id !== item.stageId).map((s) => ({ value: s.id, label: s.name }))} onChange={moveTo} />}
+          </HStack>
+        )}
+        {working && open > 0 && !item.handoff && <Text type="supporting" size="sm">{open} checklist {open === 1 ? 'item' : 'items'} left before it can be handed on.</Text>}
+
+        {item.state === 'active' && (
+          <VStack gap={2}>
+            <Heading level={3}>{stage?.name} checklist</Heading>
+            {checks.length === 0 && <Text type="supporting" size="sm">No checklist for this stage.</Text>}
+            {checks.map((c, i) => <CheckboxInput key={i} label={c.text} value={c.done} isDisabled={!working} onChange={(done) => op({ op: 'check', index: i, done })} />)}
+            {working && <TextInput label="Add a checklist item" isLabelHidden placeholder="Add a checklist item, press Enter" value={check} onChange={setCheck} onEnter={() => { if (check.trim()) { op({ op: 'itemUpdate', patch: { addCheck: check } }); setCheck(''); } }} />}
+          </VStack>
+        )}
+
+        <VStack gap={3}>
+          <Selector label="Assignee" hasClear options={assignable.map((u) => ({ value: u.id, label: u.name }))} value={item.assignee ?? null} isDisabled={!working} onChange={(v: string | null) => op({ op: 'itemUpdate', patch: { assignee: v ?? null } })} />
+          <DateInput label="Due" value={item.due as ComponentProps<typeof DateInput>['value']} isDisabled={!working} onChange={(v) => op({ op: 'itemUpdate', patch: { due: v ?? null } })} />
+          <TextArea label="Notes" value={notes} rows={4} isDisabled={!working} onChange={setNotes} onBlur={() => { if (notes !== item.notes) op({ op: 'itemUpdate', patch: { notes } }); }} />
+        </VStack>
+
+        <VStack gap={2}>
+          <Heading level={3}>Files</Heading>
+          {item.files.length === 0 && <Text type="supporting" size="sm">No files yet.</Text>}
+          {item.files.length > 0 && (
+            <List hasDividers density="compact">
+              {item.files.map((f) => {
+                const latest = f.versions.at(-1)!;
+                const href = latest.url ?? latest.dataUrl;
+                return (
+                  <ListItem key={f.id} label={f.name} description={`${f.versions.length > 1 ? `Version ${f.versions.length} · ` : ''}${Math.max(1, Math.round(latest.size / 1024))} KB · ${stageOf(pipeline, f.stageId)?.name ?? ''} · ${nameOf(latest.by)}`}
+                    endContent={href ? <Link href={href} isExternalLink>Open</Link> : undefined} />
+                );
+              })}
+            </List>
+          )}
+          {working && (me.uploads
+            ? <FileInput label="Add a file" description={`Up to ${LIMITS.fileBytes / 1024 / 1024} MB. A file with the same name becomes its next version.`} value={picked} maxSize={LIMITS.fileBytes} onChange={(f) => void upload(Array.isArray(f) ? f[0] ?? null : f)} />
+            : <Text type="supporting" size="sm">Your role in this workspace can’t upload files.</Text>)}
+        </VStack>
+
+        <VStack gap={2}>
+          <Heading level={3}>Links</Heading>
+          {item.links.map((l) => <Link key={l.id} href={l.url} isExternalLink>{l.title}</Link>)}
+          {working && <TextInput label="Add a link" isLabelHidden type="url" placeholder="https://… then Enter" value={link} onChange={setLink} onEnter={() => { if (link.trim()) { op({ op: 'link', url: link.trim(), title: '' }); setLink(''); } }} />}
+        </VStack>
+
+        <VStack gap={2}>
+          <Heading level={3}>Comments</Heading>
+          {item.comments.map((c) => <Text key={c.id} as="p"><Text weight="semibold">{nameOf(c.userId)}</Text> {c.text}</Text>)}
+          <TextInput label="Comment" isLabelHidden placeholder="Write a comment, press Enter" value={comment} onChange={setComment} onEnter={() => { if (comment.trim()) { op({ op: 'comment', text: comment }); setComment(''); } }} />
+        </VStack>
+
+        <VStack gap={2}>
+          <Heading level={3}>Timeline</Heading>
+          <List density="compact">
+            {[...item.timeline].reverse().map((e, i) => <ListItem key={i} label={timelineText(e, nameOf, pipeline)} description={new Date(e.at).toLocaleString()} />)}
+          </List>
+        </VStack>
+      </VStack>
+      {ask && <AskDialog ask={ask} onClose={() => setAsk(null)} />}
+    </Drawer>
+  );
+}
+
+type Ask = { title: string; message?: string; label: string; placeholder?: string; confirmLabel: string; required?: string; onOk: (text: string) => void };
+
+function AskDialog({ ask, onClose }: { ask: Ask; onClose: () => void }) {
+  const [text, setText] = useState('');
+  const problem = ask.required && !text.trim() ? ask.required : '';
+  const ok = () => {
+    if (problem) return;
+    ask.onOk(text.trim());
+    onClose();
+  };
+  return (
+    <Dialog isOpen onOpenChange={(o) => { if (!o) onClose(); }} width={480} purpose="form" padding={6}>
+      <VStack gap={4}>
+        <Heading level={2}>{ask.title}</Heading>
+        {ask.message && <Text type="supporting">{ask.message}</Text>}
+        <TextInput label={ask.label} placeholder={ask.placeholder} value={text} onChange={setText} onEnter={ok} />
+        <HStack gap={2} justify="end">
+          <Button label="Cancel" onClick={onClose} />
+          <Button variant="primary" label={ask.confirmLabel} isDisabled={!!problem} onClick={ok} />
+        </HStack>
+      </VStack>
+    </Dialog>
+  );
+}
+
+const STARTER = ['Design', 'Development', 'QA', 'Release'];
+type Draft = { id: string; name: string; team: string; checklist: string };
+
+function PipelineDialog({ initial, onClose }: { initial: Pipeline | null; onClose: () => void }) {
+  const { snap, send } = useRelayCtx();
+  const options = teamOptions(snap);
+  const [name, setName] = useState(initial?.name ?? '');
+  const [stages, setStages] = useState<Draft[]>(() => initial
+    ? initial.stages.map((s) => ({ id: s.id, name: s.name, team: teamValue(s.team), checklist: s.checklist.join(', ') }))
+    : STARTER.map((n) => ({ id: crypto.randomUUID().slice(0, 8), name: n, team: options[0]?.value ?? '', checklist: '' })));
+  const patch = (i: number, p: Partial<Draft>) => setStages(stages.map((s, j) => (j === i ? { ...s, ...p } : s)));
+  const ready = name.trim() && stages.length >= LIMITS.stagesMin && stages.every((s) => s.name.trim() && teamFromValue(s.team));
+  const save = () => {
+    const out: Stage[] = stages.map((s) => ({ id: s.id, name: s.name.trim(), team: teamFromValue(s.team)!, checklist: s.checklist.split(',').map((c) => c.trim()).filter(Boolean) }));
+    send(initial ? { t: 'pipeline', op: 'update', id: initial.id, name: name.trim(), stages: out } : { t: 'pipeline', op: 'create', name: name.trim(), stages: out });
+    onClose();
+  };
+  return (
+    <Dialog isOpen onOpenChange={(o) => { if (!o) onClose(); }} width={720} purpose="form" padding={6}>
+      <VStack gap={4}>
+        <Heading level={2}>{initial ? `Edit ${initial.name}` : 'New pipeline'}</Heading>
+        <TextInput label="Name" placeholder="Car line" value={name} onChange={setName} />
+        <VStack gap={2}>
+          <Heading level={3}>Stages, in order</Heading>
+          <Text type="supporting" size="sm">Each stage belongs to a team: a space or a user group. Checklist items are separated by commas.</Text>
+          {stages.map((s, i) => (
+            <HStack key={s.id} gap={2} vAlign="end" wrap="wrap">
+              <TextInput label={`Stage ${i + 1}`} value={s.name} onChange={(v) => patch(i, { name: v })} />
+              <Selector label="Team" options={options} value={s.team || undefined} onChange={(v) => patch(i, { team: v })} />
+              <TextInput label="Checklist" placeholder="Specs, Review" value={s.checklist} onChange={(v) => patch(i, { checklist: v })} />
+              <Button variant="ghost" label="Remove" isDisabled={stages.length <= LIMITS.stagesMin} onClick={() => setStages(stages.filter((_, j) => j !== i))} />
+            </HStack>
+          ))}
+          <HStack>
+            <Button label="Add a stage" icon={<Icon n="plus" />} isDisabled={stages.length >= LIMITS.stagesMax} onClick={() => setStages([...stages, { id: crypto.randomUUID().slice(0, 8), name: '', team: options[0]?.value ?? '', checklist: '' }])} />
+          </HStack>
+        </VStack>
+        {options.length === 0 && <Banner status="warning" title="No teams yet" description="Create a teamspace or a user group first; each stage needs one." />}
+        <HStack gap={2} hAlign="end">
+          {initial && <Button variant="ghost" label="Archive pipeline" onClick={() => { send({ t: 'pipeline', op: 'archive', id: initial.id, archived: true }); onClose(); }} />}
+          <Button variant="ghost" label="Cancel" onClick={onClose} />
+          <Button variant="primary" label={initial ? 'Save' : 'Create pipeline'} isDisabled={!ready} onClick={save} />
+        </HStack>
+      </VStack>
+    </Dialog>
+  );
+}

@@ -2,11 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SPACES_SHOWN, companyRows, roleLine, searchHint, spaceHue, visibleSpaceIds } from './sidebar.ts';
 
-const counts = { admin: false, updates: 3, directMessages: 2, liveHuddles: 1, flagged: 4 };
+const counts = { admin: false, updates: 3, directMessages: 2, liveHuddles: 1, flagged: 4, handoffs: 5 };
 
 test('company rows map to real views and carry their counts', () => {
   const rows = companyRows(counts);
-  assert.deepEqual(rows.map((r) => r.id), ['home', 'activity', 'dms', 'directory', 'huddles', 'calendar', 'saved', 'workflows']);
+  assert.deepEqual(rows.map((r) => r.id), ['home', 'activity', 'dms', 'directory', 'huddles', 'calendar', 'saved', 'workflows', 'pipelines']);
+  assert.equal(rows.find((r) => r.id === 'pipelines')?.badge, 5);
   assert.equal(rows.find((r) => r.id === 'activity')?.badge, 3);
   assert.equal(rows.find((r) => r.id === 'dms')?.badge, 2);
   assert.equal(rows.find((r) => r.id === 'huddles')?.live, true);
