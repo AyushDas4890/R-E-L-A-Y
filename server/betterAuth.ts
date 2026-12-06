@@ -15,6 +15,18 @@ import { createLimiter } from './guards.ts';
 // everyone out. The HTTP server puts the caller it works out (guards.ts callerOf) in this header instead.
 export const CLIENT_IP_HEADER = 'x-relay-client-ip';
 
+// Whether email is going out. Better Auth sends confirmation and reset emails after it has answered, so a
+// refused send (an unverified domain, a bad key) never reaches the page; the page asks this instead. A failure
+// counts for a while, then sending is assumed to work again until the next one.
+export function createMailHealth(forMs = 15 * 60_000, now: () => number = Date.now) {
+  let failedAt: number | null = null;
+  return {
+    sent: () => void (failedAt = null),
+    failed: () => void (failedAt = now()),
+    working: () => failedAt === null || now() - failedAt > forMs,
+  };
+}
+
 export interface RelayAuthOptions {
   env: NodeJS.ProcessEnv;
   store: AuthStore;
@@ -81,9 +93,16 @@ export function createRelayAuth({ env, store, mail, legacy, reserved }: RelayAut
   const trustedOrigins = [appOrigin(env.BETTER_AUTH_URL), appOrigin(env.RELAY_APP_URL), ...(production ? [] : ['http://localhost:5173', 'http://127.0.0.1:5173'])].filter((o): o is string => !!o);
   const providers = socialProviders(env);
 
+  const mailHealth = createMailHealth();
   const deliver = async (to: string, subject: string, text: string) => {
     if (!mail) throw new Error('Email is not set up on this server (RELAY_EMAIL_PROVIDER).');
-    await mail.send({ to, subject, text });
+    try {
+      await mail.send({ to, subject, text });
+      mailHealth.sent();
+    } catch (err) {
+      mailHealth.failed();
+      throw err;
+    }
   };
 
   // A caller who reaches the server directly can make up their address, so password guesses are also counted per
@@ -171,7 +190,7 @@ export function createRelayAuth({ env, store, mail, legacy, reserved }: RelayAut
     return { identity, until: new Date(found.session.expiresAt).getTime() };
   }
 
-  return { auth, handler, verify, on, providers: Object.keys(providers), mailOn: !!mail };
+  return { auth, handler, verify, on, providers: Object.keys(providers), mailOn: !!mail, emailWorking: () => !!mail && mailHealth.working() };
 }
 
 export type RelayAuth = ReturnType<typeof createRelayAuth>;

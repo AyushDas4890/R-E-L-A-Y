@@ -4,7 +4,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { forgetUnprovenPassword } from './betterAuth.ts';
+import { createMailHealth, forgetUnprovenPassword } from './betterAuth.ts';
 import { authCall, lastEmail, linkIn, passwordSignIn, PASSWORD, serve, sleep, tabsOf, type Served } from './testKit.ts';
 
 let srv: Served;
@@ -148,4 +148,23 @@ test('password guesses are counted per account, and one account’s limit leaves
   assert.ok(codes.slice(0, 20).every((c) => c === 401), codes.join(' '));
   assert.equal(codes[20], 429, 'a made-up address per try doesn’t get around the account limit');
   assert.equal((await guess('someone-else@relay.test')).status, 401);
+});
+
+test('a refused email marks email as down for a while, and a sent one clears it', () => {
+  let t = 0;
+  const health = createMailHealth(1000, () => t);
+  assert.equal(health.working(), true);
+  health.failed();
+  t = 500;
+  assert.equal(health.working(), false);
+  t = 1600;
+  assert.equal(health.working(), true, 'assumed to work again once the failure is old');
+  health.failed();
+  health.sent();
+  assert.equal(health.working(), true);
+});
+
+test('the sign-in page is told whether email is going out', async () => {
+  const r = await fetch(`http://127.0.0.1:${srv.port}/api/sign-in-options`);
+  assert.deepEqual(await r.json(), { providers: [], email: true, emailWorking: true });
 });

@@ -1980,7 +1980,7 @@ const server = http.createServer((req, res) => {
   // Which ways to sign in the page should offer: providers are on only when their keys are set.
   if (url.pathname === '/api/sign-in-options' && req.method === 'GET') {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-    res.end(JSON.stringify({ providers: relayAuth.providers, email: true }));
+    res.end(JSON.stringify({ providers: relayAuth.providers, email: true, emailWorking: relayAuth.emailWorking() }));
     return;
   }
   if (url.pathname.startsWith('/api/auth/') || url.pathname === '/api/auth') {

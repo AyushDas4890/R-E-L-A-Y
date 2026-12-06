@@ -91,10 +91,12 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
   const [busy, setBusy] = useState<Busy>(null);
   // The providers the server has keys for (empty until known, so no button leads nowhere).
   const [enabled, setEnabled] = useState<Provider[]>([]);
+  // False when the server's last confirmation or reset email was refused by the email provider.
+  const [mailOk, setMailOk] = useState(true);
   const shownError = formError || error;
 
   useEffect(() => {
-    signInOptions().then(setEnabled, (err) => console.warn('sign-in options unavailable', err));
+    signInOptions().then((o) => { setEnabled(o.providers); setMailOk(o.emailWorking); }, (err) => console.warn('sign-in options unavailable', err));
     const url = new URL(window.location.href);
     if (url.searchParams.has('error')) {
       url.searchParams.delete('error');
@@ -109,6 +111,20 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
     window.addEventListener('pageshow', onShow);
     return () => window.removeEventListener('pageshow', onShow);
   }, []);
+
+  // The server sends emails after it has answered, so whether one went out is only known a moment later.
+  async function emailWentOut(): Promise<boolean> {
+    await new Promise((r) => setTimeout(r, 2000));
+    try {
+      const o = await signInOptions();
+      setMailOk(o.emailWorking);
+      return o.emailWorking;
+    } catch (err) {
+      console.warn('sign-in options unavailable', err);
+      return true;
+    }
+  }
+  const notSent = () => `We couldn’t send the email just now. Try again later${enabled.length ? ', or use one of the sign-in options below' : ''}.`;
 
   function switchMode(next: Mode) {
     setMode(next);
@@ -139,7 +155,10 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
     setBusy(null);
     if (!result.ok) { setFormError(result.message); return; }
     if (code) onInvite(code);
-    if (result.needsVerification) switchMode('verify');
+    if (result.needsVerification) {
+      switchMode('verify');
+      if (!(await emailWentOut())) setFormError(notSent());
+    }
   }
 
   async function sendReset() {
@@ -148,7 +167,8 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
     setBusy('form');
     const result = await requestPasswordReset(email);
     setBusy(null);
-    if (result.ok) switchMode('sent'); else setFormError(result.message);
+    if (!result.ok) { setFormError(result.message); return; }
+    if (await emailWentOut()) switchMode('sent'); else setFormError(notSent());
   }
 
   async function resend() {
@@ -157,8 +177,10 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
     if (!email) { setFormError('Enter your email.'); return; }
     setBusy('form');
     const result = await resendConfirmation(email, code);
+    if (!result.ok) { setBusy(null); setFormError(result.message); return; }
+    const sent = await emailWentOut();
     setBusy(null);
-    if (result.ok) setResent(true); else setFormError(result.message);
+    if (sent) setResent(true); else setFormError(notSent());
   }
 
   async function provider(id: Provider) {
@@ -186,6 +208,22 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
   );
   const hint = strength(password);
   const providers = PROVIDERS.filter((p) => enabled.includes(p.id));
+  const providerButtons = providers.length > 0 && (
+    <>
+      <div className="ap-si-divider">or continue with</div>
+      <div className="si-providers">
+        {providers.map((p) => (
+          <button key={p.id} type="button" className="si-provider" disabled={!!busy} onClick={() => void provider(p.id)}>
+            {p.icon}<span>{busy === p.id ? 'Opening…' : p.label}</span>
+          </button>
+        ))}
+      </div>
+    </>
+  );
+  // Email-only steps can't finish while emails aren't going out; say so before anyone fills in a form.
+  const mailDown = !mailOk && (mode === 'signup' || mode === 'forgot' || mode === 'verify') && (
+    <p className="ap-si-error" role="status">Confirmation and reset emails aren’t going out right now.{providers.length ? ' You can still sign in with ' + providers.map((p) => p.label).join(' or ') + '.' : ' Try again later.'}</p>
+  );
 
   function forms() {
     switch (mode) {
@@ -201,16 +239,7 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
               <button type="button" className="si-forgot" onClick={() => switchMode('forgot')}>Forgot password?</button>
               {submit('Sign in', 'Signing in…')}
             </form>
-            {providers.length > 0 && <div className="ap-si-divider">or continue with</div>}
-            {providers.length > 0 && (
-              <div className="si-providers">
-                {providers.map((p) => (
-                  <button key={p.id} type="button" className="si-provider" disabled={!!busy} onClick={() => void provider(p.id)}>
-                    {p.icon}<span>{busy === p.id ? 'Opening…' : p.label}</span>
-                  </button>
-                ))}
-              </div>
-            )}
+            {providerButtons}
             <div className="ap-si-divider">Have an invite?</div>
             {inviteField}
             <p className="si-switch">New here? <button type="button" onClick={() => switchMode('signup')}>Create an account</button></p>
@@ -237,6 +266,7 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
               {inviteField}
               {submit('Create account', 'Creating account…')}
             </form>
+            {providerButtons}
             <p className="si-switch">Already have an account? <button type="button" onClick={() => switchMode('signin')}>Sign in</button></p>
           </>
         );
@@ -247,6 +277,7 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
               {emailField}
               {submit('Send reset link', 'Sending…')}
             </form>
+            {!mailOk && providerButtons}
             <p className="si-switch"><button type="button" onClick={() => switchMode('signin')}>Back to sign in</button></p>
           </>
         );
@@ -260,8 +291,9 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
       case 'verify':
         return (
           <>
-            <p className="ap-si-sub" role="status">Check your inbox. We sent a confirmation link to {email || 'your email'}. Open it, then sign in.</p>
+            {mailOk && <p className="ap-si-sub" role="status">Check your inbox. We sent a confirmation link to {email || 'your email'}. Open it, then sign in.</p>}
             {resent && <p className="ap-si-ok" role="status">Confirmation email sent.</p>}
+            {!mailOk && providerButtons}
             <button type="button" className="ap-pill quiet full" disabled={!!busy || !email} onClick={() => void resend()}>
               {busy === 'form' ? 'Sending…' : 'Resend confirmation'}
             </button>
@@ -282,6 +314,7 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
           <h1>{joinView ? 'Join a workspace' : TITLES[mode]}</h1>
           <p className="ap-si-sub">{joinView ? 'Paste the invite code your team sent you.' : SUBTITLES[mode]}</p>
           {shownError && <p className="ap-si-error" role="alert">{shownError}</p>}
+          {!shownError && !joinView && mailDown}
 
           {joinView ? (
             <>

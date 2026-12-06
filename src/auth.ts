@@ -109,10 +109,10 @@ export async function signOutHere(): Promise<void> {
   changed();
 }
 
-// Which providers the server has keys for.
-export async function signInOptions(): Promise<Provider[]> {
+// Which providers the server has keys for, and whether its confirmation and reset emails are going out.
+export async function signInOptions(): Promise<{ providers: Provider[]; emailWorking: boolean }> {
   const r = await fetch('/api/sign-in-options');
   if (!r.ok) throw new Error(`sign-in options: ${r.status}`);
-  const { providers } = (await r.json()) as { providers: Provider[] };
-  return providers;
+  const { providers, emailWorking } = (await r.json()) as { providers: Provider[]; emailWorking?: boolean };
+  return { providers, emailWorking: emailWorking !== false };
 }

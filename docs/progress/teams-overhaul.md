@@ -365,7 +365,7 @@ Taken as approval of the recommendations given in chat: handoff emails yes (offl
 no (Move is enough), and the UI audit (`docs/ui-audit-2026-12.md`) built where it needs no data-format
 change. Each step is tested, pushed to the branch and fast-forwarded to `main`.
 
-- [ ] 1. Sign-up tells people when the confirmation email couldn't be sent (today it says "check your inbox"
+- [x] 1. Sign-up tells people when the confirmation email couldn't be sent (today it says "check your inbox"
       while Resend refuses the unverified domain).
 - [ ] 2. Handoff emails to the receiving team when none of them is online (one per item and stage, capped).
 - [ ] 3. UI audit, section 1: calendar fixes, starting with the invisible selected view button.
