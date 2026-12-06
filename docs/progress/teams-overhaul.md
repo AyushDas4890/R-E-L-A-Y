@@ -389,7 +389,11 @@ change. Each step is tested, pushed to the branch and fast-forwarded to `main`.
       and D9 (the menu lists scheduled messages and the composer makes them: not really a duplicate).
 - [x] 6. Sign-in and reset pages: the background stops at 768 px and leaves a white band. The page now fills
       the window and its glow covers all of it, on tall desktops and on phones.
-- [ ] 7. Review of the Phase 1–2 interface code (composer, huddle menu, sidebar) for bugs.
+- [x] 7. Review of the Phase 1–2 interface code (composer, huddle menu, sidebar) for bugs. Found and fixed: the
+      huddle menu's Message sent `openDM` directly, so since Phase 4 it opened an empty DM the server had
+      refused; it now goes through the same path as the sidebar (connect first, then message). The account card's
+      label is now announced (it was on a role-less div). Checked and fine: drafts per channel and thread (each
+      composer is keyed), emails in profiles (only admins and the person get them), the long-press timer.
 - [ ] 8. Pipeline board on phones.
 - [ ] 9. Final report.
 

@@ -379,7 +379,7 @@ export default function App() {
   const openThread = (id: string | null) => setPanel(id ? { kind: 'thread', id } : null);
   const togglePanel = (kind: 'canvas' | 'list' | 'details') => setPanel(panel?.kind === kind ? null : { kind });
 
-  const ctx = { snap, send, typing, openThread, openChannel, analytics, calls, listen, online, epoch, connections };
+  const ctx = { snap, send, typing, openThread, openChannel, messagePerson: (userId: string) => void dmWith(userId), analytics, calls, listen, online, epoch, connections };
   const admin = isAdmin(me);
   // What this person's role allows here. The server checks every one; this only hides what it would refuse.
   const may = (p: Permission) => snap.myPermissions.includes(p);
@@ -545,8 +545,9 @@ export default function App() {
     </>
   );
 
-  // On a wide screen a channel has no top bar: its head carries these instead (UI audit S1), so the same
-  // controls render in both places and CSS shows one.
+  // On a wide screen a channel has no top bar: its head carries history and Do Not Disturb instead (UI audit
+  // S1), so those render in both places and CSS shows one. A collapsed sidebar is a rail there, with its own
+  // expand button.
   const openSidebar = <button className="icon-btn side-toggle-top apple-only" aria-label="Open sidebar" title="Open sidebar (Ctrl+\)" onClick={() => setSideCollapsed(false)}><Icon n="panelLeft" /></button>;
   const historyNav = (
     <div className="history-nav">
@@ -724,7 +725,7 @@ export default function App() {
             <>
               <header className="channel-head">
                 <div className="channel-head-top">
-                  <div className="head-nav">{sideCollapsed && openSidebar}{historyNav}</div>
+                  <div className="head-nav">{historyNav}</div>
                   <div className="channel-title">
                     <h2>
                       {ch.kind !== 'dm' && (

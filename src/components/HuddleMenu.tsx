@@ -50,7 +50,7 @@ export function menuTriggers(userId: string, open: (at: MenuAt) => void) {
 }
 
 export function HuddleMenu({ at, channelId, onClose }: { at: MenuAt; channelId: string; onClose: () => void }) {
-  const { snap, send, calls, openChannel } = useRelayCtx();
+  const { snap, send, calls, messagePerson } = useRelayCtx();
   const view = useCallView(calls);
   const { muted, deafened } = useCallSwitches(calls);
   const ref = useRef<HTMLDivElement>(null);
@@ -97,11 +97,8 @@ export function HuddleMenu({ at, channelId, onClose }: { at: MenuAt; channelId: 
     items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
   };
   const run = (fn: () => void) => () => { fn(); onClose(); };
-  const message = () => {
-    const id = `dm-${[snap.me, at.userId].sort().join('-')}`;
-    if (!snap.channels[id]) send({ t: 'openDM', userId: at.userId });
-    setTimeout(() => openChannel(id), snap.channels[id] ? 0 : 150);
-  };
+  // The same way in as everywhere else, so it asks to connect first instead of opening a DM the server refuses.
+  const message = () => messagePerson(at.userId);
   const copyId = async () => {
     try {
       await navigator.clipboard.writeText(at.userId);

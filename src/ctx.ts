@@ -8,6 +8,8 @@ export interface RelayCtx {
   typing: Record<string, Record<string, number>>;
   openThread: (id: string | null) => void;
   openChannel: (id: string) => void;
+  // Opens a DM with someone, or asks to connect first when DMs between you aren't open yet (Phase 4).
+  messagePerson: (userId: string) => void;
   analytics: Analytics | null;
   calls: HuddleCalls;
   // False while the connection is down: typed text is kept until it is back.

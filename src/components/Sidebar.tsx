@@ -126,7 +126,7 @@ export function RailSpaces({ spaces, onPick, onNew }: { spaces: Teamspace[]; onP
 
 export function SidebarUser({ me, customRole, connected, dndActive, rail, onOpen, controls }: { me: User | undefined; customRole?: string; connected: boolean; dndActive: boolean; rail: boolean; onOpen: () => void; controls: ReactNode }) {
   return (
-    <div className="sb-user" aria-label="Your account">
+    <div className="sb-user" role="group" aria-label="Your account">
       <button type="button" className="sb-user-card" onClick={onOpen} title="Profile & preferences">
         <span className="sb-user-avatar">
           <Avatar user={me} size={32} online={connected} />
