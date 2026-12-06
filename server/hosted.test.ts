@@ -1,7 +1,7 @@
-// The hosted setup: sign-in tokens that end, rows and files in (a stand-in for) Supabase.
+// The hosted setup: sign-ins that end, rows and files (and the sign-in document) in a stand-in for Supabase.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fakeSupabase, serve, sleep, tabsOf, tokenFor, type FakeSupabase, type Served } from './testKit.ts';
+import { authCall, fakeSupabase, emailOf, passwordSignIn, serve, sleep, tabsOf, tokenOf, type FakeSupabase, type Served } from './testKit.ts';
 
 let base: FakeSupabase;
 let srv: Served;
@@ -9,35 +9,43 @@ const Tab = tabsOf(() => srv.port);
 
 before(async () => {
   base = await fakeSupabase();
-  srv = await serve({ ...base.env, RELAY_RENEW_GRACE_MS: '300' });
+  srv = await serve({ ...base.env, RELAY_RENEW_GRACE_MS: '300', RELAY_SESSION_RECHECK_MS: '300' });
 });
 after(async () => {
   await srv.stop();
   await base.stop();
 });
 
-test('a connection ends with the sign-in it was opened with, unless that is renewed', async () => {
-  const gone = await Tab.join(await tokenFor('ann', 1));
-  const stays = await Tab.join(await tokenFor('bea', 1));
-  const thief = await Tab.join(await tokenFor('cat', 1));
+test('a connection ends when its sign-in does, and only the same person can carry it on', async () => {
+  const gone = await Tab.join('ann');
+  const stays = await Tab.join('bea');
+  const thief = await Tab.join('cat');
   assert.ok(gone.snap && stays.snap && thief.snap);
   const before = stays.ev.filter((e) => e.t === 'init').length;
-  stays.send({ t: 'renew', token: await tokenFor('bea') });
-  // Another person's token does not carry a connection on, and neither does a made-up one.
-  thief.send({ t: 'renew', token: await tokenFor('bea') });
+  // A second sign-in of the same person carries the connection on.
+  const fresh = await passwordSignIn(srv.port, emailOf('bea'));
+  stays.send({ t: 'renew', token: fresh.token });
+  // Another person's token does not, and a made-up one changes nothing.
+  thief.send({ t: 'renew', token: await tokenOf(srv.port, 'bea') });
   assert.equal(await Promise.race([thief.closed, sleep(1000).then(() => 0)]), 4402);
-  gone.send({ t: 'renew', token: `${(await tokenFor('ann')).slice(0, -6)}AAAAAA` });
+  gone.send({ t: 'renew', token: `${(await tokenOf(srv.port, 'ann')).slice(0, -6)}AAAAAA` });
+  // Signing out ends the session, and the socket that used it is told to sign in again.
+  const out = await authCall(srv.port, '/sign-out', {}, { authorization: `Bearer ${await tokenOf(srv.port, 'ann')}` });
+  assert.equal(out.status, 200);
   assert.equal(await Promise.race([gone.closed, sleep(4000).then(() => 0)]), 4402);
   // The renewed one kept its place: no second snapshot, and messages still go through.
   assert.equal(stays.ev.filter((e) => e.t === 'init').length, before);
   const r = await stays.ask({ t: 'send', channelId: 'general', text: 'still here' });
   assert.ok(r.some((e) => e.t === 'message' && e.message.text === 'still here'));
   assert.ok(!gone.ev.some((e) => e.t === 'message' && e.message.text === 'still here'));
+  // The signed-out token opens nothing any more.
+  const again = await Tab.join(await tokenOf(srv.port, 'ann'));
+  assert.equal(again.last('error')?.code, 'auth-required');
   stays.ws.close();
 });
 
 test('a change sent again after a dropped connection counts once, and a lost one is not skipped', async () => {
-  const token = await tokenFor('dan');
+  const token = await tokenOf(srv.port, 'dan');
   const auth = { t: 'auth', token, workspace: 'hq', tab: 'tab-of-dan-1' };
   const said = (t: InstanceType<typeof Tab>) => t.snap.messages.filter((m) => m.userId === 'dan').map((m) => m.text);
   const one = await Tab.open();
@@ -58,7 +66,7 @@ test('a change sent again after a dropped connection counts once, and a lost one
   assert.deepEqual(two.snap.online.filter((u) => u === 'dan'), ['dan']);
   // Another person with the same tab name has a count of their own.
   const eve = await Tab.open();
-  await eve.ask({ ...auth, token: await tokenFor('eve') });
+  await eve.ask({ ...auth, token: await tokenOf(srv.port, 'eve') });
   assert.equal(eve.last('ack')!.n, 0);
   assert.equal(two.ws.readyState, 1);
   // A tab that knows nothing about this works as before.
@@ -69,8 +77,8 @@ test('a change sent again after a dropped connection counts once, and a lost one
 });
 
 test('page edits that are sent again keep both versions of a line', async () => {
-  const f = await Tab.join(await tokenFor('fay'), 'hq');
-  const g = await Tab.join(await tokenFor('gil'), 'hq');
+  const f = await Tab.join('fay', 'hq');
+  const g = await Tab.join('gil', 'hq');
   const id = (await f.ask({ t: 'pageCreate', parentId: null, shared: true, title: 'Plan' })).find((e) => e.t === 'pageCreated')!.id;
   const line = (text: string) => ({ text: [{ t: text }] });
   await f.ask({ t: 'blockOps', id, ops: [{ op: 'insert', parent: null, after: null, block: { id: 'b1', type: 'text', ...line('start'), children: [], rev: 1 } }] });
@@ -96,8 +104,8 @@ const follow = async (link: string) => {
 };
 
 test('an uploaded file is private: people get a link that ends, the workspace keeps the lasting form', async () => {
-  const h = await Tab.join(await tokenFor('hal'), 'hq');
-  const i = await Tab.join(await tokenFor('ida'), 'hq');
+  const h = await Tab.join('hal', 'hq');
+  const i = await Tab.join('ida', 'hq');
   await h.ask({ t: 'send', channelId: 'general', text: 'see file', files: [{ name: 'plan.txt', type: 'text/plain', dataUrl: dataUrl('the plan') }] }, 400);
   const got = i.ev.find((e) => e.t === 'message' && e.message.text === 'see file')!.message;
   const link: string = got.files[0].url;
@@ -111,7 +119,7 @@ test('an uploaded file is private: people get a link that ends, the workspace ke
   const sum = await h.ask({ t: 'fileSummary', id: got.id, index: 0 }, 300);
   assert.ok(sum.some((e) => e.t === 'message' && /Summary of plan.txt/.test(e.message.text)), JSON.stringify(sum));
   // A later snapshot and an export have working links too, and the data at rest has none.
-  const j = await Tab.join(await tokenFor('ida'), 'hq');
+  const j = await Tab.join('ida', 'hq');
   assert.deepEqual(await follow(j.snap.messages.find((m) => m.text === 'see file')!.files![0].url!), { status: 200, text: 'the plan' });
   await sleep(500);
   const kept = JSON.stringify([...base.rows.values()]);
@@ -130,8 +138,8 @@ test('an uploaded file is private: people get a link that ends, the workspace ke
 });
 
 test('every tab gets a key for pictures from elsewhere, and only with it does the server fetch one', async () => {
-  const k = await Tab.join(await tokenFor('kim'), 'hq');
-  const home = await Tab.join(await tokenFor('kim'), 'home');
+  const k = await Tab.join('kim', 'hq');
+  const home = await Tab.join('kim', 'home');
   const key = k.last('imageKey')!.key;
   assert.equal(home.last('imageKey')!.key, key);
   const ask = (q: string) => fetch(`http://127.0.0.1:${srv.port}/img?u=${encodeURIComponent(`${base.url}/x.png`)}${q}`).then((r) => r.status);
@@ -146,8 +154,8 @@ test('every tab gets a key for pictures from elsewhere, and only with it does th
 test('a tab that stays open for longer than links last can get new ones without losing its place', async () => {
   const quick = await serve({ ...base.env, RELAY_LINK_WINDOW_MS: '1500' });
   const Quick = tabsOf(() => quick.port);
-  const m = await Quick.join(await tokenFor('mia'), 'hq');
-  const n = await Quick.join(await tokenFor('ned'), 'hq');
+  const m = await Quick.join('mia', 'hq');
+  const n = await Quick.join('ned', 'hq');
   await m.ask({ t: 'send', channelId: 'general', text: 'for later', files: [{ name: 'l.txt', type: 'text/plain', dataUrl: dataUrl('later') }] }, 400);
   const urlIn = (t: InstanceType<typeof Quick>) => t.snap.messages.find((x) => x.text === 'for later')!.files![0].url!;
   const old = n.ev.find((e) => e.t === 'message' && e.message.text === 'for later')!.message.files[0].url;
@@ -167,7 +175,7 @@ test('a tab that stays open for longer than links last can get new ones without 
 });
 
 test('a published page shows its files and pictures through the server', async () => {
-  const l = await Tab.join(await tokenFor('lea'), 'hq');
+  const l = await Tab.join('lea', 'hq');
   const id = (await l.ask({ t: 'pageCreate', parentId: null, shared: true, title: 'Open' })).find((e) => e.t === 'pageCreated')!.id;
   const up = (await l.ask({ t: 'pageUpload', id, blockId: 'p1', file: { name: 'pic.png', type: 'image/png', dataUrl: 'data:image/png;base64,iVBORw0KGgo=' } }, 400)).find((e) => e.t === 'pageUploaded')!;
   const block = (bid: string, url: string) => ({ op: 'insert', parent: null, after: null, block: { id: bid, type: 'image', text: [], children: [], rev: 1, url } });

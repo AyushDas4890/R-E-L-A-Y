@@ -1,14 +1,16 @@
 import { useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
-import { supabase } from '../supabase.ts';
-import { updatePassword } from '../auth.ts';
+import { friendlyAuthError, resetPassword } from '../auth.ts';
 
-// The page Supabase's reset email links to: choose a new password, then carry on into Relay.
-// Rendered inside the sign-in stage (SignInStage in Login.tsx).
+// The page the reset email links to (/reset?token=…, or ?error=INVALID_TOKEN when the link is spent): choose a
+// new password, then sign in with it. Rendered inside the sign-in stage (SignInStage in Login.tsx).
 export function ResetPassword({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
+  const [params] = useState(() => new URLSearchParams(window.location.search));
+  const token = params.get('token') ?? '';
+  const linkError = params.get('error');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(linkError ? friendlyAuthError({ code: linkError }) : token ? null : 'This link is missing its code. Request a new one from the sign-in page.');
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
 
@@ -17,7 +19,7 @@ export function ResetPassword({ onDone, onCancel }: { onDone: () => void; onCanc
     if (password.length < 8) { setError('Use at least 8 characters.'); return; }
     if (password !== confirm) { setError("Passwords don't match."); return; }
     setBusy(true);
-    const result = await updatePassword(supabase, password);
+    const result = await resetPassword(token, password);
     setBusy(false);
     if (!result.ok) { setError(result.message); return; }
     setPassword('');
@@ -29,7 +31,7 @@ export function ResetPassword({ onDone, onCancel }: { onDone: () => void; onCanc
     return (
       <>
         <h1>Password updated</h1>
-        <p className="ap-si-sub" role="status">Your new password is set. Use it the next time you sign in.</p>
+        <p className="ap-si-sub" role="status">Your new password is set, and other devices were signed out. Sign in with it now.</p>
         <Button variant="primary" size="lg" width="100%" label="Continue" onClick={onDone} />
       </>
     );
@@ -49,7 +51,7 @@ export function ResetPassword({ onDone, onCancel }: { onDone: () => void; onCanc
           Confirm password
           <input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="Type it again" maxLength={128} required />
         </label>
-        <Button type="submit" variant="primary" size="lg" width="100%" isDisabled={busy} label={busy ? 'Saving…' : 'Update password'} />
+        <Button type="submit" variant="primary" size="lg" width="100%" isDisabled={busy || !token} label={busy ? 'Saving…' : 'Update password'} />
       </form>
       <p className="si-switch"><button type="button" onClick={onCancel}>Back to sign in</button></p>
     </>

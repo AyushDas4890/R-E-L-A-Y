@@ -1,114 +1,118 @@
-// Client sign-up, sign-in, password reset and provider helpers. Each async helper takes the
-// Supabase client (null in dev mode, which then uses the server's /api/dev routes). This module
-// imports only types at the top so the pure helpers run under plain `node --test`.
-import type { SupabaseClient } from '@supabase/supabase-js';
+// Client sign-up, sign-in, password reset and provider sign-in, all through Better Auth on the Relay server at
+// /api/auth (same origin: Vite's proxy in dev, a rewrite in production). The pure helpers at the top run under
+// plain `node --test`; the client is made on first use.
+import type { createAuthClient as CreateAuthClient } from 'better-auth/client';
 
 export type AuthResult = { ok: true; needsVerification?: boolean } | { ok: false; message: string };
+export type Provider = 'google' | 'github' | 'microsoft';
 
-// Window event that tells useAuthToken a dev session was just saved, so it signs in without a reload.
-export const DEV_SESSION_EVENT = 'relay:dev-session';
+// Window event that tells useAuthToken the session changed (signed in or out), so it looks again.
+export const SESSION_EVENT = 'relay:session';
 
-const SUPABASE_MESSAGES: [string, string][] = [
-  ['Invalid login credentials', 'Wrong email or password.'],
-  ['User already registered', 'An account with this email already exists. Sign in instead.'],
-  ['Email not confirmed', 'Check your inbox and confirm your email first.'],
-  ['Password should be at least', 'Use at least 8 characters.'],
-  // updateUser on /reset after the recovery session has expired or was already used.
-  ['Auth session missing', 'This reset link has expired. Request a new one.'],
-];
-
-// Turns Supabase's auth error text into something people can act on; unknown messages pass through.
-export function friendlyAuthError(message: string): string {
-  for (const [match, text] of SUPABASE_MESSAGES) if (message.includes(match)) return text;
-  return message;
-}
-
-const DEV_MESSAGES: Record<string, string> = {
-  exists: 'An account with this email already exists. Sign in instead.',
-  weak: 'Use at least 8 characters.',
-  invalid: 'Enter a valid email address.',
-  'bad-credentials': 'Wrong email or password.',
-  'too-many': 'Too many tries. Wait a few minutes, then try again.',
+const MESSAGES: Record<string, string> = {
+  // People from before the sign-in change have no password here yet (docs/specs/2026-12-better-auth.md).
+  INVALID_EMAIL_OR_PASSWORD: "Wrong email or password. Used Relay before December 2026? Create your account again with the same email: your workspaces come with it.",
+  USER_ALREADY_EXISTS: 'An account with this email already exists. Sign in instead.',
+  USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: 'An account with this email already exists. Sign in instead.',
+  EMAIL_NOT_VERIFIED: 'Check your inbox and confirm your email first.',
+  PASSWORD_TOO_SHORT: 'Use at least 8 characters.',
+  PASSWORD_TOO_LONG: 'Use at most 128 characters.',
+  INVALID_EMAIL: 'Enter a valid email address.',
+  INVALID_TOKEN: 'This link has expired or was already used. Request a new one.',
+  TOO_MANY_REQUESTS: 'Too many tries. Wait a minute, then try again.',
 };
 
-// Maps an error code from /api/dev/signup or /api/dev/login to user text.
-export function devAuthError(code: string | undefined): string {
-  return (code && DEV_MESSAGES[code]) || 'Sign-in failed. Try again.';
+// Turns Better Auth's error code into something people can act on; unknown ones keep the server's words.
+export function friendlyAuthError(err: { code?: string; message?: string; status?: number } | null | undefined): string {
+  if (err?.code && MESSAGES[err.code]) return MESSAGES[err.code];
+  if (err?.status === 429) return MESSAGES.TOO_MANY_REQUESTS;
+  return err?.message || 'Sign-in failed. Try again.';
 }
 
-// Where Supabase sends people back to, carrying the invite code across the round trip.
-export function redirectWithInvite(invite: string): string {
-  return `${window.location.origin}${invite ? `?invite=${encodeURIComponent(invite)}` : ''}`;
+// Where Better Auth sends people back to, carrying the invite code across the round trip. Relative, so it stays
+// on this site whatever the address.
+export function callbackWithInvite(invite: string): string {
+  return invite ? `/?invite=${encodeURIComponent(invite)}` : '/';
 }
 
-async function devAuth(kind: 'signup' | 'login', body: { email: string; password: string; name?: string }, invite: string): Promise<AuthResult> {
-  let data: { token?: string; error?: string };
-  try {
-    const res = await fetch(`/api/dev/${kind}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    data = await res.json();
-  } catch (err) {
-    console.warn('dev sign-in failed', err);
-    return { ok: false, message: devAuthError(undefined) };
+let client: ReturnType<typeof CreateAuthClient> | null = null;
+async function authClient() {
+  if (!client) {
+    const { createAuthClient } = await import('better-auth/client');
+    client = createAuthClient({ baseURL: `${window.location.origin}/api/auth` });
   }
-  if (!data.token) return { ok: false, message: devAuthError(data.error) };
-  // Loaded lazily: the store pulls in React and the Supabase client, which tests cannot load.
-  const { saveDevSession } = await import('./store.ts');
-  saveDevSession(data.token, invite);
-  window.dispatchEvent(new CustomEvent(DEV_SESSION_EVENT));
-  return { ok: true };
+  return client;
 }
 
-export async function signUpWithPassword(supabase: SupabaseClient | null, email: string, password: string, name: string, invite: string): Promise<AuthResult> {
-  if (!supabase) return devAuth('signup', { email, password, name }, invite);
-  const { data, error } = await supabase.auth.signUp({
-    email,
-    password,
-    options: { data: { full_name: name }, emailRedirectTo: redirectWithInvite(invite) },
-  });
-  if (error) return { ok: false, message: friendlyAuthError(error.message) };
-  // With "Confirm email" on, Supabase returns no session until the link in the email is opened.
-  return { ok: true, needsVerification: !data.session };
+const changed = () => window.dispatchEvent(new CustomEvent(SESSION_EVENT));
+const fail = (err: unknown): AuthResult => ({ ok: false, message: friendlyAuthError(err as { message?: string }) });
+
+async function run(call: () => Promise<{ error: { code?: string; message?: string; status?: number } | null }>): Promise<AuthResult> {
+  try {
+    const { error } = await call();
+    return error ? { ok: false, message: friendlyAuthError(error) } : { ok: true };
+  } catch (err) {
+    console.warn('sign-in request failed', err);
+    return fail({ message: "Couldn't reach Relay. Check your connection and try again." });
+  }
 }
 
-export async function signInWithPassword(supabase: SupabaseClient | null, email: string, password: string, invite = ''): Promise<AuthResult> {
-  if (!supabase) return devAuth('login', { email, password }, invite);
-  const { error } = await supabase.auth.signInWithPassword({ email, password });
-  return error ? { ok: false, message: friendlyAuthError(error.message) } : { ok: true };
+export async function signUpWithPassword(email: string, password: string, name: string, invite: string): Promise<AuthResult> {
+  const c = await authClient();
+  const r = await run(() => c.signUp.email({ email, password, name, callbackURL: callbackWithInvite(invite) }));
+  // Signing up never opens a session: the link in the email does (requireEmailVerification on the server).
+  return r.ok ? { ok: true, needsVerification: true } : r;
 }
 
-export async function requestPasswordReset(supabase: SupabaseClient | null, email: string): Promise<AuthResult> {
-  if (!supabase) return { ok: false, message: 'Password reset needs Supabase.' };
-  const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/reset` });
-  return error ? { ok: false, message: friendlyAuthError(error.message) } : { ok: true };
+export async function signInWithPassword(email: string, password: string): Promise<AuthResult> {
+  const c = await authClient();
+  const r = await run(() => c.signIn.email({ email, password }));
+  if (r.ok) changed();
+  return r;
 }
 
-// Success fires USER_UPDATED, which clears useAuthToken's `recovery` flag.
-export async function updatePassword(supabase: SupabaseClient | null, password: string): Promise<AuthResult> {
-  if (!supabase) return { ok: false, message: 'Password reset needs Supabase.' };
-  const { error } = await supabase.auth.updateUser({ password });
-  return error ? { ok: false, message: friendlyAuthError(error.message) } : { ok: true };
+export async function requestPasswordReset(email: string): Promise<AuthResult> {
+  const c = await authClient();
+  return run(() => c.requestPasswordReset({ email, redirectTo: '/reset' }));
+}
+
+// The reset email's link comes back to /reset?token=…
+export async function resetPassword(token: string, newPassword: string): Promise<AuthResult> {
+  const c = await authClient();
+  return run(() => c.resetPassword({ newPassword, token }));
 }
 
 // Sends the sign-up confirmation email again.
-export async function resendConfirmation(supabase: SupabaseClient | null, email: string): Promise<AuthResult> {
-  if (!supabase) return { ok: false, message: 'Email confirmation needs Supabase.' };
-  const { error } = await supabase.auth.resend({ type: 'signup', email });
-  return error ? { ok: false, message: friendlyAuthError(error.message) } : { ok: true };
+export async function resendConfirmation(email: string, invite = ''): Promise<AuthResult> {
+  const c = await authClient();
+  return run(() => c.sendVerificationEmail({ email, callbackURL: callbackWithInvite(invite) }));
 }
-export async function signInWithProvider(supabase: SupabaseClient | null, provider: 'google' | 'github' | 'azure', invite: string): Promise<AuthResult> {
-  if (!supabase) return { ok: false, message: 'Provider sign-in needs Supabase.' };
-  const { error } = await supabase.auth.signInWithOAuth({
-    provider,
-    options: {
-      redirectTo: redirectWithInvite(invite),
-      // Always show the provider's account chooser instead of silently reusing the browser's session.
-      queryParams: { prompt: 'select_account' },
-      scopes: provider === 'azure' ? 'email openid profile' : undefined,
-    },
-  });
-  return error ? { ok: false, message: friendlyAuthError(error.message) } : { ok: true };
+
+// Leaves for the provider's page; on success the browser is already on its way.
+export async function signInWithProvider(provider: Provider, invite: string): Promise<AuthResult> {
+  const c = await authClient();
+  return run(() => c.signIn.social({ provider, callbackURL: callbackWithInvite(invite), errorCallbackURL: '/' }));
+}
+
+// The session in this browser: its token (for the WebSocket) and email, or null when signed out.
+export async function currentSession(): Promise<{ token: string; email: string } | null> {
+  const c = await authClient();
+  const { data, error } = await c.getSession();
+  if (error) throw new Error(error.message || `session check failed (${error.status})`);
+  return data ? { token: data.session.token, email: data.user.email } : null;
+}
+
+export async function signOutHere(): Promise<void> {
+  const c = await authClient();
+  const { error } = await c.signOut();
+  if (error) console.warn('sign-out failed', error);
+  changed();
+}
+
+// Which providers the server has keys for.
+export async function signInOptions(): Promise<Provider[]> {
+  const r = await fetch('/api/sign-in-options');
+  if (!r.ok) throw new Error(`sign-in options: ${r.status}`);
+  const { providers } = (await r.json()) as { providers: Provider[] };
+  return providers;
 }

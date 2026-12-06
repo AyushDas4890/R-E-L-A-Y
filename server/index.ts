@@ -50,9 +50,9 @@ import { createStore } from './store.ts';
 import { createMessageSync } from './messageSync.ts';
 import { addItem, cleanHome, moveItem, removeItem, updateItem } from './home.ts';
 import { createClient } from '@supabase/supabase-js';
-import { verifyToken, type AuthClient, type Identity } from './auth.ts';
-import { createJwtVerifier, identityFromClaims } from './jwt.ts';
-import { createDevAuth, login, signup, verifyDevToken } from './devAuth.ts';
+import { legacyIds, type Identity } from './auth.ts';
+import { createAuthStore, emptyAuthDoc, type AuthDoc } from './authStore.ts';
+import { createRelayAuth } from './betterAuth.ts';
 import { generateCode, validateInvite, decideRole } from './invites.ts';
 import { decideSignup, normalizeDomains, type SignupVerdict } from './signup.ts';
 import { cleanUpload, createFiles } from './files.ts';
@@ -60,7 +60,7 @@ import { firstUrl, openOutside, unfurl } from './unfurl.ts';
 import { createLinks } from './links.ts';
 import { servePicture } from './pictures.ts';
 import { isCursor, olderMessages, recentMessages } from './history.ts';
-import { createMailer, type EmailProvider } from './mailer.ts';
+import { consoleProvider, createMailer, type EmailProvider } from './mailer.ts';
 import { digest, digestLine, enqueue, mayEmail, recipients, takeDue, type Outbox } from './notifications.ts';
 import { applyListPatch, mergeWorkflows, removeVerdict, userView } from './access.ts';
 import { cleanPrefs, mergeImport, visiblePrefs, withDnd, withEmail, withLevel, withRead } from './prefs.ts';
@@ -68,10 +68,9 @@ import { createPageRuntime } from './pageRuntime.ts';
 import { NOT_FOUND_HTML, publishHeaders, renderPublished } from './publish.ts';
 import { createPageStore, type PagesIndex, type PageStore } from './pageStore.ts';
 import { isTrashed } from './pages.ts';
-import { callerOf, costOf, createBucket, createLimiter, createTally, isDevUserId, pathOf, table } from './guards.ts';
+import { callerOf, costOf, createBucket, createLimiter, createTally, pathOf, table } from './guards.ts';
 import { appPolicy, supabaseSources } from './headers.ts';
 import { RENEW_MS, createIce, type Grant } from './ice.ts';
-import { endOf } from '../src/session.ts';
 import { canStillEdit } from '../src/editWindow.ts';
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -221,8 +220,8 @@ const preview = async (url: string) => links.foreign(await unfurl(url));
 const mail = createMailer();
 const appUrl = process.env.RELAY_APP_URL?.trim().replace(/\/+$/, '') || undefined;
 
-// Admin client used only to verify access tokens. Null when auth is not configured,
-// in which case the server runs in no-auth dev mode (token treated as the identity).
+// Service client for data and files (relay_state, relay_messages, storage). Null without the Supabase env, in
+// which case everything is kept in files under DATA_DIR. Sign-in never goes through Supabase (server/betterAuth.ts).
 const authAdmin =
   process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY
     ? createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } })
@@ -269,45 +268,16 @@ function send(ws: WebSocket, ev: ServerEvent): void {
   if (ws.readyState === WebSocket.OPEN) ws.send(ev.t === 'home' ? JSON.stringify(ev) : links.out(JSON.stringify(ev)));
 }
 
-// Resolve an identity from the auth payload. With Supabase configured, verify the JWT.
-// Without it (local dev), accept the token as a raw userId:name so the app still runs.
-// Name-only sign-in lets anyone claim any user id, so a production server refuses it unless
-// RELAY_ALLOW_DEV_AUTH=1 says the deployment is deliberately unauthenticated.
-const devAuthAllowed = process.env.NODE_ENV !== 'production' || process.env.RELAY_ALLOW_DEV_AUTH === '1';
-if (!authAdmin) {
-  console.warn(devAuthAllowed
-    ? 'SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not set: running with name-only dev sign-in. Anyone can sign in as anyone.'
-    : 'SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not set in production: sign-in is disabled. Set them, or RELAY_ALLOW_DEV_AUTH=1.');
-}
-
-// Offline email and password accounts for local dev (server/devAuth.ts). Only without Supabase.
-const devAuth = !authAdmin && devAuthAllowed ? await createDevAuth(path.join(dataDir, 'dev-auth.json')) : null;
-
-// Local JWT verification skips the auth server round trip. SUPABASE_JWT_SECRET (HS256) wins over
-// SUPABASE_JWKS_URL. A token it rejects still goes to the auth server, so a key rotation does not
-// lock everyone out.
-const jwtVerify = createJwtVerifier({ secret: process.env.SUPABASE_JWT_SECRET, jwksUrl: process.env.SUPABASE_JWKS_URL });
-if (authAdmin) {
-  console.log(jwtVerify
-    ? `Auth: verifying JWTs locally (${process.env.SUPABASE_JWT_SECRET?.trim() ? 'HS256 secret' : 'JWKS'}), falling back to the Supabase auth server.`
-    : 'Auth: verifying tokens with the Supabase auth server.');
-}
-
-async function resolveIdentity(token: unknown): Promise<Identity | null> {
-  if (typeof token !== 'string' || !token || token.length > 8192) return null;
-  if (authAdmin) {
-    const claims = jwtVerify ? await jwtVerify(token) : null;
-    if (claims) return identityFromClaims(claims);
-    return verifyToken(token, authAdmin as unknown as AuthClient);
-  }
-  if (!devAuthAllowed) return null;
-  if (token.startsWith('dev.')) return devAuth ? verifyDevToken(devAuth.doc, token) : null;
-  const [userId, name] = token.split(':');
-  if (!isDevUserId(userId) || userId === BOT_ID || userId === DELETED_ID) return null;
-  // Accounts made with a password are only reached with it, even though their ids are no secret.
-  if (devAuth?.doc.accounts.some((a) => a.id === userId)) return null;
-  return { userId, name: (name || 'Member').trim().slice(0, 40) || 'Member', email: null, emailVerified: true };
-}
+// Sign-in: Better Auth only (docs/specs/2026-12-better-auth.md). Its users and sessions are one document beside
+// the workspaces. Without an email provider, dev prints sign-in links to the log; production sends nothing.
+const production = process.env.NODE_ENV === 'production';
+const authStore = await createAuthStore(createStore<AuthDoc>(emptyAuthDoc, path.join(dataDir, 'auth.json'), 'better-auth'));
+// Old id per email, filled once the workspaces are loaded (below), so people from the old sign-in keep their accounts.
+let legacyByEmail = new Map<string, string>();
+const relayAuth = createRelayAuth({ env: process.env, store: authStore, mail: mail ?? (production ? null : consoleProvider()), legacy: () => legacyByEmail, reserved: new Set([BOT_ID, DELETED_ID]) });
+if (!relayAuth.on) console.error('BETTER_AUTH_SECRET is not set: sign-in is off. Set it to a long random value.');
+if (production && !mail) console.warn('No email provider (RELAY_EMAIL_PROVIDER): new email sign-ups cannot be verified. Provider sign-in still works.');
+console.log(`Auth: Better Auth${relayAuth.providers.length ? ` with ${relayAuth.providers.join(', ')}` : ', email and password only'}.`);
 
 // Everything below lives once per workspace: its data, its connected sockets and its timers.
 // What the runtime needs from outside it: email, and whether a person is connected to any workspace.
@@ -752,7 +722,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
           joinDefaultChannels(userId);
         }
         // Keep profile details fresh from the identity provider.
-        if (authAdmin) user.name = name;
+        user.name = name;
         user.avatarUrl = avatarUrl ?? user.avatarUrl;
         user.email = email ?? user.email;
         if (role === 'owner') user.role = 'owner';
@@ -1790,38 +1760,6 @@ async function serveImage(req: http.IncomingMessage, res: http.ServerResponse, q
   await servePicture(asked.url, req, res, openOutside);
 }
 
-// POST /api/dev/signup and /api/dev/login: JSON {email, password, name?} in, {token} or {error} out.
-const MAX_DEV_BODY = 4096;
-// Checking a password blocks the server for a moment, and guessing needs many tries.
-const devAuthLimit = createLimiter(30, 60_000);
-async function serveDevAuth(req: http.IncomingMessage, res: http.ServerResponse, kind: 'signup' | 'login') {
-  const reply = (status: number, body: object) => {
-    res.writeHead(status, { 'content-type': 'application/json' });
-    res.end(JSON.stringify(body));
-  };
-  if (!devAuth) return reply(404, { error: 'not-found' });
-  if (!devAuthLimit(req.socket.remoteAddress ?? '?')) return reply(429, { error: 'too-many' });
-  let raw = '';
-  try {
-    for await (const chunk of req) {
-      raw += chunk;
-      if (raw.length > MAX_DEV_BODY) return reply(413, { error: 'too-large' });
-    }
-  } catch { return reply(400, { error: 'invalid' }); }
-  let body: { email?: unknown; password?: unknown; name?: unknown };
-  try { body = JSON.parse(raw) ?? {}; } catch { return reply(400, { error: 'invalid' }); }
-  const email = typeof body.email === 'string' ? body.email : '';
-  const password = typeof body.password === 'string' ? body.password : '';
-  if (kind === 'login') {
-    const r = login(devAuth.doc, email, password);
-    return r.ok ? reply(200, { token: r.token }) : reply(401, { error: r.error });
-  }
-  const r = signup(devAuth.doc, email, password, typeof body.name === 'string' ? body.name : '');
-  if (!r.ok) return reply(r.error === 'exists' ? 409 : 400, { error: r.error });
-  await devAuth.save();
-  reply(200, { token: r.token });
-}
-
 // Worked out once from the built page: it names the inline script by its hash.
 let cachedAppHeaders: Record<string, string> | undefined;
 const appHeaders = () => (cachedAppHeaders ??= {
@@ -1843,10 +1781,18 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify({ ok: true, workspaces: runtimes.size }));
     return;
   }
-  if (devAuth && req.method === 'POST' && (url.pathname === '/api/dev/signup' || url.pathname === '/api/dev/login')) {
-    void serveDevAuth(req, res, url.pathname === '/api/dev/signup' ? 'signup' : 'login').catch(() => {
+  // Which ways to sign in the page should offer: providers are on only when their keys are set.
+  if (url.pathname === '/api/sign-in-options' && req.method === 'GET') {
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify({ providers: relayAuth.providers, email: true }));
+    return;
+  }
+  if (url.pathname.startsWith('/api/auth/') || url.pathname === '/api/auth') {
+    // Better Auth reads the body itself, so nothing else may touch the request first.
+    void relayAuth.handler(req, res).catch((err: Error) => {
+      console.error('auth request failed:', err.message);
       if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ error: 'server' }));
+      res.end(JSON.stringify({ message: 'Sign-in failed on the server. Try again.' }));
     });
     return;
   }
@@ -1922,9 +1868,17 @@ async function loadRuntime(id: string, fresh?: () => DB): Promise<Runtime> {
   return rt;
 }
 for (const w of directory.workspaces) await loadRuntime(w.id);
+{
+  const legacy = legacyIds([...runtimes.values()].map((rt) => rt.db), new Set([BOT_ID, DELETED_ID]));
+  legacyByEmail = legacy.byEmail;
+  if (legacy.conflicts) console.warn(`Auth: ${legacy.conflicts} email(s) belonged to more than one old account; the most active one keeps it.`);
+  if (legacy.withoutEmail) console.log(`Auth: ${legacy.withoutEmail} old member(s) have no email and can't sign in again; their messages stay.`);
+}
 
 interface Conn {
   identity?: Identity;
+  // The session token this socket signed in with, checked again every minute so signing out elsewhere ends it.
+  token?: string;
   // When the sign-in behind this socket runs out. The tab sends a renewed one before that.
   until?: number;
   rt?: Runtime;
@@ -2006,12 +1960,17 @@ async function route(ws: WebSocket, ev: ClientEvent): Promise<void> {
 
   if (ev.t === 'auth') {
     const attempt = (conn.attempt = (conn.attempt ?? 0) + 1);
-    const identity = await resolveIdentity(ev.token);
+    const checked = await relayAuth.verify(ev.token);
+    const identity = checked?.identity;
     // Checking a token can take a while. If the socket closed meanwhile, joining would leave a ghost online
     // for ever; if it sent another sign-in, that one counts.
     if (attempt !== conn.attempt || ws.readyState !== WebSocket.OPEN) return;
     if (!identity) {
       send(ws, { t: 'error', message: 'Sign in to continue.', code: 'auth-required' });
+      return;
+    }
+    if (!identity.emailVerified) {
+      send(ws, { t: 'error', message: 'Confirm your email first: open the link we sent you, then come back.', code: 'unverified' });
       return;
     }
     const others = [...conns.values()].filter((c) => c !== conn && c.identity?.userId === identity.userId).length;
@@ -2023,7 +1982,8 @@ async function route(ws: WebSocket, ev: ClientEvent): Promise<void> {
     conn.onSignIn?.();
     conn.identity = identity;
     giveImageKey(ws, conn);
-    conn.until = endOf(ev.token);
+    conn.until = checked!.until;
+    conn.token = ev.token as string;
     conn.tab = typeof ev.tab === 'string' && /^[\w-]{8,64}$/.test(ev.tab) ? `${identity.userId}:${ev.tab}` : undefined;
     if (conn.tab) {
       // The same tab on a new connection: the old one is dead, whatever its socket still says.
@@ -2081,14 +2041,14 @@ async function route(ws: WebSocket, ev: ClientEvent): Promise<void> {
 
   // Only moves the deadline. Signing in again would take the tab out of its workspace and its huddle.
   if (ev.t === 'renew') {
-    const next = conn.identity && await resolveIdentity(ev.token);
-    if (!next || !conn.identity) return;
-    if (next.userId !== conn.identity.userId) {
+    const next = conn.identity && await relayAuth.verify(ev.token);
+    if (!next || !next.identity.emailVerified || !conn.identity) return;
+    if (next.identity.userId !== conn.identity.userId) {
       ws.close(SIGN_IN_AGAIN, 'Sign in again');
       return;
     }
-    const until = endOf(ev.token);
-    if (until !== undefined && conn.until !== undefined) conn.until = Math.max(conn.until, until);
+    conn.token = ev.token as string;
+    conn.until = Math.max(conn.until ?? 0, next.until);
     return;
   }
 
@@ -2177,14 +2137,34 @@ const lapsed = setInterval(() => {
   for (const [ws, conn] of conns) {
     if (conn.until === undefined || now < conn.until + RENEW_GRACE_MS) continue;
     // Out of the workspace first: closing takes a moment, and nothing more may reach this tab.
-    conn.rt?.leave(ws);
-    conn.rt = undefined;
-    conn.identity = undefined;
-    conn.tab = undefined;
-    conn.until = undefined;
-    ws.close(SIGN_IN_AGAIN, 'Sign in again');
+    signOutSocket(ws, conn);
   }
 }, Math.min(RENEW_GRACE_MS, 15_000));
+
+function signOutSocket(ws: WebSocket, conn: Conn): void {
+  conn.rt?.leave(ws);
+  conn.rt = undefined;
+  conn.identity = undefined;
+  conn.tab = undefined;
+  conn.until = undefined;
+  conn.token = undefined;
+  ws.close(SIGN_IN_AGAIN, 'Sign in again');
+}
+
+// Sessions end before their expiry too: signing out, a password reset, or an admin revoking them. Each signed-in
+// socket's token is looked up again every minute (in memory, without extending the session).
+const SESSION_RECHECK_MS = Number(process.env.RELAY_SESSION_RECHECK_MS) || 60_000;
+const recheck = setInterval(() => {
+  for (const [ws, conn] of conns) {
+    const token = conn.token;
+    if (!token || !conn.identity) continue;
+    void relayAuth.verify(token, { refresh: false }).then((still) => {
+      // A newer sign-in on this socket replaced the token meanwhile: that one counts.
+      if (conn.token !== token) return;
+      if (!still || !still.identity.emailVerified || still.identity.userId !== conn.identity?.userId) signOutSocket(ws, conn);
+    });
+  }
+}, SESSION_RECHECK_MS);
 
 // Until a socket signs in it may send very little, and it has a short time to do it. Signed-in people may
 // upload files, so the limit for a whole message is far higher.
@@ -2251,11 +2231,13 @@ async function shutdown(signal: string): Promise<void> {
   clearInterval(heartbeat);
   clearInterval(imageKeys);
   clearInterval(lapsed);
+  clearInterval(recheck);
   for (const ws of wss.clients) ws.close(1012, 'Server restarting');
   server.close();
   for (const rt of runtimes.values()) rt.stop();
   await Promise.all([...runtimes.values()].map((rt) => rt.flush()));
   await Promise.all([...homes.values()].map((h) => { clearTimeout(h.timer); return h.save().catch(() => undefined); }));
+  await authStore.flush();
   process.exit();
 }
 process.on('SIGTERM', () => void shutdown('SIGTERM'));

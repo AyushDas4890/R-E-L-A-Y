@@ -11,9 +11,7 @@ import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { SiteFrame } from './Site.tsx';
 import { Mascot } from './SiteShots.tsx';
 import '../signin.css';
-import { supabase, authEnabled } from '../supabase.ts';
-import { saveDevSession } from '../store.ts';
-import { DEV_SESSION_EVENT, requestPasswordReset, resendConfirmation, signInWithPassword, signInWithProvider, signUpWithPassword } from '../auth.ts';
+import { friendlyAuthError, requestPasswordReset, resendConfirmation, signInOptions, signInWithPassword, signInWithProvider, signUpWithPassword, type Provider } from '../auth.ts';
 
 interface Props {
   invite: string;
@@ -30,7 +28,6 @@ interface Props {
 }
 
 export type Mode ='signin' | 'signup' | 'forgot' | 'sent' | 'verify';
-type Provider = 'google' | 'github' | 'azure';
 type Busy = Provider | 'form' | null;
 
 const GoogleIcon = () => (
@@ -48,11 +45,10 @@ const GithubIcon = () => (
   </svg>
 );
 
-// Supabase's settings endpoint names Microsoft "azure".
 const PROVIDERS: { id: Provider; label: string; icon: React.ReactNode }[] = [
   { id: 'google', label: 'Google', icon: <GoogleIcon /> },
   { id: 'github', label: 'GitHub', icon: <GithubIcon /> },
-  { id: 'azure', label: 'Microsoft', icon: <MicrosoftIcon /> },
+  { id: 'microsoft', label: 'Microsoft', icon: <MicrosoftIcon /> },
 ];
 
 // A rough hint while choosing a password; length matters far more than character classes.
@@ -87,21 +83,23 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
   const [resent, setResent] = useState(false);
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
-  const [devName, setDevName] = useState('');
-  const [showDevName, setShowDevName] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
+  // A provider sign-in that failed comes back with ?error=<code>.
+  const [formError, setFormError] = useState<string | null>(() => {
+    const code = new URLSearchParams(window.location.search).get('error');
+    return code ? friendlyAuthError({ code, message: 'Sign-in with that provider failed. Try again or use your email.' }) : null;
+  });
   const [busy, setBusy] = useState<Busy>(null);
-  // Which OAuth providers the Supabase project has switched on (null until known).
-  const [enabled, setEnabled] = useState<Record<string, boolean> | null>(null);
+  // The providers the server has keys for (empty until known, so no button leads nowhere).
+  const [enabled, setEnabled] = useState<Provider[]>([]);
   const shownError = formError || error;
 
   useEffect(() => {
-    if (!authEnabled) return;
-    const url = import.meta.env.VITE_SUPABASE_URL, key = import.meta.env.VITE_SUPABASE_ANON_KEY;
-    fetch(`${url}/auth/v1/settings`, { headers: { apikey: key ?? '' } })
-      .then((r) => r.json())
-      .then((d) => setEnabled(d.external ?? {}))
-      .catch(() => setEnabled(null));
+    signInOptions().then(setEnabled, (err) => console.warn('sign-in options unavailable', err));
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('error')) {
+      url.searchParams.delete('error');
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    }
   }, []);
 
   // Back from the provider's page can restore this page from the back/forward cache with the
@@ -124,7 +122,7 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
     setFormError(null);
     if (!email || !password) { setFormError('Enter your email and password.'); return; }
     setBusy('form');
-    const result = await signInWithPassword(supabase, email, password, code);
+    const result = await signInWithPassword(email, password);
     setBusy(null);
     if (!result.ok) { setFormError(result.message); return; }
     if (code) onInvite(code);
@@ -137,7 +135,7 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
     if (password.length < 8) { setFormError('Use at least 8 characters.'); return; }
     if (password !== confirm) { setFormError("Passwords don't match."); return; }
     setBusy('form');
-    const result = await signUpWithPassword(supabase, email, password, name.trim(), code);
+    const result = await signUpWithPassword(email, password, name.trim(), code);
     setBusy(null);
     if (!result.ok) { setFormError(result.message); return; }
     if (code) onInvite(code);
@@ -148,7 +146,7 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
     setFormError(null);
     if (!email) { setFormError('Enter your email.'); return; }
     setBusy('form');
-    const result = await requestPasswordReset(supabase, email);
+    const result = await requestPasswordReset(email);
     setBusy(null);
     if (result.ok) switchMode('sent'); else setFormError(result.message);
   }
@@ -158,7 +156,7 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
     setResent(false);
     if (!email) { setFormError('Enter your email.'); return; }
     setBusy('form');
-    const result = await resendConfirmation(supabase, email);
+    const result = await resendConfirmation(email, code);
     setBusy(null);
     if (result.ok) setResent(true); else setFormError(result.message);
   }
@@ -166,17 +164,9 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
   async function provider(id: Provider) {
     setFormError(null);
     setBusy(id);
-    const result = await signInWithProvider(supabase, id, code);
+    const result = await signInWithProvider(id, code);
     // On success the browser is already leaving for the provider, so the buttons stay disabled.
     if (!result.ok) { setFormError(result.message); setBusy(null); }
-  }
-
-  // Dev mode only: enter with just a name, using the legacy `uuid:name` token.
-  function enterWithName() {
-    const n = devName.trim();
-    if (!n) return;
-    saveDevSession(`${crypto.randomUUID()}:${n}`, code);
-    window.dispatchEvent(new CustomEvent(DEV_SESSION_EVENT));
   }
 
   const inviteField = (
@@ -195,8 +185,7 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
     <Button type="submit" variant="primary" size="lg" width="100%" isDisabled={!!busy} label={busy === 'form' ? busyLabel : label} />
   );
   const hint = strength(password);
-  // Hide a provider only when Supabase says it is off; in dev mode all three show and explain themselves.
-  const providers = PROVIDERS.filter((p) => !enabled || enabled[p.id] !== false);
+  const providers = PROVIDERS.filter((p) => enabled.includes(p.id));
 
   function forms() {
     switch (mode) {
@@ -305,17 +294,6 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
             </>
           ) : forms()}
 
-          {!signedIn && !authEnabled && (mode === 'signin' || mode === 'signup') && (
-            // Dev mode: a plain name still works as a throwaway account.
-            showDevName ? (
-              <form className="si-dev-name" onSubmit={(e) => { e.preventDefault(); enterWithName(); }}>
-                <input value={devName} onChange={(e) => setDevName(e.target.value)} placeholder="Your name" maxLength={40} aria-label="Your name" autoFocus />
-                <button type="submit" disabled={!devName.trim()}>Go</button>
-              </form>
-            ) : (
-              <p className="si-switch"><button type="button" onClick={() => setShowDevName(true)}>Just try it with a name</button></p>
-            )
-          )}
 
     </SignInStage>
   );

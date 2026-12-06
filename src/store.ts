@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { mentionsUser } from './premium.ts';
 import { usePrefs } from './notify.ts';
-import { supabase, authEnabled } from './supabase.ts';
-import { dropWorkspaceLink, endOf, readWorkspaceLink, subjectOf } from './session.ts';
+import { currentSession, SESSION_EVENT, signOutHere } from './auth.ts';
+import { dropWorkspaceLink, readWorkspaceLink, subjectOf } from './session.ts';
 import { TAB, outbox } from './outbox.ts';
 import { forgetUnsent, sendParked } from './unsent.ts';
 import { pictures } from './pictures.ts';
@@ -178,43 +178,6 @@ export interface Session {
   invite: string;
 }
 
-// The token to sign in with right now. After a sleep, or in a hidden tab, the one at hand may have run out
-// without anyone renewing it; asking for the session renews it. A slow answer must not hold up the connection.
-async function freshToken(token: string): Promise<string> {
-  const ends = endOf(token);
-  if (!supabase || ends === undefined || Date.now() < ends - 60_000) return token;
-  const renewed = supabase.auth.getSession().then(({ data }) => data.session?.access_token).catch(() => undefined);
-  return (await Promise.race([renewed, new Promise<undefined>((r) => setTimeout(r, 8000))])) ?? token;
-}
-
-// Dev mode (no Supabase): identity is a `uuid:name` token kept in localStorage.
-export function getDevSession(): Session | null {
-  if (authEnabled) return null;
-  try {
-    const raw = localStorage.getItem('relay.dev-session');
-    if (raw) return JSON.parse(raw) as Session;
-    // Carry over identities saved before sign-in existed.
-    const old = localStorage.getItem('relay.identity');
-    if (!old) return null;
-    const { userId, name } = JSON.parse(old) as { userId: string; name: string };
-    return saveDevSession(`${userId}:${name}`, '');
-  } catch (err) {
-    console.warn('dev session unreadable', err);
-    return null;
-  }
-}
-
-export function saveDevSession(token: string, invite: string): Session {
-  const s = { token, invite };
-  localStorage.setItem('relay.dev-session', JSON.stringify(s));
-  return s;
-}
-
-export function clearDevSession(): void {
-  localStorage.removeItem('relay.dev-session');
-  localStorage.removeItem('relay.identity');
-}
-
 // What this browser remembers about where the person has been. Looks (theme, density) stay.
 function forgetPlaces(): void {
   try {
@@ -224,59 +187,44 @@ function forgetPlaces(): void {
   } catch { /* storage blocked: nothing was kept */ }
 }
 
-// Tracks the Supabase access token; in dev mode it stays null and `ready` is true at once.
-// `recovery` is true while the user is back from a password reset link and has yet to set a new
-// password. `devSession` is the dev session saved by the latest `relay:dev-session` event (sent by
-// the sign-in helpers in auth.ts), so App can sign in without a reload; null until one arrives.
-export function useAuthToken(): { token: string | null; ready: boolean; recovery: boolean; devSession: Session | null; signOut: () => Promise<void> } {
+// Tracks the Better Auth session of this browser: its token is what the WebSocket signs in with. `ready` turns
+// true once the first check is done (or after a few seconds, so a slow server never leaves the page on the splash).
+// Signing in or out anywhere in this tab sends SESSION_EVENT (src/auth.ts), and coming back to the tab checks
+// again, so a session ended elsewhere shows the sign-in page.
+export function useAuthToken(): { token: string | null; ready: boolean; signOut: () => Promise<void> } {
   const [token, setToken] = useState<string | null>(null);
-  const [ready, setReady] = useState(!authEnabled);
-  const [recovery, setRecovery] = useState(false);
-  const [devSession, setDevSession] = useState<Session | null>(null);
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    if (supabase) return;
-    const onDevSession = () => setDevSession(getDevSession());
-    window.addEventListener('relay:dev-session', onDevSession);
-    return () => window.removeEventListener('relay:dev-session', onDevSession);
-  }, []);
-
-  useEffect(() => {
-    if (!supabase) return;
-    // getSession can stall (a slow network, or a refresh blocked on another tab's lock). Never
-    // leave the page stuck on the splash: after a few seconds show the landing page anyway;
-    // onAuthStateChange still signs the user in when the session does arrive.
-    const giveUp = setTimeout(() => setReady(true), 4000);
-    supabase.auth.getSession()
-      .then(({ data }) => { remember(data.session?.user?.email); setToken(data.session?.access_token ?? null); })
+    let live = true;
+    const check = () => currentSession()
+      .then((s) => {
+        if (!live) return;
+        remember(s?.email);
+        setToken(s?.token ?? null);
+      })
       .catch((err) => console.warn('session check failed', err))
-      .finally(() => {
-        clearTimeout(giveUp);
-        setReady(true);
-      });
-    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'PASSWORD_RECOVERY') setRecovery(true);
-      // updatePassword success fires USER_UPDATED; signing out also ends the recovery.
-      else if (event === 'USER_UPDATED' || event === 'SIGNED_OUT') setRecovery(false);
-      remember(session?.user?.email);
-      setToken(session?.access_token ?? null);
-    });
+      .finally(() => { if (live) setReady(true); });
+    const giveUp = setTimeout(() => setReady(true), 4000);
+    void check().finally(() => clearTimeout(giveUp));
+    const onVisible = () => { if (document.visibilityState === 'visible') void check(); };
+    window.addEventListener(SESSION_EVENT, check);
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
+      live = false;
       clearTimeout(giveUp);
-      sub.subscription.unsubscribe();
+      window.removeEventListener(SESSION_EVENT, check);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, []);
 
   const signOut = useCallback(async () => {
-    if (supabase) await supabase.auth.signOut();
-    else clearDevSession();
+    await signOutHere();
     forgetPlaces();
     setToken(null);
-    setDevSession(null);
-    setRecovery(false);
   }, []);
 
-  return { token, ready, recovery, devSession, signOut };
+  return { token, ready, signOut };
 }
 
 export function useRelay(session: Session | null) {
@@ -333,11 +281,7 @@ export function useRelay(session: Session | null) {
         setConnected(true);
         const s = sessionRef.current;
         if (!s) return;
-        void freshToken(s.token).then((token) => {
-          // A renewed token of the same person; state catches up by itself.
-          if (sessionRef.current && subjectOf(token) === subjectOf(sessionRef.current.token)) sessionRef.current = { ...sessionRef.current, token };
-          authenticate(ws, sessionRef.current?.invite);
-        });
+        authenticate(ws, s.invite);
       };
       ws.onmessage = (e) => {
         let ev: ServerEvent;
@@ -440,11 +384,6 @@ export function useRelay(session: Session | null) {
     const ws = wsRef.current;
     if (ws && refused) authenticate(ws);
     else if (ws?.readyState === WebSocket.OPEN && token) ws.send(JSON.stringify({ t: 'renew', token } satisfies ClientEvent));
-    // Supabase stops renewing by itself while the tab is hidden, and a call often goes on there.
-    const ends = token === undefined ? undefined : endOf(token);
-    if (!supabase || ends === undefined) return;
-    const timer = setTimeout(() => void supabase?.auth.getSession().catch(() => undefined), Math.max(0, ends - Date.now() - 60_000));
-    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 

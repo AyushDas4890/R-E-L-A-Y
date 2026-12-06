@@ -226,7 +226,7 @@ In the console, `await relayHuddle.stats()` shows the bytes and frames sent and 
 - Pictures from other websites (on pages, covers, link previews and profiles) are fetched by the server, so those sites don't see who is reading. The app's content policy refuses every other way of loading them. This uses the server's bandwidth: up to 8 MB per picture.
 - Invites end after 7 days. A connection ends with the sign-in it was opened with; open tabs renew it by themselves.
 - Each socket is rate limited, dead sockets are dropped by a heartbeat, and pending writes are flushed when the host restarts the server.
-- Without Supabase, identity is a local account (or just a name) stored on the server, so run that mode only behind a trusted network. With `NODE_ENV=production` the server refuses name-only sign-in unless `RELAY_ALLOW_DEV_AUTH=1` is set. With dev auth on, emails are unproven, so anyone could register the owner email first; never enable it on a public deployment.
+- Sign-in is Better Auth only: email and password (confirmed by email, with reset) and Google, GitHub and Microsoft. The WebSocket accepts a session only when its email is confirmed, and every open connection is checked again each minute, so signing out or resetting a password ends it everywhere. Without an email provider, dev prints sign-in links to the server log.
 </details>
 
 ---
@@ -258,23 +258,24 @@ Relay needs a long-running server for WebSockets, so the server runs on a WebSoc
 
 1. **Server:** on Render, create a Blueprint from this repo (`render.yaml`). It builds, starts `npm start`, health-checks `/healthz` and runs with `NODE_ENV=production`. Any Node host works: build with `npm run build`, run `npm start`, and set `PORT` (and `DATA_DIR` if you store state on disk).
 2. **UI:** in Vercel, import the repo (framework Vite, `vercel.json` is included) and set `VITE_WS_URL=wss://<your-server-host>/ws`. Redeploy after changing it, since it is baked in at build time.
-3. **Auth + persistence:** follow [docs/supabase-setup.md](docs/supabase-setup.md) to create the Supabase project, state table, email and password sign-in (with "Confirm email" on, plus custom SMTP) and the Google, GitHub and Microsoft providers. Then set the server and UI variables below.
+3. **Persistence:** follow [docs/supabase-setup.md](docs/supabase-setup.md) for the Supabase project, state table and storage bucket. Supabase holds data and files only.
+4. **Sign-in:** set `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL`, an email provider, and the client ids and secrets of the providers you want. Register `https://<app>/api/auth/callback/{google,github,microsoft}` with each provider. With the UI on Vercel, `/api/auth/*` must reach the server through a rewrite (see [docs/specs/2026-12-better-auth.md](docs/specs/2026-12-better-auth.md), section 2).
 
 Server environment variables:
 
 | Name | Meaning |
 |---|---|
-| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Supabase project URL and service_role key. Required for sign-in in production. |
-| `SUPABASE_JWT_SECRET` | Project Settings → API → JWT Settings → JWT Secret. Lets the server verify tokens locally. |
-| `SUPABASE_JWKS_URL` | `https://<ref>.supabase.co/auth/v1/.well-known/jwks.json`, for projects on asymmetric signing keys. Use it instead of the secret. With neither set, the server checks each token with a call to Supabase. |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Supabase project URL and service_role key, for data and files. Without them state is kept under `DATA_DIR`. |
+| `BETTER_AUTH_SECRET` | Long random value that signs sessions. Required in production: without it sign-in is off. |
+| `BETTER_AUTH_URL` | The public address that serves `/api/auth` (the app's address). Falls back to `RELAY_APP_URL`. |
+| `GOOGLE_CLIENT_ID`/`_SECRET`, `GITHUB_CLIENT_ID`/`_SECRET`, `MICROSOFT_CLIENT_ID`/`_SECRET`/`_TENANT_ID` | Provider sign-in. Each provider is offered only when its id and secret are set. |
 | `RELAY_OWNER_EMAIL` | The person with this email becomes owner on first sign-in. Without it, the first person to sign in becomes owner. |
-| `RELAY_ALLOW_DEV_AUTH` | Set to `1` to allow offline dev sign-in in production. Not recommended. With dev auth on, emails are unproven, so anyone could register the owner email first; never enable it on a public deployment. |
 | `RELAY_APP_URL` | The UI's public address, used in notification emails. |
-| `RELAY_EMAIL_PROVIDER`, `RESEND_API_KEY`, `RELAY_EMAIL_FROM` | Notification email, see [docs/email-notifications.md](docs/email-notifications.md). |
+| `RELAY_EMAIL_PROVIDER`, `RESEND_API_KEY`, `RELAY_EMAIL_FROM` | Email for sign-in links and notifications, see [docs/email-notifications.md](docs/email-notifications.md). |
 | `RELAY_PUBLIC_URL` | The server's own public address, such as `https://relay.example.com`, for links to uploads and pictures. Render sets its own (`RENDER_EXTERNAL_URL`), so there you only need this with a custom domain. Without either, uploads stay under their storage address and the bucket has to stay public. |
 | `PORT`, `DATA_DIR` | Listen port (default 8787) and where file state is stored. |
 
-UI variables: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_WS_URL`. Who may join (allowed email domains, default role and channels, invite-only) is set in the Admin console under Invites → Sign-up policy.
+UI variables: `VITE_SUPABASE_URL` (for pictures from storage), `VITE_WS_URL`. Who may join (allowed email domains, default role and channels, invite-only) is set in the Admin console under Invites → Sign-up policy.
 
 The server also serves the built UI itself, so you can skip Vercel and use the server URL directly.
 

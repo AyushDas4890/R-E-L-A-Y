@@ -48,7 +48,7 @@ test('dev ids are plain names', () => {
 });
 
 test('avatars are https links or nothing', () => {
-  const avatar = (avatar_url: string) => identityFromUser({ id: 'u', email: null, user_metadata: { avatar_url } }).avatarUrl;
+  const avatar = (image: string) => identityFromUser({ id: 'u', email: null, image }).avatarUrl;
   assert.equal(avatar('https://a.io/x.png'), 'https://a.io/x.png');
   for (const bad of ['http://a.io/x.png', 'javascript:alert(1)', 'data:image/png;base64,AA', `https://a.io/${'x'.repeat(2000)}`]) assert.equal(avatar(bad), undefined);
 });

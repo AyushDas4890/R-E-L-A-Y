@@ -1,5 +1,8 @@
 // The one place that knows how email leaves the server. Everything else talks to `EmailProvider`,
 // so a real provider is one more entry in PROVIDERS and no change anywhere else.
+import fs from 'node:fs';
+import path from 'node:path';
+
 export interface EmailMessage {
   to: string;
   subject: string;
@@ -18,6 +21,17 @@ export function consoleProvider(log: (line: string) => void = console.log): Emai
     async send({ to, subject, text }) {
       const [local = '', domain = ''] = to.split('@');
       log(`[email to ${local.slice(0, 1)}***@${domain}] ${subject}\n${text}`);
+    },
+  };
+}
+
+// For tests: appends each message as a JSON line to a file, so a test can open the link inside it.
+export function outboxProvider(file: string): EmailProvider {
+  return {
+    name: 'outbox',
+    async send(message) {
+      await fs.promises.mkdir(path.dirname(file), { recursive: true });
+      await fs.promises.appendFile(file, `${JSON.stringify({ ...message, at: Date.now() })}\n`, { mode: 0o600 });
     },
   };
 }
@@ -47,6 +61,14 @@ export function resendProvider(opts: { apiKey: string; from: string; fetchImpl?:
 // A factory returns null when its settings are missing, which leaves email off.
 const PROVIDERS: Record<string, (env: NodeJS.ProcessEnv) => EmailProvider | null> = {
   console: () => consoleProvider(),
+  // Never in production: it would keep sign-in links in a file instead of sending them.
+  outbox: (env) => {
+    if (env.NODE_ENV === 'production') {
+      console.warn('RELAY_EMAIL_PROVIDER=outbox is for tests and is refused in production: email is off.');
+      return null;
+    }
+    return outboxProvider(path.join(env.DATA_DIR?.trim() || 'data', 'outbox.jsonl'));
+  },
   resend: (env) => {
     const apiKey = env.RESEND_API_KEY?.trim();
     const from = env.RELAY_EMAIL_FROM?.trim();

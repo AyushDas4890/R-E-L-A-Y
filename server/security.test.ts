@@ -3,7 +3,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { WebSocket } from 'ws';
-import { serve, sleep, tabsOf, type Ev, type Served } from './testKit.ts';
+import { serve, sleep, tabsOf, tokenOf, type Ev, type Served } from './testKit.ts';
 
 let srv: Served;
 let port = 0;
@@ -52,9 +52,12 @@ test('ids that name JavaScript internals are just unknown ids', async () => {
   await owner.ask({ t: 'react', id: msg.id, emoji: 'constructor' });
   await owner.ask({ t: 'react', id: msg.id, emoji: '👍' });
   assert.deepEqual(owner.last('message')!.message.reactions, { '👍': ['owner1'] });
-  for (const id of ['__proto__', 'constructor', 'relaybot', 'deleted-user', '../x']) {
-    assert.equal((await Tab.join(id)).last('init'), undefined, id);
+  // Such names are no sign-in, and signing up with the bot's name never gives the bot's id.
+  for (const id of ['__proto__', 'constructor', 'relaybot', 'deleted-user', '../x', 'relaybot:relaybot']) {
+    const t = await Tab.open();
+    assert.equal(find(await t.ask({ t: 'auth', token: id }), 'error').code, 'auth-required', id);
   }
+  for (const name of ['relaybot', 'deleted-user']) assert.notEqual((await Tab.join(name)).snap.me, name);
   // A newcomer is an ordinary member: nothing leaked into every object.
   assert.equal((await Tab.join('newbie')).snap.users.newbie.role, 'member');
 });
@@ -240,12 +243,12 @@ test('each person’s own space is theirs alone', async () => {
   const i = await Tab.join('ivan', 'home');
   await h.ask({ t: 'homeAdd', kind: 'note', fields: { title: 'HANA-NOTE', text: 'HANA-NOTE' } });
   assert.ok(JSON.stringify(h.ev).includes('HANA-NOTE'));
-  const mine = find(await i.ask({ t: 'auth', token: 'ivan:ivan', workspace: 'home' }), 'home');
+  const mine = find(await i.ask({ t: 'auth', token: await tokenOf(port, 'ivan'), workspace: 'home' }), 'home');
   assert.ok(!JSON.stringify(mine).includes('HANA-NOTE'));
   // A workspace someone creates is invite-only: others can't see it or walk in with its id.
   const w = await Tab.join('hana');
   const ws = find(await w.ask({ t: 'createWorkspace', name: 'Hana Inc' }, 300), 'workspaceCreated').id;
-  const r = await i.ask({ t: 'auth', token: 'ivan:ivan', workspace: ws });
+  const r = await i.ask({ t: 'auth', token: await tokenOf(port, 'ivan'), workspace: ws });
   assert.equal(find(r, 'init'), undefined);
   assert.equal(find(r, 'error').code, 'invite-required');
   assert.ok(!JSON.stringify(find(r, 'workspaces')).includes('Hana Inc'));

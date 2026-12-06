@@ -1,5 +1,6 @@
 // For tests: a real server in its own process with throwaway data, browser tabs that talk to it, and a small
-// stand-in for Supabase so the hosted setup (rows, files, sign-in tokens) can be tried without an account.
+// stand-in for Supabase so the hosted setup (rows and files) can be tried without an account. People sign in
+// through Better Auth for real: sign-up, the confirmation link from the outbox, sign-in.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -7,7 +8,6 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SignJWT } from 'jose';
 import { WebSocket } from 'ws';
 import type { ServerEvent, Snapshot } from '../src/types.ts';
 
@@ -24,12 +24,16 @@ const freePort = () => new Promise<number>((resolve) => {
 
 export interface Served { port: number; data: string; stop: () => Promise<void>; restart: () => Promise<void> }
 
+// Where each test server keeps its data, so a sign-in can find the emails it sent.
+const dataOf = new Map<number, string>();
+
 export async function serve(env: Record<string, string> = {}): Promise<Served> {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-test-'));
   const port = await freePort();
+  dataOf.set(port, data);
   const start = async () => {
     const child = spawn(process.execPath, [path.join(root, 'server/index.ts')], {
-      env: { ...process.env, PORT: String(port), DATA_DIR: data, NODE_ENV: 'development', SUPABASE_URL: '', SUPABASE_SERVICE_ROLE_KEY: '', SUPABASE_JWT_SECRET: '', SUPABASE_JWKS_URL: '', RELAY_EMAIL_PROVIDER: '', RELAY_OWNER_EMAIL: '', ...env },
+      env: { ...process.env, PORT: String(port), DATA_DIR: data, NODE_ENV: 'development', SUPABASE_URL: '', SUPABASE_SERVICE_ROLE_KEY: '', BETTER_AUTH_SECRET: '', BETTER_AUTH_URL: '', RELAY_APP_URL: '', RELAY_EMAIL_PROVIDER: 'outbox', RELAY_TEST_USER_IDS: '1', RELAY_OWNER_EMAIL: '', ...env },
       stdio: process.env.RELAY_TEST_LOG ? 'inherit' : 'ignore',
     });
     for (let i = 0; i < 150; i++) {
@@ -49,6 +53,8 @@ export async function serve(env: Record<string, string> = {}): Promise<Served> {
     data,
     stop: async () => {
       await kill();
+      dataOf.delete(port);
+      for (const k of tokens.keys()) if (k.startsWith(`${port}:`)) tokens.delete(k);
       fs.rmSync(data, { recursive: true, force: true });
     },
     restart: async () => {
@@ -57,6 +63,57 @@ export async function serve(env: Record<string, string> = {}): Promise<Served> {
     },
   };
 }
+
+export const PASSWORD = 'test-password-1';
+export const emailOf = (name: string) => `${name}@relay.test`;
+
+// Calls the server's Better Auth routes the way the browser does (same origin).
+export async function authCall(port: number, route: string, body: unknown, headers: Record<string, string> = {}): Promise<Response> {
+  return fetch(`http://127.0.0.1:${port}/api/auth${route}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: `http://127.0.0.1:${port}`, ...headers },
+    body: JSON.stringify(body),
+    redirect: 'manual',
+  });
+}
+
+// The last email the server sent to this address, from the outbox file.
+export function lastEmail(port: number, to: string): { subject: string; text: string } | undefined {
+  const file = path.join(dataOf.get(port) ?? '', 'outbox.jsonl');
+  if (!fs.existsSync(file)) return undefined;
+  return fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((m) => m.to === to).at(-1);
+}
+export const linkIn = (text: string): string => /https?:\/\/\S+/.exec(text)![0];
+
+// Signs in with email and password and returns the session token, or the error code.
+export async function passwordSignIn(port: number, email: string, password = PASSWORD): Promise<{ token?: string; code?: string }> {
+  const r = await authCall(port, '/sign-in/email', { email, password });
+  if (r.ok) return { token: r.headers.get('set-auth-token') ?? undefined };
+  return { code: ((await r.json().catch(() => ({}))) as { code?: string }).code ?? String(r.status) };
+}
+
+// A new person: sign up, open the confirmation link, sign in. With RELAY_TEST_USER_IDS their id is `name`.
+export async function signUp(port: number, name: string): Promise<string> {
+  const email = emailOf(name);
+  const r = await authCall(port, '/sign-up/email', { email, password: PASSWORD, name });
+  if (r.ok) {
+    let mail;
+    for (let i = 0; i < 50 && !(mail = lastEmail(port, email)); i++) await sleep(20);
+    if (!mail) throw new Error(`no confirmation email for ${name}`);
+    await fetch(linkIn(mail.text), { redirect: 'manual' });
+  }
+  const signed = await passwordSignIn(port, email);
+  if (!signed.token) throw new Error(`${name} could not sign in: ${signed.code}`);
+  return signed.token;
+}
+
+// One token per person per server, made the first time it's needed.
+const tokens = new Map<string, Promise<string>>();
+export const tokenOf = (port: number, name: string): Promise<string> => {
+  const key = `${port}:${name}`;
+  if (!tokens.has(key)) tokens.set(key, signUp(port, name).catch((err) => { tokens.delete(key); throw err; }));
+  return tokens.get(key)!;
+};
 
 // One browser tab. `ask` sends an event and returns everything that came back in the next moment.
 export const tabsOf = (port: () => number) => class Tab {
@@ -70,10 +127,11 @@ export const tabsOf = (port: () => number) => class Tab {
     await new Promise((r) => t.ws.on('open', r));
     return t;
   }
-  // `who` is a name for local dev sign-in, or a whole token.
+  // `who` is a person's name (they're signed up and in on first use), or a whole session token.
   static async join(who: string, workspace?: string): Promise<Tab> {
+    const token = who.includes('.') ? who : await tokenOf(port(), who);
     const t = await Tab.open();
-    await t.ask({ t: 'auth', token: who.includes('.') ? who : `${who}:${who}`, workspace });
+    await t.ask({ t: 'auth', token, workspace });
     return t;
   }
   send(ev: unknown): void {
@@ -93,14 +151,9 @@ export const tabsOf = (port: () => number) => class Tab {
   }
 };
 
-export const JWT_SECRET = 'a-secret-for-tests-that-is-long-enough';
-export const tokenFor = (id: string, seconds = 3600): Promise<string> =>
-  new SignJWT({ email: `${id}@example.com`, role: 'authenticated', user_metadata: { full_name: id } })
-    .setProtectedHeader({ alg: 'HS256' }).setSubject(id).setExpirationTime(Math.floor(Date.now() / 1000) + seconds).sign(new TextEncoder().encode(JWT_SECRET));
-
 export interface FakeSupabase { env: Record<string, string>; url: string; rows: Map<string, unknown>; files: Map<string, { type: string; body: Buffer }>; bucketPublic: boolean; stop: () => Promise<void> }
 
-// Only the calls the server makes: rows of relay_state, and one storage bucket.
+// Only the calls the server makes: rows of relay_state (the auth document is one of them), and one storage bucket.
 export async function fakeSupabase(): Promise<FakeSupabase> {
   const rows = new Map<string, unknown>();
   const files = new Map<string, { type: string; body: Buffer }>();
@@ -151,7 +204,7 @@ export async function fakeSupabase(): Promise<FakeSupabase> {
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
   const address = `http://127.0.0.1:${(srv.address() as net.AddressInfo).port}`;
   const out: FakeSupabase = {
-    env: { SUPABASE_URL: address, SUPABASE_SERVICE_ROLE_KEY: 'service-key', SUPABASE_JWT_SECRET: JWT_SECRET },
+    env: { SUPABASE_URL: address, SUPABASE_SERVICE_ROLE_KEY: 'service-key' },
     url: address,
     rows,
     files,

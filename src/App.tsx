@@ -1,8 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Ctx } from './ctx.ts';
 import { channelLabel } from './format.tsx';
-import { getDevSession, useAuthToken, useLastRead, useOlderHistory, useRelay, useUnread } from './store.ts';
-import { authEnabled } from './supabase.ts';
+import { useAuthToken, useLastRead, useOlderHistory, useRelay, useUnread } from './store.ts';
 import { Login, SignInStage } from './components/Login.tsx';
 import { ResetPassword } from './components/ResetPassword.tsx';
 import { Boot } from './components/Boot.tsx';
@@ -76,27 +75,18 @@ const recall = (key: string) => {
 };
 
 export default function App() {
-  const { token, ready, signOut, recovery, devSession: signedInDev } = useAuthToken();
-  const [devSession, setDevSession] = useState(getDevSession);
-  // A dev sign-in or sign-up from auth.ts saved a new session: use it without a reload.
-  useEffect(() => { if (signedInDev) setDevSession(signedInDev); }, [signedInDev]);
+  const { token, ready, signOut } = useAuthToken();
   const [invite, setInvite] = useState(inviteFromUrl);
   // The only public route the app still owns is /reset; the rest of the public site is its own project.
   const [siteRoute, goSite] = useRoute();
-  // The reset page stays up once opened, even after a successful update fires USER_UPDATED (which
-  // clears `recovery`), so the "Password updated" screen is seen. Only finishing or leaving it ends it.
-  // Two effects, so a route change while `recovery` is still true does not latch it again.
+  // The password reset email links to /reset?token=…; the page stays up until it's finished or left.
   const [resetting, setResetting] = useState(false);
-  useEffect(() => { if (recovery) setResetting(true); }, [recovery]);
-  // Leaving /reset by a nav link ends it too (the recovery effect above re-latches it only while a recovery session is live).
-  useEffect(() => { setResetting(siteRoute === 'reset' ? true : (r) => (recovery ? r : false)); }, [siteRoute]); // eslint-disable-line react-hooks/exhaustive-deps
-  // In auth mode the token comes from Supabase; in dev mode from localStorage.
-  const session = authEnabled ? (token ? { token, invite } : null) : devSession && { ...devSession, invite: invite || devSession.invite };
+  useEffect(() => { setResetting(siteRoute === 'reset'); }, [siteRoute]);
+  const session = token ? { token, invite } : null;
   const { snap, typing, error, authError, analytics, workspaces, atHome, home, lastWorkspace, connected, online, epoch, send, listen, clearError, switchWorkspace, goHome } = useRelay(session);
   const calls = useHuddleCalls(send, listen, online, snap ? `${snap.workspace.id}:${snap.me}` : '');
   const leave = () => {
     void signOut();
-    setDevSession(null);
     setModal(null);
     setPanel(null);
     setMenu(null);
@@ -259,18 +249,13 @@ export default function App() {
     return () => { tween.kill(); };
   }, [inWorkspace, active, view]);
 
-  // Supabase's reset email lands on /reset; the recovery event can also arrive on another path.
   if (resetting || siteRoute === 'reset') {
     const leaveReset = () => {
       window.history.replaceState(null, '', '/');
       setResetting(false);
       goSite('home');
     };
-    // Back to sign in: drop the recovery session (if any) so the sign-in page shows, not the workspace.
-    const cancelReset = () => {
-      if (session) leave();
-      leaveReset();
-    };
+    const cancelReset = () => leaveReset();
     return <SignInStage onBack={cancelReset}><ResetPassword onDone={leaveReset} onCancel={cancelReset} /></SignInStage>;
   }
   // Signed in, but the server turned the person away: an unconfirmed email, a domain outside the

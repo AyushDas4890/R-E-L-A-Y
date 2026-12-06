@@ -1,0 +1,128 @@
+// The one way in: Better Auth with email and password (verified, with reset) and Google, GitHub and Microsoft.
+// It is mounted at /api/auth/* on the existing HTTP server; the WebSocket proves who someone is with the session
+// token (bearer plugin). See docs/specs/2026-12-better-auth.md.
+import { betterAuth } from 'better-auth';
+import { bearer } from 'better-auth/plugins';
+import { toNodeHandler } from 'better-auth/node';
+import { emailKey, identityFromUser, type AuthUser, type Identity } from './auth.ts';
+import type { AuthStore } from './authStore.ts';
+import type { EmailProvider } from './mailer.ts';
+
+export interface RelayAuthOptions {
+  env: NodeJS.ProcessEnv;
+  store: AuthStore;
+  mail: EmailProvider | null;
+  // Old id per lowercased email, from the workspace documents (legacyIds in server/auth.ts).
+  legacy: () => Map<string, string>;
+  // Ids people may never have, like the bot's.
+  reserved: Set<string>;
+}
+
+export interface Verified { identity: Identity; until: number }
+
+// Which providers are on: each one only when both of its env names are set.
+export function socialProviders(env: NodeJS.ProcessEnv) {
+  const pair = (id?: string, secret?: string) => (id?.trim() && secret?.trim() ? { clientId: id.trim(), clientSecret: secret.trim() } : null);
+  const google = pair(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET);
+  const github = pair(env.GITHUB_CLIENT_ID, env.GITHUB_CLIENT_SECRET);
+  const microsoft = pair(env.MICROSOFT_CLIENT_ID, env.MICROSOFT_CLIENT_SECRET);
+  return {
+    // Always show the account chooser instead of silently reusing the browser's provider session.
+    ...(google ? { google: { ...google, prompt: 'select_account' as const } } : {}),
+    ...(github ? { github } : {}),
+    ...(microsoft ? { microsoft: { ...microsoft, tenantId: env.MICROSOFT_TENANT_ID?.trim() || 'common', prompt: 'select_account' as const } } : {}),
+  };
+}
+
+// Test accounts at the reserved .test domain may keep readable ids (bob@relay.test is "bob"), so the hundreds of
+// test assertions that name people keep working. Only with RELAY_TEST_USER_IDS=1 and never in production.
+export function testUserId(env: NodeJS.ProcessEnv, email: string): string | null {
+  if (env.RELAY_TEST_USER_IDS !== '1' || env.NODE_ENV === 'production') return null;
+  const m = /^([a-z0-9][a-z0-9_-]{0,39})@relay\.test$/.exec(emailKey(email));
+  return m ? m[1] : null;
+}
+
+export function createRelayAuth({ env, store, mail, legacy, reserved }: RelayAuthOptions) {
+  const production = env.NODE_ENV === 'production';
+  const secret = env.BETTER_AUTH_SECRET?.trim() || (production ? '' : store.secret);
+  const baseURL = env.BETTER_AUTH_URL?.trim() || env.RELAY_APP_URL?.trim() || undefined;
+  const appOrigin = (u?: string) => {
+    try {
+      return u ? new URL(u).origin : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const trustedOrigins = [appOrigin(env.BETTER_AUTH_URL), appOrigin(env.RELAY_APP_URL), ...(production ? [] : ['http://localhost:5173', 'http://127.0.0.1:5173'])].filter((o): o is string => !!o);
+  const providers = socialProviders(env);
+
+  const deliver = async (to: string, subject: string, text: string) => {
+    if (!mail) throw new Error('Email is not set up on this server (RELAY_EMAIL_PROVIDER).');
+    await mail.send({ to, subject, text });
+  };
+
+  const auth = betterAuth({
+    appName: 'Relay',
+    secret: secret || 'sign-in-is-off-without-BETTER_AUTH_SECRET',
+    baseURL,
+    trustedOrigins,
+    database: store.adapter,
+    telemetry: { enabled: false },
+    emailAndPassword: {
+      enabled: true,
+      requireEmailVerification: true,
+      minPasswordLength: 8,
+      revokeSessionsOnPasswordReset: true,
+      sendResetPassword: async ({ user, url }) => {
+        await deliver(user.email, 'Reset your Relay password', `Someone asked to reset the password for this Relay account.\n\nChoose a new one here (the link works for an hour):\n${url}\n\nIf it wasn't you, ignore this email.`);
+      },
+    },
+    emailVerification: {
+      sendOnSignUp: true,
+      autoSignInAfterVerification: true,
+      sendVerificationEmail: async ({ user, url }) => {
+        await deliver(user.email, 'Confirm your email for Relay', `Open this link to confirm your email and sign in to Relay (it works for an hour):\n${url}`);
+      },
+    },
+    socialProviders: providers,
+    // Account linking stays at Better Auth's default: a provider sign-in joins an existing account only when the
+    // provider says it verified the email. No provider is trusted blindly (Microsoft can return unverified ones).
+    databaseHooks: {
+      user: {
+        create: {
+          // Someone who used Relay before gets their old id back (docs/specs/2026-12-better-auth.md, section 5).
+          before: async (user) => {
+            const email = typeof user.email === 'string' ? user.email : '';
+            const id = testUserId(env, email) ?? legacy().get(emailKey(email));
+            return id && !reserved.has(id) ? { data: { ...user, id } } : undefined;
+          },
+        },
+      },
+    },
+    plugins: [bearer()],
+  });
+
+  const handler = toNodeHandler(auth);
+  const on = !!secret;
+
+  // Checks a session token from the WebSocket. The caller refuses identities whose email isn't verified: an old id
+  // given to an address nobody has proven yet must not open anything.
+  async function verify(token: unknown, opts: { refresh?: boolean } = {}): Promise<Verified | null> {
+    if (!on || typeof token !== 'string' || !token || token.length > 512 || /\s/.test(token)) return null;
+    const found = await auth.api.getSession({
+      headers: new Headers({ authorization: `Bearer ${token}` }),
+      query: opts.refresh === false ? { disableRefresh: true } : undefined,
+    }).catch((err: Error) => {
+      console.warn('session check failed:', err.message);
+      return null;
+    });
+    if (!found?.user || !found.session) return null;
+    const identity = identityFromUser(found.user as AuthUser);
+    if (reserved.has(identity.userId)) return null;
+    return { identity, until: new Date(found.session.expiresAt).getTime() };
+  }
+
+  return { auth, handler, verify, on, providers: Object.keys(providers), mailOn: !!mail };
+}
+
+export type RelayAuth = ReturnType<typeof createRelayAuth>;

@@ -13,7 +13,6 @@ export default defineConfig({
         // Libraries change far less often than app code, so they get their own long-cached files.
         manualChunks: {
           react: ['react', 'react-dom'],
-          supabase: ['@supabase/supabase-js'],
           gsap: ['gsap', 'gsap/ScrollTrigger', 'gsap/ScrollSmoother', 'gsap/SplitText'],
         },
       },

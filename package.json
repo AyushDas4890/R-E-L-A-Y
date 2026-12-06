@@ -11,7 +11,7 @@
     "build": "tsc --noEmit && vite build",
     "start": "node server/index.ts",
     "lint": "tsc --noEmit",
-    "test": "node --test server/slash.test.ts server/invites.test.ts server/signup.test.ts server/store.test.ts server/prefs.test.ts server/access.test.ts server/history.test.ts server/messageSync.test.ts server/notifications.test.ts server/pages.test.ts server/databases.test.ts server/collab.test.ts server/publish.test.ts src/editor.test.ts src/formula.test.ts src/dbquery.test.ts src/localAi.test.ts src/undo.test.ts server/auth.test.ts server/jwt.test.ts server/devAuth.test.ts server/unfurl.test.ts server/guards.test.ts server/headers.test.ts server/ice.test.ts server/security.test.ts server/hosted.test.ts server/links.test.ts server/pictures.test.ts src/pictures.test.ts src/safeRegex.test.ts src/session.test.ts src/outbox.test.ts src/huddle-call.test.ts src/premium.test.ts src/notify.test.ts src/auth.test.ts src/appearance.test.ts src/calendarMath.test.ts server/home.test.ts src/home.test.ts src/dnd.test.ts src/messageRows.test.ts src/commands.test.ts src/shortcuts.test.ts src/dialogs.test.ts src/editWindow.test.ts server/edit.test.ts src/clip.test.ts src/sidebar.test.ts src/huddleVolume.test.ts server/huddle.test.ts"
+    "test": "node --test server/slash.test.ts server/invites.test.ts server/signup.test.ts server/store.test.ts server/prefs.test.ts server/access.test.ts server/history.test.ts server/messageSync.test.ts server/notifications.test.ts server/pages.test.ts server/databases.test.ts server/collab.test.ts server/publish.test.ts src/editor.test.ts src/formula.test.ts src/dbquery.test.ts src/localAi.test.ts src/undo.test.ts server/auth.test.ts server/unfurl.test.ts server/guards.test.ts server/headers.test.ts server/ice.test.ts server/security.test.ts server/hosted.test.ts server/links.test.ts server/pictures.test.ts src/pictures.test.ts src/safeRegex.test.ts src/session.test.ts src/outbox.test.ts src/huddle-call.test.ts src/premium.test.ts src/notify.test.ts src/auth.test.ts src/appearance.test.ts src/calendarMath.test.ts server/home.test.ts src/home.test.ts src/dnd.test.ts src/messageRows.test.ts src/commands.test.ts src/shortcuts.test.ts src/dialogs.test.ts src/editWindow.test.ts server/edit.test.ts src/clip.test.ts src/sidebar.test.ts src/huddleVolume.test.ts server/huddle.test.ts server/betterAuth.test.ts"
   },
   "dependencies": {
     "@astryxdesign/core": "^0.7.16",
@@ -19,6 +19,7 @@
     "@stylexjs/stylex": "^0.19.2",
     "@supabase/supabase-js": "^2.45.0",
     "@tanstack/react-virtual": "^3.14.26",
+    "better-auth": "^1.7.29",
     "gsap": "^3.15.0",
     "jose": "^6.2.17",
     "react": "^19.3.1",
