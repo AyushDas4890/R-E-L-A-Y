@@ -140,3 +140,12 @@ test('GitHub joining an unconfirmed account drops the password nobody proved, an
   await forgetUnprovenPassword(signUp, { userId: 'u1', providerId: 'credential' });
   assert.deepEqual(signUp.done, [], 'a password sign-up itself is not a provider joining');
 });
+
+test('password guesses are counted per account, and one account’s limit leaves others alone', async () => {
+  const guess = (email: string) => authCall(srv.port, '/sign-in/email', { email, password: 'not-the-password' }, { 'x-forwarded-for': `203.0.113.${Math.floor(Math.random() * 250)}` });
+  const codes: number[] = [];
+  for (let i = 0; i < 21; i++) codes.push((await guess('target@relay.test')).status);
+  assert.ok(codes.slice(0, 20).every((c) => c === 401), codes.join(' '));
+  assert.equal(codes[20], 429, 'a made-up address per try doesn’t get around the account limit');
+  assert.equal((await guess('someone-else@relay.test')).status, 401);
+});

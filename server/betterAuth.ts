@@ -3,10 +3,17 @@
 // token (bearer plugin). See docs/specs/2026-12-better-auth.md.
 import { betterAuth } from 'better-auth';
 import { bearer } from 'better-auth/plugins';
+import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { toNodeHandler } from 'better-auth/node';
 import { emailKey, identityFromUser, type AuthUser, type Identity } from './auth.ts';
 import type { AuthStore } from './authStore.ts';
 import type { EmailProvider } from './mailer.ts';
+import { createLimiter } from './guards.ts';
+
+// Better Auth trusts a forwarded IP only when the header holds one address, and behind Vercel and Render it holds
+// several, so every caller fell into one shared rate-limit bucket: a few wrong passwords from anyone locked
+// everyone out. The HTTP server puts the caller it works out (guards.ts callerOf) in this header instead.
+export const CLIENT_IP_HEADER = 'x-relay-client-ip';
 
 export interface RelayAuthOptions {
   env: NodeJS.ProcessEnv;
@@ -79,6 +86,11 @@ export function createRelayAuth({ env, store, mail, legacy, reserved }: RelayAut
     await mail.send({ to, subject, text });
   };
 
+  // A caller who reaches the server directly can make up their address, so password guesses are also counted per
+  // account: generous for a person, small for someone trying passwords.
+  const perAccount = createLimiter(20, 15 * 60_000);
+  const COUNTED = new Set(['/sign-in/email', '/request-password-reset']);
+
   const auth = betterAuth({
     appName: 'Relay',
     secret: secret || 'sign-in-is-off-without-BETTER_AUTH_SECRET',
@@ -127,6 +139,14 @@ export function createRelayAuth({ env, store, mail, legacy, reserved }: RelayAut
           },
         },
       },
+    },
+    advanced: { ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] } },
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (!COUNTED.has(ctx.path)) return;
+        const email = typeof ctx.body?.email === 'string' ? emailKey(ctx.body.email) : '';
+        if (email && !perAccount(`${ctx.path} ${email}`)) throw new APIError('TOO_MANY_REQUESTS', { message: 'Too many tries for this account. Wait a few minutes and try again.' });
+      }),
     },
     plugins: [bearer()],
   });

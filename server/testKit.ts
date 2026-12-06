@@ -83,6 +83,12 @@ export function lastEmail(port: number, to: string): { subject: string; text: st
   if (!fs.existsSync(file)) return undefined;
   return fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((m) => m.to === to).at(-1);
 }
+// Every email the server sent to this address, oldest first.
+export function emailsTo(port: number, to: string): { subject: string; text: string }[] {
+  const file = path.join(dataOf.get(port) ?? '', 'outbox.jsonl');
+  if (!fs.existsSync(file)) return [];
+  return fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((m) => m.to === to);
+}
 export const linkIn = (text: string): string => /https?:\/\/\S+/.exec(text)![0];
 
 // Signs in with email and password and returns the session token, or the error code.
