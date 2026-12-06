@@ -93,7 +93,6 @@
 [data-theme^='apple'] .attach-img:hover { transform: none; box-shadow: none; }
 [data-theme^='apple'] .composer-box { border: 0; border-radius: 16px; box-shadow: 0 0 0 1px var(--input-line); }
 [data-theme^='apple'] .composer-box:focus-within { transform: none; box-shadow: 0 0 0 1px var(--accent), var(--ring); }
-[data-theme^='apple'] .format-bar { border-bottom: 0; }
 [data-theme^='apple'] .typing-dots b { background: var(--muted); }
 
 /* Surfaces that float */

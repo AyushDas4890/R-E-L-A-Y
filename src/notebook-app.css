@@ -254,7 +254,6 @@
   background: var(--nb-tape); clip-path: var(--nb-tape-cut); transform: rotate(-2deg);
 }
 [data-theme='apple-notebook'] .composer-box:focus-within { box-shadow: 0 0 0 2px var(--nb-ink), 4px 5px 0 var(--nb-yellow); }
-[data-theme='apple-notebook'] .format-bar { border-radius: 10px 10px 0 0; border-bottom: 1px dashed rgba(27, 27, 27, .16); }
 
 /* ---------- Floating surfaces: sheets of paper, no frosted glass ---------- */
 [data-theme='apple-notebook'] :is(.menu, .popover) {

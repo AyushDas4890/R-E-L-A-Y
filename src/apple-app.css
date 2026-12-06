@@ -358,7 +358,6 @@
   transition: box-shadow .25s ease;
 }
 [data-theme^='apple'] .composer-box:focus-within { box-shadow: 0 0 0 1.5px var(--accent), var(--ring), 0 12px 32px -16px var(--shadow); }
-[data-theme^='apple'] .format-bar { border-radius: 14px 14px 0 0; }
 
 /* ---------- Floating surfaces: material, spring in ---------- */
 [data-theme^='apple'] .menu, [data-theme^='apple'] .popover {

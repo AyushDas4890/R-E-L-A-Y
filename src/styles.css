@@ -176,9 +176,6 @@ kbd { font: 11px var(--font); border: 1px solid var(--line); border-radius: 5px;
 .composer-box { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 6px 10px 8px; }
 .composer-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 .composer-box textarea { border: 0; background: transparent; box-shadow: none !important; resize: none; padding: 6px 2px; max-height: 200px; field-sizing: content; min-height: 38px; }
-.format-bar { display: flex; gap: 2px; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
-.format-bar button { width: 28px; height: 26px; border-radius: 6px; color: var(--muted); font-size: 13px; }
-.format-bar button:hover { background: var(--hover); color: var(--text); }
 .composer-actions { display: flex; align-items: center; gap: 4px; }
 .popover { position: absolute; bottom: 100%; left: 0; margin-bottom: 8px; background: var(--raised); border: 1px solid var(--line); border-radius: 12px; padding: 6px; display: flex; flex-wrap: wrap; gap: 2px; box-shadow: 0 12px 30px rgba(0,0,0,.35); z-index: 20; }
 .actions .popover { right: 0; left: auto; width: 220px; top: 100%; bottom: auto; margin: 6px 0 0; }

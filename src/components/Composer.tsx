@@ -122,14 +122,6 @@ export function Composer({
     }
   };
 
-  const wrap = (mark: string) => {
-    const el = ref.current;
-    if (!el) return;
-    const { selectionStart: a, selectionEnd: b } = el;
-    setText(text.slice(0, a) + mark + text.slice(a, b) + mark + text.slice(b));
-    el.focus();
-  };
-
   const addFiles = async (list: FileList | File[] | null) => {
     if (!list) return;
     setFileError('');
@@ -190,12 +182,6 @@ export function Composer({
       )}
       {fileError && <div className="field-error">{fileError}</div>}
       <div className="composer-box">
-        <div className="format-bar">
-          <button title="Bold" onClick={() => wrap('**')}><b>B</b></button>
-          <button title="Italic" onClick={() => wrap('_')}><i>I</i></button>
-          <button title="Strike" onClick={() => wrap('~')}><s>S</s></button>
-          <button title="Code" onClick={() => wrap('`')}>{'</>'}</button>
-        </div>
         <textarea
           ref={ref}
           rows={1}
