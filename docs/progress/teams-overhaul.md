@@ -115,3 +115,78 @@ growth and offline; huddle menu for a member, moderator, yourself with devices, 
 2. Rename the implicit `general` space to "Company", or hide it (audit D2)?
 3. Keep the "Messages" Company row and drop the Direct messages section, or the reverse (D4)?
 4. Calendar times: keep zoneless values, or store UTC plus the author's zone (audit C9, a format change)?
+
+## Phase 3: Better Auth (done; production sign-in waits on owner questions 2–4)
+
+Spec: `docs/specs/2026-12-better-auth.md`. Better Auth (`better-auth@1.7.29`, the one approved package) is now
+the only way in. Supabase stays for workspace data and files.
+
+- ✅ Server auth: Better Auth is mounted at `/api/auth/*` on the existing HTTP server, with email and password
+  (verified, minimum 8 characters, reset revokes other sessions) and Google, GitHub and Microsoft, each turned on
+  only when its env names are set (`server/betterAuth.ts`). The WebSocket proves who someone is with the session
+  token through the bearer plugin. It refuses unverified emails in every workspace (only HQ checked before), and
+  it re-checks every 60 s, so sign-out or a password reset ends open sockets (`server/index.ts`, `signOutSocket`).
+- ✅ Storage: users, accounts and sessions live in one JSON document behind the existing `Store`
+  (`DATA_DIR/auth.json`, or the `relay_state` row `better-auth`). This uses no new tables and no `pg`.
+  Writes are debounced and retried, expired rows are pruned, and the store is flushed on shutdown
+  (`server/authStore.ts`).
+- ✅ Migration: a new account whose email matches a member in any workspace document gets that member's old
+  id, so messages, roles and memberships come back with no rewrite (`legacyIds` in `server/auth.ts`, the
+  `databaseHooks.user.create.before` hook). Reserved ids (`relaybot`, `deleted-user`) are never handed out.
+  Old passwords can't be copied from Supabase, so the wrong-password message tells people from before to sign
+  up again with the same email.
+- ✅ Client: `src/auth.ts` uses the Better Auth client. `useAuthToken` in `src/store.ts` replaces the Supabase
+  session and the dev session. `Login` shows only the providers the server reports (`/api/sign-in-options`).
+  `ResetPassword` uses the `/reset?token=` link.
+- ✅ Removed: `server/jwt.ts`, `server/jwt.test.ts`, `server/devAuth.ts`, `server/devAuth.test.ts`,
+  `src/supabase.ts`, the `/api/dev/*` routes, `VITE_SUPABASE_ANON_KEY` and the supabase client chunk.
+  `grep -rnE "supabase\.auth|signInWithOAuth|devAuth|verifyToken|jwtVerify" src server` returns nothing.
+- ✅ Tests: the test kit signs people up through the real endpoints (`signUp`, `tokenOf`), reading emails from
+  an `outbox` provider (`DATA_DIR/outbox.jsonl`, refused in production). Readable test ids (`bob@relay.test`
+  → `bob`) only with `RELAY_TEST_USER_IDS=1`, never in production. The new `server/betterAuth.test.ts` covers
+  sign-up → confirm → sign-in, forged tokens, a one-time reset that revokes other sessions, a legacy user from
+  an edited `db.json` getting their old id, admin role and message back, and sessions surviving a restart.
+
+Browser run (fresh `DATA_DIR`, outbox email, headless Chromium at 1440):
+sign-up showed "Confirm your email". Signing in before confirming showed "Check your inbox and confirm your
+email first." The confirmation link signed the person in and opened Relay HQ. Signing in again with the
+password worked. Sign-out from the workspace menu returned to the sign-in form, and `/api/auth/get-session`
+returned `null`. A wrong password showed the friendly message. "Forgot password?" sent a reset email, and its
+link opened "Choose a new password". After the reset, the old password was refused and the new one signed in.
+**OAuth: not run; no provider keys are set in this environment.** `/api/sign-in-options` returns
+`{"providers":[],"email":true}`, and the sign-in screen correctly shows no provider buttons.
+
+Verification: `npm test` 439 pass / 0 fail (444 before, minus the deleted jwt and devAuth tests, plus the new
+ones); `npm run lint` clean; `npm run build` ok.
+
+Noticed, not changed: on the sign-in and reset pages at 1440×900 the gradient background stops at 768 px and
+leaves a white band below it. The page layout CSS wasn't touched in this phase.
+
+### Decisions taken without the owner (Phase 3)
+
+The spec lists all seven. In short:
+- Use the document store, not Supabase Postgres tables, because tables would need `pg` and schema changes,
+  both hard limits.
+- Production sign-in goes first-party through a Vercel rewrite.
+- `BETTER_AUTH_SECRET` is required in production.
+- Old ids are kept, not rewritten.
+- A verified email is needed for every workspace.
+- Roles stay in the workspace document; the organization plugin isn't used.
+- Test-only readable ids.
+- Not in the spec: account linking stays at Better Auth's default, with no provider trusted blindly, because
+  Microsoft can return unverified emails.
+
+### Blockers and open questions for the owner (Phase 3)
+
+Production sign-in is blocked until 2–4 are done. All of them are hard limits (deploy config, env vars), so
+none was changed.
+
+1. Add `pg` and the Better Auth tables in Supabase (and when), or keep the document store?
+2. Add the `/api/auth/:path*` rewrite to `vercel.json`, pointing at the Render server, or serve the UI from
+   Render? Without it the browser can't reach `/api/auth` in production.
+3. Set `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` and the OAuth client ids and secrets on Render, and register
+   `https://<app>/api/auth/callback/{google,github,microsoft}` with each provider.
+4. Choose a production email provider (`RELAY_EMAIL_PROVIDER=resend` with `RESEND_API_KEY`, `RELAY_EMAIL_FROM`).
+   Without one, nobody can confirm their email.
+5. `jose` is still in `package.json` but no longer used by app code. Removing a package is a dependency change,
+   so it stays until you say so.
