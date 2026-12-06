@@ -545,21 +545,53 @@ export default function App() {
     </>
   );
 
+  // On a wide screen a channel has no top bar: its head carries these instead (UI audit S1), so the same
+  // controls render in both places and CSS shows one.
+  const openSidebar = <button className="icon-btn side-toggle-top apple-only" aria-label="Open sidebar" title="Open sidebar (Ctrl+\)" onClick={() => setSideCollapsed(false)}><Icon n="panelLeft" /></button>;
+  const historyNav = (
+    <div className="history-nav">
+      <button className="icon-btn" aria-label="Back" disabled={history.at === 0} onClick={() => setHistory((h) => ({ ...h, at: Math.max(0, h.at - 1) }))}>←</button>
+      <button className="icon-btn" aria-label="Forward" disabled={history.at >= history.stack.length - 1} onClick={() => setHistory((h) => ({ ...h, at: Math.min(h.stack.length - 1, h.at + 1) }))}>→</button>
+    </div>
+  );
+  // A moon, not a bell: the channel head's bell is the channel's own notification level.
+  const dndControl = (
+    <div className="menu-anchor dnd-anchor">
+      <button
+        className={`icon-btn ${dnd.active ? 'lit' : ''}`}
+        aria-label="Do not disturb"
+        aria-expanded={menu === 'dnd'}
+        title={dnd.active ? `Notifications paused until ${untilLabel(dnd.until)}` : 'Pause notifications'}
+        onClick={() => toggleMenu('dnd')}
+      >
+        <Icon n="moon" />
+      </button>
+      {menu === 'dnd' && (
+        <div className="menu" role="menu">
+          <p className="menu-title">{dnd.active ? `Paused until ${untilLabel(dnd.until)}` : 'Pause notifications for…'}</p>
+          {dndPresets().map((p) => (
+            <button key={p.label} role="menuitem" onClick={() => { dnd.setUntil(p.until); setMenu(null); }}>{p.label}</button>
+          ))}
+          {dnd.active && <button role="menuitem" className="danger" onClick={() => { dnd.setUntil(0); setMenu(null); }}>Resume notifications</button>}
+          {alerts.permission === 'denied' && <p className="menu-note">Alerts are blocked in this browser. Allow them in site settings to get notified.</p>}
+        </div>
+      )}
+    </div>
+  );
+  const channelShown = !!ch && (view === 'channel' || (view === 'page' && !place.page));
+
   return (
     <Ctx.Provider value={ctx}>
       <CallOverlay />
       <div
-        className={`shell ${navOpen ? 'nav-open' : ''} ${panel ? 'has-panel' : ''} ${sideCollapsed ? 'side-collapsed' : ''}`}
+        className={`shell ${navOpen ? 'nav-open' : ''} ${panel ? 'has-panel' : ''} ${sideCollapsed ? 'side-collapsed' : ''} ${channelShown ? 'in-channel' : ''}`}
         style={{ '--side': rail ? 'var(--sb-rail-w)' : `${sideW}px` } as CSSProperties}
         onClick={() => menu && setMenu(null)}
       >
         <header className="topbar">
           <button className="icon-btn nav-toggle" aria-label="Show channels" onClick={() => setNavOpen(!navOpen)}><Icon n="menu" /></button>
-          <button className="icon-btn side-toggle-top apple-only" aria-label="Open sidebar" title="Open sidebar (Ctrl+\)" onClick={() => setSideCollapsed(false)}><Icon n="panelLeft" /></button>
-          <div className="history-nav">
-            <button className="icon-btn" aria-label="Back" disabled={history.at === 0} onClick={() => setHistory((h) => ({ ...h, at: Math.max(0, h.at - 1) }))}>←</button>
-            <button className="icon-btn" aria-label="Forward" disabled={history.at >= history.stack.length - 1} onClick={() => setHistory((h) => ({ ...h, at: Math.min(h.stack.length - 1, h.at + 1) }))}>→</button>
-          </div>
+          {openSidebar}
+          {historyNav}
           <nav className="crumbs apple-only" aria-label="Where you are">
             <span>{snap.workspace.name}</span><i aria-hidden>/</i>
             <span>{view === 'page' ? (() => { const pn = snap.pages.find((x) => x.id === place.page); return pn ? `${pn.icon || '📄'} ${pn.title || 'Untitled'}` : 'Page'; })() : view === 'channel' ? (ch ? `${ch.kind === 'dm' ? '' : '# '}${channelLabel(ch, snap.users, snap.me)}` : '') : VIEW_LABEL[view]}</span>
@@ -570,27 +602,7 @@ export default function App() {
             <kbd>Ctrl K</kbd>
           </button>
           <div className="topbar-actions" onClick={(e) => e.stopPropagation()}>
-            <div className="menu-anchor">
-              <button
-                className={`icon-btn ${dnd.active ? 'lit' : ''}`}
-                aria-label="Do not disturb"
-                aria-expanded={menu === 'dnd'}
-                title={dnd.active ? `Notifications paused until ${untilLabel(dnd.until)}` : 'Pause notifications'}
-                onClick={() => toggleMenu('dnd')}
-              >
-                {dnd.active ? <Icon n="moon" /> : <Icon n="bellOff" />}
-              </button>
-              {menu === 'dnd' && (
-                <div className="menu" role="menu">
-                  <p className="menu-title">{dnd.active ? `Paused until ${untilLabel(dnd.until)}` : 'Pause notifications for…'}</p>
-                  {dndPresets().map((p) => (
-                    <button key={p.label} role="menuitem" onClick={() => { dnd.setUntil(p.until); setMenu(null); }}>{p.label}</button>
-                  ))}
-                  {dnd.active && <button role="menuitem" className="danger" onClick={() => { dnd.setUntil(0); setMenu(null); }}>Resume notifications</button>}
-                  {alerts.permission === 'denied' && <p className="menu-note">Alerts are blocked in this browser. Allow them in site settings to get notified.</p>}
-                </div>
-              )}
-            </div>
+            {dndControl}
           </div>
         </header>
 
@@ -712,6 +724,7 @@ export default function App() {
             <>
               <header className="channel-head">
                 <div className="channel-head-top">
+                  <div className="head-nav">{sideCollapsed && openSidebar}{historyNav}</div>
                   <div className="channel-title">
                     <h2>
                       {ch.kind !== 'dm' && (
@@ -729,6 +742,22 @@ export default function App() {
                       </>
                     )}
                   </div>
+                  <nav className="channel-tabs" aria-label="Channel views" onClick={(e) => e.stopPropagation()}>
+                    <button className={!panel || panel.kind === 'thread' || panel.kind === 'details' ? 'on' : ''} onClick={() => setPanel(null)}><Icon n="message" size={14} /> Messages</button>
+                    <button className={panel?.kind === 'canvas' ? 'on' : ''} onClick={() => togglePanel('canvas')}><Icon n="file" size={14} /> Canvas</button>
+                    <button className={panel?.kind === 'list' ? 'on' : ''} onClick={() => togglePanel('list')}><Icon n="checkSquare" size={14} /> List</button>
+                    <button onClick={() => send({ t: 'send', channelId: ch.id, text: '/summarize' })}><Icon n="sparkles" size={14} /> Recap</button>
+                    <div className="menu-anchor">
+                      <button className="tab-add" aria-label="Add a tab" aria-expanded={menu === 'addTab'} onClick={() => toggleMenu('addTab')}><Icon n="plus" size={13} /></button>
+                      {menu === 'addTab' && (
+                        <div className="menu" role="menu">
+                          <button role="menuitem" onClick={() => { setPanel({ kind: 'canvas' }); setMenu(null); }}><Icon n="file" /> Canvas</button>
+                          <button role="menuitem" onClick={() => { setPanel({ kind: 'list' }); setMenu(null); }}><Icon n="checkSquare" /> List</button>
+                          <button role="menuitem" onClick={() => { showView('workflows'); setMenu(null); }}><Icon n="zap" /> Workflow</button>
+                        </div>
+                      )}
+                    </div>
+                  </nav>
                   <div className="head-actions" onClick={(e) => e.stopPropagation()}>
                     {ch.kind !== 'dm' && <button className="ghost-btn invite-btn" onClick={() => setModal('invite')} title="Invite teammates"><Icon n="user" size={13} /> <span>Invite</span></button>}
                     <button className="member-stack" title={`Members (${ch.members.length})`} onClick={() => togglePanel('details')}>
@@ -751,24 +780,9 @@ export default function App() {
                     </div>
                     <button className="icon-btn head-icon" title="Search" aria-label="Search" onClick={() => setModal('search')}><Icon n="search" size={15} /></button>
                     <button className="icon-btn head-icon" title="Channel details" aria-label="Channel details" onClick={() => togglePanel('details')}><Icon n="more" size={15} /></button>
+                    <span className="head-dnd">{dndControl}</span>
                   </div>
                 </div>
-                <nav className="channel-tabs" aria-label="Channel views" onClick={(e) => e.stopPropagation()}>
-                  <button className={!panel || panel.kind === 'thread' || panel.kind === 'details' ? 'on' : ''} onClick={() => setPanel(null)}><Icon n="message" size={14} /> Messages</button>
-                  <button className={panel?.kind === 'canvas' ? 'on' : ''} onClick={() => togglePanel('canvas')}><Icon n="file" size={14} /> Canvas</button>
-                  <button className={panel?.kind === 'list' ? 'on' : ''} onClick={() => togglePanel('list')}><Icon n="checkSquare" size={14} /> List</button>
-                  <button onClick={() => send({ t: 'send', channelId: ch.id, text: '/summarize' })}><Icon n="sparkles" size={14} /> Recap</button>
-                  <div className="menu-anchor">
-                    <button className="tab-add" aria-label="Add a tab" aria-expanded={menu === 'addTab'} onClick={() => toggleMenu('addTab')}><Icon n="plus" size={13} /></button>
-                    {menu === 'addTab' && (
-                      <div className="menu" role="menu">
-                        <button role="menuitem" onClick={() => { setPanel({ kind: 'canvas' }); setMenu(null); }}><Icon n="file" /> Canvas</button>
-                        <button role="menuitem" onClick={() => { setPanel({ kind: 'list' }); setMenu(null); }}><Icon n="checkSquare" /> List</button>
-                        <button role="menuitem" onClick={() => { showView('workflows'); setMenu(null); }}><Icon n="zap" /> Workflow</button>
-                      </div>
-                    )}
-                  </div>
-                </nav>
               </header>
               <HuddleBar channelId={ch.id} />
               {channelEmpty && ch.kind !== 'dm' && (
@@ -804,10 +818,10 @@ export default function App() {
               )}
               <div className="typing">
                 {typingNow.length > 0 && (
-                  <>
+                  <span className="typing-note">
                     <i className="typing-dots" aria-hidden><b /><b /><b /></i>
                     {`${typingNow.join(', ')} ${typingNow.length > 1 ? 'are' : 'is'} typing`}
-                  </>
+                  </span>
                 )}
               </div>
               {(isMember || ch.kind === 'dm') && !canPost(ch, me) ? (

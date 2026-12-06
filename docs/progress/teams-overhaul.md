@@ -373,7 +373,12 @@ change. Each step is tested, pushed to the branch and fast-forwarded to `main`.
       colour per source database, shown on the filter too), C5 ("+N more" is a button that opens the day list),
       C6 (now-line), C8 (week starts on the locale's first day), C12 (button disabled while creating) and C13.
       Not yet: C7 keyboard moves, C9 time zones (a data-format change), C10 push updates, C11 more sources.
-- [ ] 4. UI audit, section 2: more room for messages at 1440×900 and 375×812.
+- [x] 4. UI audit, section 2: more room for messages at 1440×900 and 375×812. The message list grew from
+      591 to 748 px at 1440×900 and from 446 to 506 px at 375×812. A channel on a wide screen has no top bar
+      (its head carries back, forward and Do Not Disturb, now a moon); title, tabs and actions share one row;
+      a one-line draft keeps the composer's buttons on its row; Schedule and Send are icons on a phone; the
+      typing note floats instead of keeping an empty row; message text stops at 75 characters. Not done: the
+      compact-frame preference (S3) and hiding the phone tab bar on scroll (S5).
 - [ ] 5. UI audit, section 3: duplicates (bot welcome per join, repeated workspace name, unqualified "Untitled").
 - [ ] 6. Sign-in and reset pages: the background stops at 768 px and leaves a white band.
 - [ ] 7. Review of the Phase 1–2 interface code (composer, huddle menu, sidebar) for bugs.

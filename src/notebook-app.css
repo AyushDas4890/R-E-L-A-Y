@@ -73,6 +73,10 @@
     background: var(--nb-tape-blue); clip-path: var(--nb-tape-cut);
   }
   [data-theme='apple-notebook'] .shell > .app { position: relative; z-index: 1; }
+  /* A channel has no top bar, so the page, and the tape on its corner, start higher; the head keeps clear of it. */
+  [data-theme='apple-notebook'] .shell.in-channel::after { top: calc(var(--gap) - 6px); }
+  [data-theme='apple-notebook'] .shell.in-channel:not(.has-panel) .channel-head,
+  [data-theme='apple-notebook'] .shell.in-channel.has-panel .panel > header { padding-right: 44px; }
 
   /* Sidebar and page are sheets of the same window: ink outline, soft corners, a flat offset shadow. */
   [data-theme='apple-notebook'] .shell .sidebar {

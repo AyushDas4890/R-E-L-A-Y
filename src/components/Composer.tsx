@@ -14,6 +14,8 @@ const MAX_FILE = 4 * 1024 * 1024;
 const MAX_TOTAL = 8 * 1024 * 1024;
 // The server cuts longer messages.
 const MAX_TEXT = 8000;
+// Taller than one line of the field (38 px with its padding), shorter than two (about 57 px).
+const ONE_LINE_MAX_PX = 46;
 
 function readBlob(blob: Blob, name: string): Promise<FileAttachment> {
   return readFile(new File([blob], name, { type: blob.type }));
@@ -60,6 +62,15 @@ export function Composer({
     el.style.height = 'auto';
     el.style.height = `${el.scrollHeight}px`;
   }, [text]);
+
+  // A one-line draft keeps the buttons on its own row (UI audit S4); once it wraps they move below it and stay
+  // there until the draft is empty, so the field doesn't jump back and forth as it widens and narrows.
+  const [stacked, setStacked] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!text) setStacked(false);
+    else if (!stacked && el && (text.includes('\n') || el.scrollHeight > ONE_LINE_MAX_PX)) setStacked(true);
+  }, [text, stacked]);
 
   const mentionQuery = /(?:^|\s)@(\w*)$/.exec(text)?.[1];
   const mentionMatches =
@@ -260,7 +271,7 @@ export function Composer({
           <button className="icon-btn" aria-label="Dismiss" onClick={() => setFileError('')}>×</button>
         </div>
       )}
-      <div className="composer-box">
+      <div className={`composer-box ${stacked ? 'stacked' : ''}`}>
         <textarea
           ref={ref}
           rows={1}
@@ -302,12 +313,12 @@ export function Composer({
           <span className="spacer" />
           <span className="composer-hint" aria-hidden="true"><kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span>
           {onSchedule && (
-            <button className="ghost-btn" disabled={!text.trim()} onClick={() => { const why = problem(); setFileError(why); if (!why) onSchedule(text, () => setText('')); }}>
-              <Icon n="clock" /> Schedule
+            <button className="ghost-btn" aria-label="Schedule" title="Schedule" disabled={!text.trim()} onClick={() => { const why = problem(); setFileError(why); if (!why) onSchedule(text, () => setText('')); }}>
+              <Icon n="clock" /> <span className="btn-label">Schedule</span>
             </button>
           )}
-          <button className="send-btn" disabled={!online || (!text.trim() && files.length === 0)} title={online ? 'Send (Enter)' : 'Reconnecting…'} onClick={submit}>
-            Send <Icon n="send" />
+          <button className="send-btn" aria-label="Send" disabled={!online || (!text.trim() && files.length === 0)} title={online ? 'Send (Enter)' : 'Reconnecting…'} onClick={submit}>
+            <span className="btn-label">Send</span> <Icon n="send" />
           </button>
         </div>
         {picker && (
