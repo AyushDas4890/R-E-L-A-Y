@@ -358,3 +358,24 @@ notifications are in-app only; storage option A (existing FileStore, 8 MB a file
 2. Should handoffs also be emailed to the receiving team when they're away?
 3. Should a stage be able to hand off to a team other than the next stage's (routing), or is **Move** enough?
 4. Still open from Phase 4: make the `relay-files` bucket private. Pipeline files use it too.
+
+## Overnight work (owner: "do everything step by step to make this Relay complete")
+
+Taken as approval of the recommendations given in chat: handoff emails yes (offline only, capped), routing
+no (Move is enough), and the UI audit (`docs/ui-audit-2026-12.md`) built where it needs no data-format
+change. Each step is tested, pushed to the branch and fast-forwarded to `main`.
+
+- [ ] 1. Sign-up tells people when the confirmation email couldn't be sent (today it says "check your inbox"
+      while Resend refuses the unverified domain).
+- [ ] 2. Handoff emails to the receiving team when none of them is online (one per item and stage, capped).
+- [ ] 3. UI audit, section 1: calendar fixes, starting with the invisible selected view button.
+- [ ] 4. UI audit, section 2: more room for messages at 1440×900 and 375×812.
+- [ ] 5. UI audit, section 3: duplicates (bot welcome per join, repeated workspace name, unqualified "Untitled").
+- [ ] 6. Sign-in and reset pages: the background stops at 768 px and leaves a white band.
+- [ ] 7. Review of the Phase 1–2 interface code (composer, huddle menu, sidebar) for bugs.
+- [ ] 8. Pipeline board on phones.
+- [ ] 9. Final report.
+
+Left for the owner (need access I don't have, or a hard limit): verify `mail.flostudio.co` in GoDaddy DNS;
+make the `relay-files` bucket private; a private pipelines bucket; removing the unused `jose` package;
+calendar times in UTC (a format change).
