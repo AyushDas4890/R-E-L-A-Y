@@ -48,11 +48,14 @@ import { pushRecent } from './recent.ts';
 import { nextChannel } from './shortcuts.ts';
 import { PageView } from './components/pages/PageView.tsx';
 import { confirmDialog, promptDialog } from './dialogs.ts';
+import { CompanyNav, RailSpaces, SidebarBrand, SidebarSearch, SidebarUser, WorkspaceSwitcher } from './components/Sidebar.tsx';
+import { companyRows, type CompanyRow } from './sidebar.ts';
+import { useMediaQuery } from '@astryxdesign/core/hooks';
 
 type Modal = null | 'spaces' | 'search' | 'new' | 'profile' | 'plan' | 'scheduled' | 'admin' | 'invite' | 'shortcuts' | { schedule: string; done: () => void };
 type Panel = null | { kind: 'thread'; id: string } | { kind: 'canvas' } | { kind: 'list' } | { kind: 'details' };
 type View = 'channel' | 'activity' | 'dms' | 'saved' | 'directory' | 'huddles' | 'page' | 'home' | 'calendar' | 'library' | 'workflows';
-type Menu = null | 'workspace' | 'more' | 'create' | 'dnd' | 'bell' | 'addTab' | 'addChannel';
+type Menu = null | 'workspace' | 'switcher' | 'dnd' | 'bell' | 'addTab' | 'addChannel';
 interface Place { view: View; channel: string; page?: string }
 
 const untilLabel = (ts: number) => new Date(ts).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
@@ -110,6 +113,8 @@ export default function App() {
   const [modal, setModal] = useState<Modal>(null);
   const [menu, setMenu] = useState<Menu>(null);
   const appearance = useAppearance();
+  // On phones the sidebar is a full sheet, so the collapsed icon rail only applies on wider screens.
+  const phone = useMediaQuery('(max-width: 768px)');
   // The sidebar stays open or closed (Ctrl+\) and people can drag its edge.
   const [sideCollapsed, setSideCollapsed] = useState(() => recall('relay.sideCollapsed') === '1');
   const [sideW, setSideW] = useState(() => clampSide(Number(recall('relay.sideW'))));
@@ -450,12 +455,6 @@ export default function App() {
       </button>
     );
   };
-  const navItem = (v: View, icon: ReactNode, label: string) => (
-    <button className={`side-item nav ${view === v ? 'active' : ''}`} onClick={() => showView(v)}>
-      <span className="hash" aria-hidden>{icon}</span><span className="label">{label}</span>
-      {v === 'huddles' && snap.huddles.length > 0 && <span className="count live">{snap.huddles.length}</span>}
-    </button>
-  );
   // Channels in the order the sidebar shows them: starred, then sections, then Channels, then DMs.
   const sidebarOrder = [
     ...starred.map((c) => c.id),
@@ -486,12 +485,49 @@ export default function App() {
   };
   const channelEmpty = channelMessages.filter((m) => !m.system && m.userId !== 'relaybot').length === 0;
 
+  // The sidebar: an icon rail when collapsed on a wide screen, the full Figma layout otherwise.
+  const rail = sideCollapsed && !phone;
+  let dmUnread = 0;
+  for (const c of dms) if (levels.levelOf(c.id) !== 'mute') dmUnread += unread[c.id]?.count ?? 0;
+  const company = companyRows({
+    admin,
+    updates: totalUnread + snap.inbox.filter((i) => !i.read).length,
+    directMessages: dmUnread,
+    liveHuddles: snap.huddles.length,
+    flagged: snap.admin?.flags.length ?? 0,
+  });
+  const activeRow: CompanyRow | null = (['home', 'activity', 'dms', 'directory', 'huddles', 'saved', 'calendar', 'workflows'] as const).find((v) => v === view) ?? null;
+  const pickRow = (id: CompanyRow) => (id === 'analytics' ? setModal('admin') : showView(id));
+  const createWorkspace = async () => {
+    setMenu(null);
+    const name = await promptDialog({ title: 'Create a workspace', message: 'A private space for your company. Only people you invite can join.', label: 'Workspace name', placeholder: 'Acme Inc', confirmLabel: 'Create', validate: (v) => (v.trim().length > 40 ? 'Use 40 characters or fewer.' : '') });
+    if (name?.trim()) send({ t: 'createWorkspace', name: name.trim() });
+  };
+  const workspaceMenu = (
+    <>
+      <div className="menu-head"><WorkspaceTile ws={snap.workspace} size={36} /><div><strong>{snap.workspace.name}</strong><small className="muted">{snap.settings.inviteOnly ? 'Invite-only' : 'Open to anyone who signs in'}</small></div></div>
+      <button role="menuitem" onClick={() => { setModal('invite'); setMenu(null); }}>Invite people to {snap.workspace.name}</button>
+      {!guest && <button role="menuitem" onClick={() => { setModal('new'); setMenu(null); }}>Create a channel</button>}
+      <button role="menuitem" onClick={() => { setModal('scheduled'); setMenu(null); }}>Scheduled messages{snap.scheduled.length ? ` (${snap.scheduled.length})` : ''}</button>
+      <button role="menuitem" onClick={() => { addSection(); setMenu(null); }}>New sidebar section</button>
+      <button role="menuitem" onClick={() => { setModal('profile'); setMenu(null); }}>Preferences</button>
+      <button role="menuitem" onClick={() => { setModal('plan'); setMenu(null); }}>Plan</button>
+      <button role="menuitem" onClick={() => { window.open(landingUrl('/help'), '_blank', 'noopener'); setMenu(null); }}>Help center</button>
+      {admin && <button role="menuitem" onClick={() => { setModal('admin'); setMenu(null); }}>Admin console</button>}
+      {admin && <button role="menuitem" onClick={() => { renameWorkspace(); setMenu(null); }}>Rename workspace</button>}
+      <button role="menuitem" onClick={() => { goHome(); setMenu(null); }}>Back to Home</button>
+      <button role="menuitem" className="danger" onClick={async () => { setMenu(null); if (await confirmDialog({ title: `Leave ${snap.workspace.name}?`, message: 'You can rejoin later if it is open or you have an invite.', confirmLabel: 'Leave', danger: true })) send({ t: 'leaveWorkspace' }); }}>Leave workspace</button>
+      <button role="menuitem" className="danger" onClick={async () => { setMenu(null); if (await confirmDialog({ title: `Delete your account in ${snap.workspace.name}?`, message: 'Your messages stay but show "Deleted user", and your saved items, reminders and settings here are erased. This cannot be undone.', confirmLabel: 'Delete account', danger: true })) send({ t: 'deleteMyAccount' }); }}>Delete my account</button>
+      <button role="menuitem" className="danger" onClick={leave}>Sign out</button>
+    </>
+  );
+
   return (
     <Ctx.Provider value={ctx}>
       <CallOverlay />
       <div
         className={`shell ${navOpen ? 'nav-open' : ''} ${panel ? 'has-panel' : ''} ${sideCollapsed ? 'side-collapsed' : ''}`}
-        style={{ '--side': `${sideW}px` } as CSSProperties}
+        style={{ '--side': rail ? 'var(--sb-rail-w)' : `${sideW}px` } as CSSProperties}
         onClick={() => menu && setMenu(null)}
       >
         <header className="topbar">
@@ -536,121 +572,26 @@ export default function App() {
         </header>
 
       <div className="app">
-        <nav className="rail" onClick={(e) => e.stopPropagation()}>
-          <button className={`rail-btn ${view === 'channel' ? 'active' : ''}`} title="Home" onClick={() => showView('channel')}><Icon n="home" size={20} /><span>Home</span></button>
-          <button className={`rail-btn ${view === 'dms' ? 'active' : ''}`} title="Direct messages" onClick={() => showView('dms')}><Icon n="message" size={20} /><span>DMs</span></button>
-          <button className={`rail-btn ${view === 'activity' ? 'active' : ''}`} title="Activity" onClick={() => showView('activity')}><Icon n="bell" size={20} /><span>Activity</span>{totalUnread > 0 && <b className="rail-badge">{totalUnread}</b>}</button>
-          <button className={`rail-btn ${view === 'saved' ? 'active' : ''}`} title="Saved for later" onClick={() => showView('saved')}><Icon n="bookmark" size={20} /><span>Later</span></button>
-          <div className="menu-anchor">
-            <button className="rail-btn" title="More" aria-expanded={menu === 'more'} onClick={() => toggleMenu('more')}><Icon n="more" size={20} /><span>More</span>{snap.scheduled.length > 0 && <b className="rail-badge">{snap.scheduled.length}</b>}</button>
-            {menu === 'more' && (
-              <div className="menu side" role="menu">
-                <button role="menuitem" onClick={() => { showView('workflows'); setMenu(null); }}><Icon n="zap" /> Workflows</button>
-                <button role="menuitem" onClick={() => { setModal('scheduled'); setMenu(null); }}><Icon n="clock" /> Scheduled messages{snap.scheduled.length ? ` (${snap.scheduled.length})` : ''}</button>
-                <button role="menuitem" onClick={() => showView('huddles')}><Icon n="headphones" /> Huddles</button>
-                <button role="menuitem" onClick={() => showView('directory')}><Icon n="users" /> People</button>
-                <button role="menuitem" onClick={() => { setModal('plan'); setMenu(null); }}><Icon n="gem" /> Plan</button>
-              </div>
-            )}
-          </div>
-          {admin && (
-            <button className="rail-btn" title="Admin console" onClick={() => setModal('admin')}>
-              <Icon n="settings" size={20} /><span>Admin</span>{(snap.admin?.flags.length ?? 0) > 0 && <b className="rail-badge">{snap.admin?.flags.length}</b>}
-            </button>
-          )}
-          <span className="spacer" />
-          <div className="menu-anchor">
-            <button className="rail-create" title="Create" aria-label="Create" aria-expanded={menu === 'create'} onClick={() => toggleMenu('create')}><Icon n="plus" size={20} /></button>
-            {menu === 'create' && (
-              <div className="menu side up" role="menu">
-                {!guest && <button role="menuitem" onClick={() => { setModal('new'); setMenu(null); }}># New channel</button>}
-                <button role="menuitem" onClick={() => showView('directory')}><Icon n="message" /> New message</button>
-                <button role="menuitem" onClick={() => { setModal('invite'); setMenu(null); }}><Icon n="plus" /> Invite people</button>
-              </div>
-            )}
-          </div>
-          <button className="rail-btn" title="Sign out" onClick={leave}><Icon n="logout" size={20} /><span>Sign out</span></button>
-          <button className="rail-me" title="Profile and preferences" onClick={() => setModal('profile')}>
-            <Avatar user={me} size={34} online={connected} />
-            {dnd.active && <i className="dnd-badge" aria-hidden><Icon n="moon" size={12} /></i>}
-          </button>
-        </nav>
-
-        <aside className="sidebar" onClick={(e) => e.stopPropagation()}>
-          <header>
-            <div className="menu-anchor ws-name">
-              <button className="ws-menu-btn" aria-expanded={menu === 'workspace'} onClick={() => toggleMenu('workspace')}>
-                <h2>{snap.workspace.name}</h2>
-                <span className="arrow"><Icon n="chevronDown" size={11} /></span>
-              </button>
-              {menu === 'workspace' && (
-                <div className="menu ws-menu" role="menu">
-                  <div className="menu-head"><WorkspaceTile ws={snap.workspace} size={36} /><div><strong>{snap.workspace.name}</strong><small className="muted">{snap.settings.inviteOnly ? 'Invite-only' : 'Open to anyone who signs in'}</small></div></div>
-                  <button role="menuitem" onClick={() => { goHome(); setMenu(null); }}>Back to Home</button>
-                  <button role="menuitem" onClick={() => { setModal('invite'); setMenu(null); }}>Invite people to {snap.workspace.name}</button>
-                  <button role="menuitem" onClick={() => { setModal('profile'); setMenu(null); }}>Preferences</button>
-                  <button role="menuitem" onClick={() => { window.open(landingUrl('/help'), '_blank', 'noopener'); setMenu(null); }}>Help center</button>
-                  {admin && <button role="menuitem" onClick={() => { setModal('admin'); setMenu(null); }}>Admin console</button>}
-                  {admin && <button role="menuitem" onClick={() => { renameWorkspace(); setMenu(null); }}>Rename workspace</button>}
-                  {workspaces.mine.length > 1 && <p className="menu-title">Switch workspace</p>}
-                  {workspaces.mine.filter((w) => w.id !== snap.workspace.id).map((w) => (
-                    <button key={w.id} role="menuitem" className="ws-item" onClick={() => { switchWorkspace(w.id); setMenu(null); }}><WorkspaceTile ws={w} size={22} /> {w.name}</button>
-                  ))}
-                  <button role="menuitem" className="danger" onClick={async () => { setMenu(null); if (await confirmDialog({ title: `Leave ${snap.workspace.name}?`, message: 'You can rejoin later if it is open or you have an invite.', confirmLabel: 'Leave', danger: true })) send({ t: 'leaveWorkspace' }); }}>Leave workspace</button>
-                  <button role="menuitem" className="danger" onClick={async () => { setMenu(null); if (await confirmDialog({ title: `Delete your account in ${snap.workspace.name}?`, message: 'Your messages stay but show "Deleted user", and your saved items, reminders and settings here are erased. This cannot be undone.', confirmLabel: 'Delete account', danger: true })) send({ t: 'deleteMyAccount' }); }}>Delete my account</button>
-                  <button role="menuitem" className="danger" onClick={leave}>Sign out</button>
-                </div>
-              )}
-            </div>
-            <span className="spacer" />
-            <button className="icon-btn side-head-btn apple-only" aria-label="Close sidebar" title="Close sidebar (Ctrl+\)" onClick={() => setSideCollapsed(true)}><Icon n="panelLeft" /></button>
-            <button className="icon-btn side-head-btn" title="New sidebar section" onClick={addSection}><Icon n="grid" /></button>
-            {!guest && <button className="icon-btn side-head-btn compose-btn" title="New channel" onClick={() => setModal('new')}><Icon n="pencil" /></button>}
-          </header>
-          <div className="side-top apple-only">
-            <button type="button" className="arc-search" onClick={() => setModal('search')} aria-label="Search">
-              <span className="arc-search-icon"><Icon n="search" size={14} /></span>
-              <span className="arc-search-text">Search</span>
-              <kbd className="arc-search-kbd">Ctrl K</kbd>
-            </button>
-
-            <div className="arc-fav-grid">
-              <button
-                type="button"
-                className={`arc-fav-tile ${view === 'home' ? 'active' : ''}`}
-                title="Home"
-                onClick={() => showView('home')}
-              >
-                <span className="arc-fav-icon tile-home"><Icon n="home" size={20} /></span>
-              </button>
-              <button
-                type="button"
-                className={`arc-fav-tile ${view === 'activity' ? 'active' : ''}`}
-                title="Inbox"
-                onClick={() => showView('activity')}
-              >
-                <span className="arc-fav-icon tile-inbox"><Icon n="inbox" size={20} /></span>
-                {totalUnread + snap.inbox.filter((i) => !i.read).length > 0 && (
-                  <span className="arc-fav-badge">{totalUnread + snap.inbox.filter((i) => !i.read).length}</span>
-                )}
-              </button>
-              <button
-                type="button"
-                className={`arc-fav-tile ${view === 'calendar' ? 'active' : ''}`}
-                title="Calendar"
-                onClick={() => showView('calendar')}
-              >
-                <span className="arc-fav-icon tile-calendar"><Icon n="calendar" size={20} /></span>
-              </button>
-            </div>
-          </div>
+        <aside className={`sidebar sb ${rail ? 'sb-rail' : ''}`} onClick={(e) => e.stopPropagation()} aria-label="Sidebar">
+          <SidebarBrand rail={rail} onToggle={() => setSideCollapsed((c) => !c)} />
+          <WorkspaceSwitcher
+            snap={snap}
+            mine={workspaces.mine}
+            rail={rail}
+            open={menu === 'switcher' || menu === 'workspace' ? menu : null}
+            onOpen={(m) => toggleMenu(m)}
+            onSwitch={(id) => { setMenu(null); if (id !== snap.workspace.id) switchWorkspace(id); }}
+            onCreate={createWorkspace}
+            onManage={() => { setMenu(null); goHome(); }}
+            moreItems={workspaceMenu}
+          />
+          <SidebarSearch rail={rail} onOpen={() => setModal('search')} />
           <div className="side-scroll">
-            {navItem('huddles', <Icon n="headphones" size={18} />, 'Huddles')}
-            {navItem('directory', <Icon n="users" size={18} />, 'People')}
-            {navItem('saved', <Icon n="bookmark" size={18} />, 'Later')}
-            {navItem('workflows', <Icon n="zap" size={18} />, 'Workflows')}
-
-            <PageTree nodes={snap.pages} favorites={snap.pageFavorites} teamspaces={snap.teamspaces} me={snap.me} current={view === 'page' ? place.page ?? null : null} send={send} onOpen={openPage} onCreate={createPage} onLibrary={() => showView('library')} onManageSpaces={() => setModal('spaces')} />
+            <CompanyNav rows={company} active={activeRow} rail={rail} onPick={pickRow} />
+            {rail ? (
+              <RailSpaces spaces={snap.teamspaces} onNew={() => setModal('spaces')} onPick={() => setSideCollapsed(false)} />
+            ) : (
+            <PageTree nodes={snap.pages} favorites={snap.pageFavorites} teamspaces={snap.teamspaces} me={snap.me} current={view === 'page' ? place.page ?? null : null} send={send} onOpen={openPage} onCreate={createPage} onLibrary={() => showView('library')} onManageSpaces={() => setModal('spaces')} between={<>
 
             {section('starred', 'Favorites')}
             {!collapsed.starred && starred.map((c) => sidebarItem(c, 'starred'))}
@@ -663,7 +604,7 @@ export default function App() {
                 {!collapsed[sec.id] && sec.channelIds.length === 0 && <p className="muted small side-hint">Drag channels onto this section's name, or move them from a channel's details.</p>}
               </div>
             ))}
-            {section('channels', 'Channels')}
+            {section('channels', 'Channels', !guest ? <button title="New channel" aria-label="New channel" onClick={() => setModal('new')}>+</button> : undefined)}
             {!collapsed.channels && joined.filter((c) => !sectioned.has(c.id) && !starredIds.has(c.id)).map((c) => sidebarItem(c, 'channels'))}
             {!collapsed.channels && (
               <div className="menu-anchor">
@@ -694,19 +635,10 @@ export default function App() {
                 <span className="hash"><Avatar user={snap.users.relaybot} size={18} /></span><span className="label">Relay Bot</span>
               </button>
             )}
+            </>} />
+            )}
           </div>
-          <div className="discord-user-bar" aria-label="User Account">
-            <button className="discord-user-info" onClick={() => setModal('profile')} title="Open profile & preferences">
-              <div className="discord-avatar-wrap">
-                <Avatar user={me} size={32} online={connected} />
-                <span className={`discord-status-dot ${dnd.active ? 'dnd' : connected ? 'online' : 'offline'}`} />
-              </div>
-              <div className="discord-user-text">
-                <span className="discord-display-name">{me?.name || 'User'}</span>
-                <span className="discord-handle">@{me?.name?.toLowerCase().replace(/\s+/g, '') || 'you'}</span>
-              </div>
-            </button>
-            <div className="discord-user-controls">
+          <SidebarUser me={me} connected={connected} dndActive={dnd.active} rail={rail} onOpen={() => setModal('profile')} controls={<>
               <button
                 className={`discord-ctrl-btn ${micMuted ? 'muted' : ''}`}
                 title={micMuted ? 'Unmute microphone' : 'Mute microphone'}
@@ -733,8 +665,7 @@ export default function App() {
               >
                 <Icon n="settings" size={18} />
               </button>
-            </div>
-          </div>
+          </>} />
           <div className={`side-resize apple-only ${resizing ? 'drag' : ''}`} role="separator" aria-orientation="vertical" aria-label="Resize sidebar" onPointerDown={startResize} onDoubleClick={() => setSideW(SIDE_DEFAULT)} />
         </aside>
         <button className="nav-scrim" aria-label="Close channels" tabIndex={-1} onClick={() => setNavOpen(false)} />

@@ -60,6 +60,10 @@ const FA_CLASS_MAP = {
   folder: 'fa-solid fa-folder',
   panelsTopLeft: 'fa-solid fa-table-columns',
   template: 'fa-solid fa-file-lines',
+  chart: 'fa-solid fa-chart-column',
+  copy: 'fa-solid fa-copy',
+  route: 'fa-solid fa-route',
+  volume: 'fa-solid fa-volume-high',
 } as const;
 
 const PATHS = {
@@ -123,6 +127,10 @@ const PATHS = {
   folder: 'M2 6a2 2 0 0 1 2-2h4l2 2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6z',
   panelsTopLeft: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM3 9h18M9 21V9',
   template: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h8M8 9h2',
+  chart: 'M3 3v18h18M8 17v-5M13 17V8M18 17v-9',
+  copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+  route: 'M6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM18 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM6 15V9a4 4 0 0 1 4-4h6M18 9v6a4 4 0 0 1-4 4H8',
+  volume: 'M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14',
 } as const;
 
 export type IconName = keyof typeof PATHS;

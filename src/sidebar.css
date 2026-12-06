@@ -1,0 +1,74 @@
+/* The Figma sidebar (src/components/Sidebar.tsx). Colors come from theme tokens so every theme, light and
+   dark, styles it; row active states stay with each theme's .side-item rules. */
+.shell { --sb-rail-w: 64px; }
+
+.sb-brand { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 10px 4px 14px; min-height: 48px; }
+.sb-logo { display: inline-flex; align-items: center; gap: 8px; color: var(--side-text); font-size: 18px; letter-spacing: -.01em; }
+.sb-logo b { font-weight: 700; }
+.sb-toggle { color: var(--side-muted); }
+
+.sb-ws { display: flex; align-items: center; gap: 2px; margin: 6px 8px 4px; padding: 6px; border-radius: 12px; background: color-mix(in srgb, var(--side-text) 5%, transparent); }
+.sb-ws-btn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 2px; border-radius: 8px; text-align: left; color: var(--side-text); }
+.sb-ws-btn:focus-visible, .sb-search:focus-visible, .sb-user-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sb-ws-text { display: grid; min-width: 0; line-height: 1.25; }
+.sb-ws-text strong { display: flex; align-items: center; gap: 4px; font-size: 14px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sb-ws-text small { font-size: 12px; color: var(--side-muted); }
+.sb-ws-more { color: var(--side-muted); flex: none; }
+.sb .sb-ws-menu { left: 0; right: auto; top: calc(100% + 6px); min-width: 270px; z-index: 70; }
+.sb .ws-menu { left: 0; right: auto; top: calc(100% + 6px); z-index: 70; }
+.sb-ws-menu .sb-ws-item { display: flex; align-items: center; gap: 10px; width: 100%; }
+.sb-ws-menu .sb-ws-item > .icon:last-child { margin-left: auto; color: var(--accent); }
+.sb-ws-menu hr { border: 0; border-top: 1px solid var(--line); margin: 6px 4px; }
+
+.sb-search { display: flex; align-items: center; gap: 8px; margin: 4px 8px 6px; padding: 8px 10px; border-radius: 10px; color: var(--side-muted); font-size: 13px; background: color-mix(in srgb, var(--side-text) 5%, transparent); }
+.sb-search:hover { background: var(--side-hover); color: var(--side-text); }
+.sb-search-text { flex: 1; text-align: left; }
+.sb-search kbd { font: inherit; font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--surface, var(--panel)); box-shadow: 0 0 0 1px var(--line); color: var(--side-muted); }
+
+[data-theme] .sb .sb-head, .sb .sb-head { text-transform: none; letter-spacing: 0; font-size: 12.5px; font-weight: 600; margin-top: 10px; display: flex; align-items: center; justify-content: space-between; }
+.sb-row .hash { width: 22px; }
+.sb-row .count { margin-left: auto; }
+.sb-dot { position: absolute; top: 6px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 2px var(--side-bg); }
+
+.sb-space-row { padding-right: 4px; }
+.sb-space-main { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 8px; color: inherit; text-align: left; background: none; border: 0; cursor: pointer; font: inherit; }
+.sb-space-main .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sb-chev { display: inline-grid; place-items: center; width: 12px; color: var(--side-muted); transition: transform .15s ease; }
+.sb-chev.open { transform: rotate(90deg); }
+.sb-space-row:hover .pt-tools, .sb-space-row:focus-within .pt-tools { display: inline-flex; }
+.sb-space-icon { display: inline-grid; place-items: center; flex: none; border-radius: 7px; font-size: 13px; line-height: 1; background: hsl(var(--sb-hue) 70% 50% / .16); color: hsl(var(--sb-hue) 60% 38%); }
+[data-theme='apple-dark'] .sb-space-icon { background: hsl(var(--sb-hue) 60% 50% / .26); color: hsl(var(--sb-hue) 75% 72%); }
+.sb-space-tree { margin-left: 18px; padding-left: 4px; border-left: 1px solid var(--hair-c, var(--line)); }
+.sb-space-tree .side-hint { padding-left: 14px; }
+.sb-more { color: var(--side-muted); }
+
+.sb-user { display: flex; align-items: center; gap: 4px; padding: 8px; border-top: 1px solid var(--hair-c, var(--line)); }
+.sb-user-card { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 4px 6px; border-radius: 8px; text-align: left; color: var(--side-text); }
+.sb-user-card:hover { background: var(--side-hover); }
+.sb-user-avatar { position: relative; flex: none; display: inline-flex; }
+.sb-user-avatar .discord-status-dot { border-color: var(--side-bg); }
+.sb-user-text { display: grid; min-width: 0; line-height: 1.25; }
+.sb-user-text strong { font-size: 14px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sb-user-text small { font-size: 12px; color: var(--side-muted); }
+.sb-user-controls { display: flex; align-items: center; gap: 2px; flex: none; }
+
+/* Collapsed: a 64 px icon rail on wide screens. Phones keep the full sheet (App never sets sb-rail there). */
+.sb-rail .sb-brand { flex-direction: column; justify-content: center; gap: 10px; padding: 12px 0 4px; }
+.sb-rail .sb-ws { margin: 6px auto 4px; padding: 0; background: none; }
+.sb-rail .sb-search { justify-content: center; margin: 4px 10px 6px; padding: 10px 0; }
+.sb-rail .side-scroll { padding: 0 0 12px; }
+.sb-rail .side-item { justify-content: center; padding: 0; margin: 2px 10px; width: auto; }
+.sb-rail .sb-row .hash { width: auto; }
+.sb-rail-spaces { display: grid; gap: 2px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--hair-c, var(--line)); }
+.sb-rail .sb-user { justify-content: center; border-top: 0; }
+.sb-rail .side-resize { display: none; }
+
+@media (min-width: 769px) {
+  [data-theme^='apple'] .shell.side-collapsed { --side-eff: var(--sb-rail-w); }
+  [data-theme^='apple'] .shell.side-collapsed .sidebar { display: flex; }
+  [data-theme^='apple'] .shell.side-collapsed .topbar { left: calc(var(--gap) + var(--side-eff) + var(--gap)); }
+}
+/* The toggle lives in the sidebar now, in both states. */
+[data-theme^='apple'] .shell .topbar .side-toggle-top { display: none; }
+
+@media (prefers-reduced-motion: reduce) { .sb-chev { transition: none; } }

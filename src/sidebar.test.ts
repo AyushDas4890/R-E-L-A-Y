@@ -1,0 +1,41 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { SPACES_SHOWN, companyRows, roleLine, searchHint, spaceHue, visibleSpaceIds } from './sidebar.ts';
+
+const counts = { admin: false, updates: 3, directMessages: 2, liveHuddles: 1, flagged: 4 };
+
+test('company rows map to real views and carry their counts', () => {
+  const rows = companyRows(counts);
+  assert.deepEqual(rows.map((r) => r.id), ['home', 'activity', 'dms', 'directory', 'huddles', 'calendar', 'saved', 'workflows']);
+  assert.equal(rows.find((r) => r.id === 'activity')?.badge, 3);
+  assert.equal(rows.find((r) => r.id === 'dms')?.badge, 2);
+  assert.equal(rows.find((r) => r.id === 'huddles')?.live, true);
+});
+
+test('analytics shows only for admins, with flagged messages as its badge', () => {
+  assert.equal(companyRows(counts).some((r) => r.id === 'analytics'), false);
+  assert.equal(companyRows({ ...counts, admin: true }).at(-1)?.badge, 4);
+});
+
+test('spaces past the first four hide behind Show N more', () => {
+  const ids = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+  assert.deepEqual(visibleSpaceIds(ids, false, null), { shown: ids.slice(0, SPACES_SHOWN), hidden: 3 });
+  assert.deepEqual(visibleSpaceIds(ids, true, null), { shown: ids, hidden: 0 });
+  assert.deepEqual(visibleSpaceIds(['a', 'b'], false, null), { shown: ['a', 'b'], hidden: 0 });
+});
+
+test('the space being viewed stays visible even when it would be hidden', () => {
+  assert.deepEqual(visibleSpaceIds(['a', 'b', 'c', 'd', 'e', 'f'], false, 'f'), { shown: ['a', 'b', 'c', 'd', 'f'], hidden: 1 });
+});
+
+test('a space keeps the same color', () => {
+  assert.equal(spaceHue('design'), spaceHue('design'));
+  assert.ok(Number.isInteger(spaceHue('x')));
+});
+
+test('role line and search hint', () => {
+  assert.equal(roleLine('admin'), 'Workspace Admin');
+  assert.equal(roleLine(undefined), 'Member');
+  assert.equal(searchHint('MacIntel'), '⌘K');
+  assert.equal(searchHint('Win32'), 'Ctrl K');
+});

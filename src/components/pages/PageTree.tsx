@@ -1,9 +1,10 @@
 // The sidebar's page tree: Favorites, each teamspace, pages shared with me, Private pages and the Trash.
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import type { ClientEvent, PageNode, Teamspace } from '../../types.ts';
 import { DB_PRESETS } from '../../templates.ts';
 import { Icon } from '../Icon.tsx';
 import { Popover, usePopover } from '../ui/Popover.tsx';
+import { SPACES_SHOWN, spaceHue, visibleSpaceIds } from '../../sidebar.ts';
 import { confirmDialog } from '../../dialogs.ts';
 
 const loadOpen = (): Record<string, boolean> => {
@@ -29,6 +30,10 @@ interface Props {
   onCreate: (parentId: string | null, space: string | null, options?: NewPageOptions) => void;
   onLibrary: () => void;
   onManageSpaces: () => void;
+  // Drawn right after the Spaces section (the app puts its channels and direct messages there).
+  between?: ReactNode;
+  // Extra rows under each open space, after its pages (Phase 5 handoffs).
+  extraSpaceRows?: (spaceId: string) => ReactNode;
 }
 
 type Drop = { id: string; where: 'before' | 'inside' | 'after' } | null;
@@ -58,7 +63,10 @@ function NewMenu({ anchor, onClose, onPick, withTemplates }: { anchor: HTMLEleme
   );
 }
 
-export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOpen, onCreate, onLibrary, onManageSpaces }: Props) {
+export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOpen, onCreate, onLibrary, onManageSpaces, between, extraSpaceRows }: Props) {
+  const [moreSpaces, setMoreSpaces] = useState(false);
+  // Spaces start folded, like the Figma sidebar; the one holding the open page unfolds itself.
+  const [openSpaces, setOpenSpaces] = useState<Record<string, boolean>>({});
   const [open, setOpen] = useState<Record<string, boolean>>(loadOpen);
   const [sections, setSections] = useState<Record<string, boolean>>({});
   const [menu, setMenu] = useState<string | null>(null);
@@ -266,6 +274,61 @@ export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOp
 
   return (
     <>
+      <div className="side-section sb-head">
+        <span className="side-section-label">Spaces</span>
+        <span className="side-section-actions">
+          <button type="button" className="icon-btn section-add-btn" title="New space" aria-label="New space" onClick={onManageSpaces}><Icon n="plus" size={12} /></button>
+        </span>
+      </div>
+      {(() => {
+        const currentSpace = current ? byId.get(current)?.teamspaceId ?? null : null;
+        const { shown, hidden } = visibleSpaceIds(teamspaces.map((sp) => sp.id), moreSpaces, currentSpace);
+        return (
+          <>
+            {shown.map((id) => {
+              const sp = teamspaces.find((x) => x.id === id)!;
+              const pages = live.filter((n) => n.teamspaceId === sp.id);
+              const isOpen = openSpaces[sp.id] ?? currentSpace === sp.id;
+              return (
+                <div key={sp.id} className="sb-space">
+                  <div
+                    className={`side-item sb-space-row ${isOpen ? 'open' : ''}`}
+                    onDragOver={(e) => { if (drag) e.preventDefault(); }}
+                    onDrop={(e) => { e.preventDefault(); if (drag) send({ t: 'pageMove', id: drag, parentId: null, teamspaceId: sp.id, shared: true, after: null }); setDrag(null); }}
+                  >
+                    <button type="button" className="sb-space-main" aria-expanded={isOpen} onClick={() => setOpenSpaces((o) => ({ ...o, [sp.id]: !isOpen }))}>
+                      <span className={`sb-chev ${isOpen ? 'open' : ''}`} aria-hidden><Icon n="chevronRight" size={11} /></span>
+                      <SpaceIcon space={sp} />
+                      <span className="label">{sp.name}</span>
+                    </button>
+                    <span className="pt-tools">
+                      <button type="button" className="icon-btn" aria-label={`New page in ${sp.name}`} title="New page" onClick={(e) => { setOpenSpaces((o) => ({ ...o, [sp.id]: true })); openPlus(null, sp.id)(e.currentTarget); }}><Icon n="plus" size={13} /></button>
+                    </span>
+                  </div>
+                  {isOpen && (
+                    <div className="sb-space-tree" role="group" aria-label={sp.name}>
+                      {pages.map((n) => row(n, 1, new Set()))}
+                      {pages.length === 0 && <p className="side-hint muted">No docs yet</p>}
+                      {extraSpaceRows?.(sp.id)}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            {hidden > 0 && (
+              <button type="button" className="side-item sb-more" onClick={() => setMoreSpaces(true)}>
+                <span className="hash" aria-hidden><Icon n="chevronDown" size={12} /></span><span className="label">Show {hidden} more</span>
+              </button>
+            )}
+            {moreSpaces && teamspaces.length > SPACES_SHOWN && (
+              <button type="button" className="side-item sb-more" onClick={() => setMoreSpaces(false)}>
+                <span className="hash" aria-hidden><Icon n="chevronDown" size={12} /></span><span className="label">Show fewer</span>
+              </button>
+            )}
+          </>
+        );
+      })()}
+      {between}
       {favs.length > 0 && (
         <>
           {head('pfav', 'Favorites')}
@@ -276,29 +339,6 @@ export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOp
           ))}
         </>
       )}
-      {teamspaces.map((s) => {
-        const pages = live.filter((n) => n.teamspaceId === s.id);
-        const iconNode = s.icon === '🏠' || s.icon === '🏢' || s.id === 'general' ? (
-          <span className="ts-icon" style={{ color: '#a855f7', display: 'inline-flex' }}>
-            <Icon n="home" size={14} />
-          </span>
-        ) : (
-          <span>{s.icon}</span>
-        );
-        return (
-          <div key={s.id}>
-            {head(
-              `ts-${s.id}`,
-              s.name,
-              iconNode,
-              openPlus(null, s.id),
-              () => drag && send({ t: 'pageMove', id: drag, parentId: null, teamspaceId: s.id, shared: true, after: null })
-            )}
-            {!sections[`ts-${s.id}`] && pages.map((n) => row(n, 1, new Set()))}
-            {!sections[`ts-${s.id}`] && pages.length === 0 && <p className="side-hint muted" style={{ paddingLeft: '24px' }}>No pages yet</p>}
-          </div>
-        );
-      })}
       {(shared.length > 0 || orphans.length > 0) && (
         <>
           {head('pshared', 'Shared')}
@@ -366,5 +406,15 @@ export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOp
         />
       )}
     </>
+  );
+}
+
+/** A space's icon on a colored square, as in the Figma sidebar. The workspace-wide space shows a building. */
+export function SpaceIcon({ space, size = 22 }: { space: Pick<Teamspace, 'id' | 'icon' | 'kind'>; size?: number }) {
+  const style = { '--sb-hue': String(spaceHue(space.id)), width: size, height: size } as CSSProperties;
+  return (
+    <span className="sb-space-icon" style={style} aria-hidden>
+      {space.kind === 'default' ? <Icon n="building" size={Math.round(size * 0.6)} /> : <span className="sb-space-emoji">{space.icon || '•'}</span>}
+    </span>
   );
 }
