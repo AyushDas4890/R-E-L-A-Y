@@ -22,7 +22,7 @@ const freePort = () => new Promise<number>((resolve) => {
   });
 });
 
-export interface Served { port: number; stop: () => Promise<void>; restart: () => Promise<void> }
+export interface Served { port: number; data: string; stop: () => Promise<void>; restart: () => Promise<void> }
 
 export async function serve(env: Record<string, string> = {}): Promise<Served> {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-test-'));
@@ -46,6 +46,7 @@ export async function serve(env: Record<string, string> = {}): Promise<Served> {
   };
   return {
     port,
+    data,
     stop: async () => {
       await kill();
       fs.rmSync(data, { recursive: true, force: true });

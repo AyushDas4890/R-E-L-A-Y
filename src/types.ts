@@ -66,6 +66,8 @@ export interface Message {
   threadId?: string;
   reactions: Record<string, string[]>;
   edited?: boolean;
+  // When the last edit happened. Messages edited before this was kept have only `edited`.
+  editedAt?: number;
   pinned?: boolean;
   files?: FileAttachment[];
   preview?: LinkPreview;

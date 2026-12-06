@@ -71,6 +71,7 @@ import { callerOf, costOf, createBucket, createLimiter, createTally, isDevUserId
 import { appPolicy, supabaseSources } from './headers.ts';
 import { RENEW_MS, createIce, type Grant } from './ice.ts';
 import { endOf } from '../src/session.ts';
+import { canStillEdit } from '../src/editWindow.ts';
 
 const PORT = Number(process.env.PORT ?? 8787);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -944,6 +945,10 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         const m = db.messages.find((x) => x.id === ev.id);
         const home = m && db.channels[m.channelId];
         if (!m || !home || m.userId !== userId || typeof ev.text !== 'string') return;
+        if (!canStillEdit(m, Date.now())) {
+          send(ws, { t: 'error', message: 'The 15-minute editing window for this message has closed.' });
+          return;
+        }
         if (!mayPost(home, userId)) {
           send(ws, { t: 'error', message: `You can't edit messages in ${home.kind === 'dm' ? 'this conversation' : `#${home.name}`} right now.` });
           return;
@@ -951,6 +956,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         preserve(m);
         m.text = ev.text.slice(0, MAX_TEXT);
         m.edited = true;
+        m.editedAt = Date.now();
         if (m.preview && firstUrl(m.text) !== m.preview.url) delete m.preview;
         const ch = db.channels[m.channelId];
         if (ch) broadcastChannel(ch, { t: 'message', message: m });

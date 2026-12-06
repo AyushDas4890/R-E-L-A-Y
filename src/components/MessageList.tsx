@@ -10,6 +10,23 @@ import { isAdmin } from '../premium.ts';
 import { Avatar } from './Avatar.tsx';
 import { Icon } from './Icon.tsx';
 import { confirmDialog, promptDialog } from '../dialogs.ts';
+import { canStillEdit, editClosesAt, editedTitle } from '../editWindow.ts';
+
+// Re-renders once when the editing window of the viewer's own message closes, so Edit disappears on time.
+function useEditWindow(m: Message, mine: boolean): boolean {
+  const [open, setOpen] = useState(() => mine && canStillEdit(m, Date.now()));
+  useEffect(() => {
+    if (!mine) return;
+    const left = editClosesAt(m) - Date.now();
+    setOpen(left > 0);
+    if (left <= 0) return;
+    const timer = window.setTimeout(() => setOpen(false), Math.min(left, 2 ** 31 - 1));
+    return () => window.clearTimeout(timer);
+  }, [m.ts, mine]);
+  return open;
+}
+
+const fullTime = (ts: number) => new Date(ts).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 export function MessageRow({ m, compact, inThread }: { m: Message; compact: boolean; inThread?: boolean }) {
   const { snap, send, openThread } = useRelayCtx();
@@ -22,6 +39,7 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
   const replies = inThread ? [] : snap.messages.filter((x) => x.threadId === m.id);
   const repliers = [...new Set(replies.map((x) => x.userId))].slice(0, 3);
   const saved = snap.saved.includes(m.id);
+  const editOpen = useEditWindow(m, mine);
 
   if (m.system) {
     return (
@@ -43,20 +61,23 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
             {user?.status.emoji && <span title={user.status.text}>{user.status.emoji}</span>}
             <time>{timeLabel(m.ts)}</time>
             {m.pinned && <span className="badge"><Icon n="pin" size={12} /> pinned</span>}
-            {m.edited && <span className="edited">(edited)</span>}
           </div>
         )}
         {editing ? (
           <div className="edit-box">
-            <textarea value={draft} onChange={(e) => setDraft(e.target.value)} />
+            <textarea value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Edit message" />
+            {/* The draft stays so it can be copied into a new message; only saving is blocked. */}
+            {!editOpen && <p className="edit-closed" role="status">Editing window closed</p>}
             <div>
               <button className="ghost-btn" onClick={() => setEditing(false)}>Cancel</button>
-              <button className="send-btn" onClick={() => { send({ t: 'edit', id: m.id, text: draft }); setEditing(false); }}>Save</button>
+              <button className="send-btn" disabled={!editOpen} onClick={() => { send({ t: 'edit', id: m.id, text: draft }); setEditing(false); }}>Save</button>
             </div>
           </div>
         ) : (
           <div className="text">
             <RichText text={m.text} users={snap.users} groups={snap.groups} />
+            {/* Next to the text rather than in the name row, so grouped (compact) rows show it too. */}
+            {m.edited && <span className="edited" title={editedTitle(m, fullTime)}>(edited)</span>}
           </div>
         )}
         {m.files?.map((f, i) => {
@@ -115,7 +136,7 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
         {!inThread && <button title="Reply in thread" onClick={() => openThread(m.id)}><Icon n="message" /></button>}
         <button title={m.pinned ? 'Unpin' : 'Pin'} onClick={() => send({ t: 'pin', id: m.id })}><Icon n="pin" /></button>
         <button title={saved ? 'Unsave' : 'Save for later'} onClick={() => send({ t: 'save', id: m.id })}><Icon n="star" fill={saved} /></button>
-        {mine && <button title="Edit" onClick={() => { setDraft(m.text); setEditing(true); }}><Icon n="pencil" /></button>}
+        {mine && editOpen && <button title="Edit" onClick={() => { setDraft(m.text); setEditing(true); }}><Icon n="pencil" /></button>}
         {(mine || canModerate) && <button title="Delete" onClick={async () => { if (await confirmDialog({ title: 'Delete message?', message: 'This removes the message for everyone. It cannot be undone.', confirmLabel: 'Delete', danger: true })) send({ t: 'delete', id: m.id }); }}><Icon n="trash" /></button>}
         {!mine && (
           <button
