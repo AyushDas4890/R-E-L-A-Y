@@ -124,7 +124,7 @@ export function RailSpaces({ spaces, onPick, onNew }: { spaces: Teamspace[]; onP
   );
 }
 
-export function SidebarUser({ me, connected, dndActive, rail, onOpen, controls }: { me: User | undefined; connected: boolean; dndActive: boolean; rail: boolean; onOpen: () => void; controls: ReactNode }) {
+export function SidebarUser({ me, customRole, connected, dndActive, rail, onOpen, controls }: { me: User | undefined; customRole?: string; connected: boolean; dndActive: boolean; rail: boolean; onOpen: () => void; controls: ReactNode }) {
   return (
     <div className="sb-user" aria-label="Your account">
       <button type="button" className="sb-user-card" onClick={onOpen} title="Profile & preferences">
@@ -135,7 +135,7 @@ export function SidebarUser({ me, connected, dndActive, rail, onOpen, controls }
         {!rail && (
           <span className="sb-user-text">
             <strong>{me?.name || 'You'}</strong>
-            <small>{roleLine(me?.role)}</small>
+            <small>{roleLine(me?.role, customRole)}</small>
           </span>
         )}
       </button>

@@ -36,6 +36,8 @@ test('a space keeps the same color', () => {
 test('role line and search hint', () => {
   assert.equal(roleLine('admin'), 'Workspace Admin');
   assert.equal(roleLine(undefined), 'Member');
+  assert.equal(roleLine('member', 'Viewer'), 'Viewer');
+  assert.equal(roleLine('owner', 'Viewer'), 'Workspace Owner');
   assert.equal(searchHint('MacIntel'), '⌘K');
   assert.equal(searchHint('Win32'), 'Ctrl K');
 });

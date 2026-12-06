@@ -1,40 +1,49 @@
 import { useEffect, useState } from 'react';
-import type { Role, UserGroup } from '../types.ts';
+import type { UserGroup } from '../types.ts';
+import type { Permission } from '../roles.ts';
+import { roleIdOf } from '../roles.ts';
 import { useRelayCtx } from '../ctx.ts';
 import { channelLabel, timeLabel } from '../format.tsx';
 import { inviteEnds, inviteWorks } from '../premium.ts';
 import { Modal } from './Modals.tsx';
 import { confirmDialog } from '../dialogs.ts';
+import { RolesTab } from './RolesTab.tsx';
 
-type Tab = 'analytics' | 'members' | 'invites' | 'groups' | 'policies' | 'flags' | 'audit';
-const TABS: { id: Tab; label: string }[] = [
-  { id: 'analytics', label: 'Analytics' },
-  { id: 'members', label: 'Members' },
-  { id: 'invites', label: 'Invites' },
-  { id: 'groups', label: 'User groups' },
-  { id: 'policies', label: 'Policies' },
-  { id: 'flags', label: 'Flagged' },
-  { id: 'audit', label: 'Audit log' },
+type Tab = 'analytics' | 'members' | 'roles' | 'invites' | 'groups' | 'policies' | 'flags' | 'audit';
+// Each tab shows to whoever holds one of these permissions; the server refuses the rest anyway.
+const TABS: { id: Tab; label: string; needs: Permission[] }[] = [
+  { id: 'analytics', label: 'Analytics', needs: ['viewAnalytics'] },
+  { id: 'members', label: 'Members', needs: ['manageRoles', 'removeMembers', 'manageWorkspace'] },
+  { id: 'roles', label: 'Roles', needs: ['manageRoles', 'manageWorkspace'] },
+  { id: 'invites', label: 'Invites', needs: ['inviteMembers'] },
+  { id: 'groups', label: 'User groups', needs: ['manageWorkspace'] },
+  { id: 'policies', label: 'Policies', needs: ['manageWorkspace'] },
+  { id: 'flags', label: 'Flagged', needs: ['manageWorkspace'] },
+  { id: 'audit', label: 'Audit log', needs: ['manageWorkspace', 'manageRoles'] },
 ];
 
 export function AdminModal({ onClose }: { onClose: () => void }) {
   const { snap, send } = useRelayCtx();
-  const [tab, setTab] = useState<Tab>('analytics');
+  const mine = new Set(snap.myPermissions);
+  const tabs = TABS.filter((t) => t.needs.some((p) => mine.has(p)));
+  const [picked, setTab] = useState<Tab>(tabs[0]?.id ?? 'members');
+  const tab = tabs.some((t) => t.id === picked) ? picked : tabs[0]?.id;
   const flagCount = snap.admin?.flags.length ?? 0;
   return (
     <Modal title="Admin console" onClose={onClose} wide>
       <div className="tabs">
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
             {t.label}
             {t.id === 'flags' && flagCount > 0 && <b className="tab-count">{flagCount}</b>}
           </button>
         ))}
         <span className="spacer" />
-        <button className="ghost-btn" onClick={() => send({ t: 'export' })}>⬇ Export all data</button>
+        {mine.has('manageWorkspace') && <button className="ghost-btn" onClick={() => send({ t: 'export' })}>⬇ Export all data</button>}
       </div>
       {tab === 'analytics' && <AnalyticsTab />}
       {tab === 'members' && <MembersTab />}
+      {tab === 'roles' && <RolesTab />}
       {tab === 'invites' && <InvitesTab />}
       {tab === 'groups' && <GroupsTab />}
       {tab === 'policies' && <PoliciesTab />}
@@ -85,37 +94,49 @@ function MembersTab() {
   const people = Object.values(snap.users).filter((u) => !u.bot && !u.inactive);
   const removed = snap.admin?.removed ?? [];
   const holds = snap.admin?.legalHolds ?? [];
+  const mine = new Set(snap.myPermissions);
   const iAmOwner = snap.users[snap.me]?.role === 'owner';
+  // Roles you may hand out: never the owner's, and none holding something you can't do yourself.
+  const within = (perms: Permission[]) => iAmOwner || perms.every((p) => mine.has(p));
+  const givable = snap.roles.filter((r) => r.id !== 'owner' && within(r.permissions));
+  const transfer = async (id: string) => {
+    const u = snap.users[id];
+    if (u && await confirmDialog({ title: `Make ${u.name} the owner?`, message: `${u.name} gets every permission in ${snap.workspace.name}, and you become an admin. Only they can give ownership back.`, confirmLabel: 'Transfer ownership', danger: true })) send({ t: 'transferOwnership', userId: id });
+  };
   return (
     <div>
-      <p className="muted small">Guests only see channels they're added to. Only owners can grant admin rights.</p>
-      {people.map((u) => (
-        <div key={u.id} className="member wide">
-          <span className={`dot ${snap.online.includes(u.id) ? 'on' : ''}`} />
-          <span className="grow">{u.name}{u.id === snap.me && ' (you)'}</span>
-          <label className="check small">
-            <input type="checkbox" checked={holds.includes(u.id)} onChange={(e) => send({ t: 'legalHold', userId: u.id, on: e.target.checked })} />
-            Legal hold
-          </label>
-          <select
-            className="fit"
-            value={u.role ?? 'member'}
-            onChange={(e) => send({ t: 'role', userId: u.id, role: e.target.value as Role })}
-          >
-            {iAmOwner && <option value="owner">Owner</option>}
-            {(iAmOwner || u.role === 'admin') && <option value="admin">Admin</option>}
-            {!iAmOwner && u.role === 'owner' && <option value="owner">Owner</option>}
-            <option value="member">Member</option>
-            <option value="guest">Guest</option>
-          </select>
-          {u.id !== snap.me && <button className="ghost-btn danger" onClick={async () => { if (await confirmDialog({ title: `Remove ${u.name}?`, message: `They are signed out of ${snap.workspace.name} at once and can't rejoin, even with an invite, until you restore them.`, confirmLabel: 'Remove', danger: true })) send({ t: 'removeMember', userId: u.id }); }}>Remove</button>}
-        </div>
-      ))}
+      <p className="muted small">Guests only see channels they're added to. You can give the roles whose permissions you hold yourself; ownership moves only through Transfer ownership.</p>
+      {people.map((u) => {
+        const current = roleIdOf(u, snap.roles);
+        const currentRole = snap.roles.find((r) => r.id === current);
+        const mayChange = mine.has('manageRoles') && u.id !== snap.me && u.role !== 'owner' && within(currentRole?.permissions ?? []);
+        return (
+          <div key={u.id} className="member wide">
+            <span className={`dot ${snap.online.includes(u.id) ? 'on' : ''}`} />
+            <span className="grow">{u.name}{u.handle && <small className="muted"> @{u.handle}</small>}{u.id === snap.me && ' (you)'}</span>
+            {mine.has('manageWorkspace') && (
+              <label className="check small">
+                <input type="checkbox" checked={holds.includes(u.id)} onChange={(e) => send({ t: 'legalHold', userId: u.id, on: e.target.checked })} />
+                Legal hold
+              </label>
+            )}
+            {mayChange
+              ? (
+                <select className="fit" aria-label={`Role of ${u.name}`} value={current} onChange={(e) => send({ t: 'assignRole', userId: u.id, roleId: e.target.value })}>
+                  {givable.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                </select>
+              )
+              : <small className="muted">{currentRole?.name ?? 'Member'}</small>}
+            {iAmOwner && u.id !== snap.me && u.role !== 'guest' && <button className="ghost-btn" onClick={() => void transfer(u.id)}>Make owner</button>}
+            {u.id !== snap.me && u.role !== 'owner' && mine.has('removeMembers') && <button className="ghost-btn danger" onClick={async () => { if (await confirmDialog({ title: `Remove ${u.name}?`, message: `They are signed out of ${snap.workspace.name} at once and can't rejoin, even with an invite, until you restore them.`, confirmLabel: 'Remove', danger: true })) send({ t: 'removeMember', userId: u.id }); }}>Remove</button>}
+          </div>
+        );
+      })}
       {removed.length > 0 && <p className="muted small">Removed people</p>}
       {removed.map((id) => (
         <div key={id} className="member wide">
           <span className="grow">{snap.users[id]?.name ?? id}</span>
-          <button className="ghost-btn" onClick={() => send({ t: 'restoreMember', userId: id })}>Allow back in</button>
+          {mine.has('inviteMembers') && <button className="ghost-btn" onClick={() => send({ t: 'restoreMember', userId: id })}>Allow back in</button>}
         </div>
       ))}
       <p className="muted small">{snap.admin?.preservedCount ?? 0} edited or deleted messages preserved under legal hold. They're included in exports.</p>

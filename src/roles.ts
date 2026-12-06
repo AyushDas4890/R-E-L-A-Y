@@ -83,3 +83,19 @@ export function roleAllowed(allowed: string[] | undefined, user: User | undefine
   if (user?.role === 'owner') return true;
   return allowed.includes(roleIdOf(user, roles));
 }
+
+// The colours a role can have: Astryx token colours, stored as hex so the stored value stays readable on its own.
+export const ROLE_COLORS = [
+  { token: 'pink', hex: '#e0577d' },
+  { token: 'purple', hex: '#7c5cff' },
+  { token: 'blue', hex: '#3b9cff' },
+  { token: 'teal', hex: '#1fb5a8' },
+  { token: 'green', hex: '#3fae5a' },
+  { token: 'yellow', hex: '#e2b93b' },
+  { token: 'orange', hex: '#f08a3c' },
+  { token: 'red', hex: '#e5484d' },
+  { token: 'gray', hex: '#8a8f98' },
+] as const;
+export type RoleColor = (typeof ROLE_COLORS)[number]['token'];
+export const tokenColorOf = (hex: string): RoleColor => ROLE_COLORS.find((c) => c.hex === hex.toLowerCase())?.token ?? 'gray';
+export const hexOf = (token: string): string => ROLE_COLORS.find((c) => c.token === token)?.hex ?? '#8a8f98';

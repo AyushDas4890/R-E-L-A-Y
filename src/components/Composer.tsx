@@ -185,8 +185,14 @@ export function Composer({
     }
   };
 
+  // The server refuses files from a role without "Upload files"; say so here instead of losing them on send.
+  const canUpload = snap?.myPermissions.includes('uploadFiles') ?? true;
   const addFiles = async (list: FileList | File[] | null) => {
     if (!list) return;
+    if (!canUpload) {
+      setFileError('Your role in this workspace can’t upload files.');
+      return;
+    }
     setFileError('');
     const accepted: FileAttachment[] = [];
     let total = files.reduce((n, f) => n + f.size, 0);
@@ -273,10 +279,12 @@ export function Composer({
           }}
         />
         <div className="composer-actions">
-          <label className="icon-btn" title="Attach files (up to 5, 4 MB each)" aria-label="Attach files">
-            <Icon n="plus" size={15} />
-            <input type="file" multiple hidden onChange={(e) => { void addFiles(e.target.files); e.target.value = ''; }} />
-          </label>
+          {canUpload && (
+            <label className="icon-btn" title="Attach files (up to 5, 4 MB each)" aria-label="Attach files">
+              <Icon n="plus" size={15} />
+              <input type="file" multiple hidden onChange={(e) => { void addFiles(e.target.files); e.target.value = ''; }} />
+            </label>
+          )}
           <button className="icon-btn" title="Emoji" aria-label="Emoji" aria-expanded={picker} onClick={() => setPicker(!picker)}><Icon n="smile" /></button>
           <button className="icon-btn" title="Mention someone" aria-label="Mention someone" onClick={() => { setText(text + (text && !/\s$/.test(text) ? ' @' : '@')); ref.current?.focus(); }}>@</button>
           {recording ? (
@@ -285,7 +293,7 @@ export function Composer({
               <time aria-label="Recording time">{clipClock(elapsed)}</time>
               <button className="ghost-btn danger" onClick={() => recorderRef.current?.stop()}><Icon n="stop" /> Stop {recording} clip</button>
             </span>
-          ) : (
+          ) : canUpload && (
             <>
               <button className="icon-btn" title="Record audio clip" aria-label="Record audio clip" onClick={() => void startClip('audio')}><Icon n="mic" /></button>
               <button className="icon-btn" title="Record screen clip" aria-label="Record screen clip" onClick={() => void startClip('screen')}><Icon n="video" /></button>

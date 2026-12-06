@@ -46,7 +46,9 @@ import { TeamspaceModal } from './components/pages/TeamspaceModal.tsx';
 import { pushRecent } from './recent.ts';
 import { nextChannel } from './shortcuts.ts';
 import { PageView } from './components/pages/PageView.tsx';
-import { confirmDialog, promptDialog } from './dialogs.ts';
+import { confirmDialog, promptDialog, toast } from './dialogs.ts';
+import { personAction } from './connect.ts';
+import type { Permission } from './roles.ts';
 import { CompanyNav, RailSpaces, SidebarBrand, SidebarSearch, SidebarUser, WorkspaceSwitcher } from './components/Sidebar.tsx';
 import { companyRows, type CompanyRow } from './sidebar.ts';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
@@ -83,7 +85,7 @@ export default function App() {
   const [resetting, setResetting] = useState(false);
   useEffect(() => { setResetting(siteRoute === 'reset'); }, [siteRoute]);
   const session = token ? { token, invite } : null;
-  const { snap, typing, error, authError, analytics, workspaces, atHome, home, lastWorkspace, connected, online, epoch, send, listen, clearError, switchWorkspace, goHome } = useRelay(session);
+  const { snap, typing, error, authError, analytics, workspaces, atHome, home, connections, found, lastWorkspace, connected, online, epoch, send, listen, clearError, switchWorkspace, goHome } = useRelay(session);
   const calls = useHuddleCalls(send, listen, online, snap ? `${snap.workspace.id}:${snap.me}` : '');
   const leave = () => {
     void signOut();
@@ -285,7 +287,7 @@ export default function App() {
     return (
       <>
         {error && <div className="banner error" onClick={clearError}>{error} (click to dismiss)</div>}
-        <HomeScreen name={home.name} items={home.items} mine={workspaces.mine} lastWorkspace={lastWorkspace} send={send} onEnter={switchWorkspace} onSignOut={leave} />
+        <HomeScreen name={home.name} items={home.items} mine={workspaces.mine} lastWorkspace={lastWorkspace} send={send} onEnter={switchWorkspace} onSignOut={leave} connections={connections} found={found} onJoin={setInvite} />
       </>
     );
   }
@@ -373,9 +375,11 @@ export default function App() {
   const openThread = (id: string | null) => setPanel(id ? { kind: 'thread', id } : null);
   const togglePanel = (kind: 'canvas' | 'list' | 'details') => setPanel(panel?.kind === kind ? null : { kind });
 
-  const ctx = { snap, send, typing, openThread, openChannel, analytics, calls, listen, online, epoch };
+  const ctx = { snap, send, typing, openThread, openChannel, analytics, calls, listen, online, epoch, connections };
   const admin = isAdmin(me);
-  const guest = me?.role === 'guest';
+  // What this person's role allows here. The server checks every one; this only hides what it would refuse.
+  const may = (p: Permission) => snap.myPermissions.includes(p);
+  const looksAfter = admin || (['manageWorkspace', 'manageRoles', 'inviteMembers', 'removeMembers', 'viewAnalytics'] as const).some(may);
   const sectioned = new Set(snap.sections.flatMap((sec) => sec.channelIds));
   const addSection = async () => {
     const name = await promptDialog({ title: 'New sidebar section', label: 'Section name', confirmLabel: 'Create' });
@@ -387,7 +391,21 @@ export default function App() {
     if (name?.trim()) send({ t: 'renameWorkspace', name: name.trim() });
   };
 
-  const dmWith = (userId: string) => {
+  // DMs open only between connections (spec 2026-12-teams-connections-roles, section 3): offer to connect first.
+  const dmWith = async (userId: string) => {
+    const next = personAction(connections, snap.me, userId);
+    const name = snap.users[userId]?.name ?? 'this person';
+    if (next.kind === 'requested') return toast(`Your request to ${name} is waiting for an answer.`);
+    if (next.kind === 'blocked') return toast(`You blocked ${name}. Unblock them on Home, under Connections.`);
+    if (next.kind === 'accept') {
+      if (await confirmDialog({ title: `Accept ${name}’s request?`, message: 'You’ll be able to message each other.', confirmLabel: 'Accept' })) send({ t: 'connectAnswer', id: next.requestId, accept: true });
+      return;
+    }
+    if (next.kind === 'connect') {
+      if (await confirmDialog({ title: `Connect with ${name}?`, message: 'Direct messages open once they accept your request.', confirmLabel: 'Send request' })) send({ t: 'connect', userId });
+      return;
+    }
+    if (!may('dmMembers') && userId !== snap.me && userId !== 'relaybot') return toast('Your role in this workspace can’t send direct messages.', 'error');
     const existing = dms.find((d) => d.members.includes(userId) && d.members.length === (userId === snap.me ? 1 : 2));
     if (existing) openChannel(existing.id);
     else {
@@ -475,7 +493,7 @@ export default function App() {
   let dmUnread = 0;
   for (const c of dms) if (levels.levelOf(c.id) !== 'mute') dmUnread += unread[c.id]?.count ?? 0;
   const company = companyRows({
-    admin,
+    admin: may('viewAnalytics'),
     updates: totalUnread + snap.inbox.filter((i) => !i.read).length,
     directMessages: dmUnread,
     liveHuddles: snap.huddles.length,
@@ -492,14 +510,14 @@ export default function App() {
     <>
       <div className="menu-head"><WorkspaceTile ws={snap.workspace} size={36} /><div><strong>{snap.workspace.name}</strong><small className="muted">{snap.settings.inviteOnly ? 'Invite-only' : 'Open to anyone who signs in'}</small></div></div>
       <button role="menuitem" onClick={() => { setModal('invite'); setMenu(null); }}>Invite people to {snap.workspace.name}</button>
-      {!guest && <button role="menuitem" onClick={() => { setModal('new'); setMenu(null); }}>Create a channel</button>}
+      {may('manageChannels') && <button role="menuitem" onClick={() => { setModal('new'); setMenu(null); }}>Create a channel</button>}
       <button role="menuitem" onClick={() => { setModal('scheduled'); setMenu(null); }}>Scheduled messages{snap.scheduled.length ? ` (${snap.scheduled.length})` : ''}</button>
       <button role="menuitem" onClick={() => { addSection(); setMenu(null); }}>New sidebar section</button>
       <button role="menuitem" onClick={() => { setModal('profile'); setMenu(null); }}>Preferences</button>
       <button role="menuitem" onClick={() => { setModal('plan'); setMenu(null); }}>Plan</button>
       <button role="menuitem" onClick={() => { window.open(landingUrl('/help'), '_blank', 'noopener'); setMenu(null); }}>Help center</button>
-      {admin && <button role="menuitem" onClick={() => { setModal('admin'); setMenu(null); }}>Admin console</button>}
-      {admin && <button role="menuitem" onClick={() => { renameWorkspace(); setMenu(null); }}>Rename workspace</button>}
+      {looksAfter && <button role="menuitem" onClick={() => { setModal('admin'); setMenu(null); }}>Admin console</button>}
+      {may('manageWorkspace') && <button role="menuitem" onClick={() => { renameWorkspace(); setMenu(null); }}>Rename workspace</button>}
       <button role="menuitem" onClick={() => { goHome(); setMenu(null); }}>Back to Home</button>
       <button role="menuitem" className="danger" onClick={async () => { setMenu(null); if (await confirmDialog({ title: `Leave ${snap.workspace.name}?`, message: 'You can rejoin later if it is open or you have an invite.', confirmLabel: 'Leave', danger: true })) send({ t: 'leaveWorkspace' }); }}>Leave workspace</button>
       <button role="menuitem" className="danger" onClick={async () => { setMenu(null); if (await confirmDialog({ title: `Delete your account in ${snap.workspace.name}?`, message: 'Your messages stay but show "Deleted user", and your saved items, reminders and settings here are erased. This cannot be undone.', confirmLabel: 'Delete account', danger: true })) send({ t: 'deleteMyAccount' }); }}>Delete my account</button>
@@ -589,14 +607,14 @@ export default function App() {
                 {!collapsed[sec.id] && sec.channelIds.length === 0 && <p className="muted small side-hint">Drag channels onto this section's name, or move them from a channel's details.</p>}
               </div>
             ))}
-            {section('channels', 'Channels', !guest ? <button title="New channel" aria-label="New channel" onClick={() => setModal('new')}>+</button> : undefined)}
+            {section('channels', 'Channels', may('manageChannels') ? <button title="New channel" aria-label="New channel" onClick={() => setModal('new')}>+</button> : undefined)}
             {!collapsed.channels && joined.filter((c) => !sectioned.has(c.id) && !starredIds.has(c.id)).map((c) => sidebarItem(c, 'channels'))}
             {!collapsed.channels && (
               <div className="menu-anchor">
                 <button className="side-item add" onClick={() => toggleMenu('addChannel')}><span className="hash"><Icon n="plus" size={13} /></span><span className="label">Add channels</span></button>
                 {menu === 'addChannel' && (
                   <div className="menu inline" role="menu">
-                    {!guest && <button role="menuitem" onClick={() => { setModal('new'); setMenu(null); }}>Create a new channel</button>}
+                    {may('manageChannels') && <button role="menuitem" onClick={() => { setModal('new'); setMenu(null); }}>Create a new channel</button>}
                     <button role="menuitem" onClick={() => { setShowBrowse((b) => !b); setMenu(null); }}>{showBrowse ? 'Hide' : 'Browse'} channels{browse.length ? ` (${browse.length})` : ''}</button>
                   </div>
                 )}
@@ -623,7 +641,7 @@ export default function App() {
             </>} />
             )}
           </div>
-          <SidebarUser me={me} connected={connected} dndActive={dnd.active} rail={rail} onOpen={() => setModal('profile')} controls={<>
+          <SidebarUser me={me} customRole={snap.roles.find((r) => !r.builtIn && r.id === me?.customRole)?.name} connected={connected} dndActive={dnd.active} rail={rail} onOpen={() => setModal('profile')} controls={<>
               <button
                 className={`discord-ctrl-btn ${micMuted ? 'muted' : ''}`}
                 title={micMuted ? 'Unmute microphone' : 'Mute microphone'}
@@ -840,7 +858,7 @@ export default function App() {
       {modal === 'shortcuts' && <ShortcutsModal onClose={() => setModal(null)} />}
       {modal === 'plan' && <PlanModal onClose={() => setModal(null)} />}
       {modal === 'scheduled' && <ScheduledModal onClose={() => setModal(null)} />}
-      {modal === 'admin' && admin && <AdminModal onClose={() => setModal(null)} />}
+      {modal === 'admin' && looksAfter && <AdminModal onClose={() => setModal(null)} />}
       {modal === 'invite' && <InviteModal snap={snap} send={send} onClose={() => setModal(null)} />}
       <TermsGate />
       {typeof modal === 'object' && modal && 'schedule' in modal && ch && (

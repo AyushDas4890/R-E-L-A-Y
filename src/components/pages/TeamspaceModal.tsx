@@ -5,6 +5,7 @@ import type { Teamspace } from '../../types.ts';
 import { isAdmin } from '../../premium.ts';
 import { Modal } from '../db/DbSettings.tsx';
 import { confirmDialog } from '../../dialogs.ts';
+import { RoleLimit } from '../RolesTab.tsx';
 
 const KINDS: [Teamspace['kind'], string, string][] = [
   ['open', 'Open', 'Anyone in the workspace can see it and join. Non-members can read its pages.'],
@@ -67,6 +68,7 @@ export function TeamspaceModal({ onClose }: { onClose: () => void }) {
                     <label className="db-field">Name<input defaultValue={space.name} onBlur={(e) => e.target.value.trim() && e.target.value !== space.name && send({ t: 'teamspace', op: 'update', id: space.id, name: e.target.value })} /></label>
                     <label className="db-field">Description<input defaultValue={space.description} onBlur={(e) => e.target.value !== space.description && send({ t: 'teamspace', op: 'update', id: space.id, description: e.target.value })} /></label>
                     <label className="db-field">Who can find it<select value={space.kind} onChange={(e) => send({ t: 'teamspace', op: 'update', id: space.id, kind: e.target.value as Teamspace['kind'] })}>{KINDS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+                    {snap.myPermissions.includes('manageWorkspace') && <RoleLimit what="space" value={space.roles} onChange={(roles) => send({ t: 'teamspace', op: 'update', id: space.id, roles })} />}
                   </div>
                 )}
                 <p className="db-group-label">Members</p>

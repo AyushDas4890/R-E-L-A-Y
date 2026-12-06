@@ -59,7 +59,8 @@ export function spaceHue(id: string): number {
 
 const ROLE_LINE: Record<Role, string> = { owner: 'Workspace Owner', admin: 'Workspace Admin', member: 'Member', guest: 'Guest' };
 
-export const roleLine = (role: Role | undefined): string => ROLE_LINE[role ?? 'member'];
+// A custom role (src/roles.ts) names itself; otherwise the base role does.
+export const roleLine = (role: Role | undefined, customName?: string): string => (role !== 'owner' && customName) || ROLE_LINE[role ?? 'member'];
 
 /** The search hint: ⌘K on Apple keyboards, Ctrl K elsewhere. */
 export const searchHint = (platform: string): string => (/mac|iphone|ipad|ipod/i.test(platform) ? '⌘K' : 'Ctrl K');

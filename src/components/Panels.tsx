@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useRelayCtx } from '../ctx.ts';
 import { renderCanvas } from '../format.tsx';
 import { isAdmin } from '../premium.ts';
+import { RoleLimit } from './RolesTab.tsx';
 import { Composer } from './Composer.tsx';
 import { MessageList, MessageRow } from './MessageList.tsx';
 import { Icon } from './Icon.tsx';
@@ -121,6 +122,7 @@ export function DetailsPanel({ channelId, onClose }: { channelId: string; onClos
             </select>
           </>
         )}
+        {ch.kind !== 'dm' && snap.myPermissions.includes('manageWorkspace') && <RoleLimit what="channel" value={ch.roles} onChange={(roles) => send({ t: 'channelRoles', channelId, roles })} />}
         <h4>Members ({ch.members.length})</h4>
         {ch.members.map((id) => (
           <div key={id} className="member">

@@ -6,7 +6,8 @@ import { dropWorkspaceLink, readWorkspaceLink, subjectOf } from './session.ts';
 import { TAB, outbox } from './outbox.ts';
 import { forgetUnsent, sendParked } from './unsent.ts';
 import { pictures } from './pictures.ts';
-import type { Analytics, ClientEvent, HomeItem, ServerEvent, Snapshot, WorkspaceSummary } from './types.ts';
+import type { Analytics, ClientEvent, ConnectionsState, HomeItem, PersonHit, ServerEvent, Snapshot, WorkspaceSummary } from './types.ts';
+import { toast } from './dialogs.ts';
 
 interface State {
   snap: Snapshot | null;
@@ -20,9 +21,12 @@ interface State {
   home: { items: HomeItem[]; name: string };
   // Goes up when the same workspace is loaded again (after a dropped connection), so open pages reload too.
   epoch: number;
+  // Connections are the person's own, across workspaces, so they live beside the snapshot, not in it.
+  connections: ConnectionsState | null;
+  found: { q: string; people: PersonHit[] } | null;
 }
 
-const EMPTY: State = { snap: null, typing: {}, error: null, authError: null, analytics: null, workspaces: { mine: [], discover: [] }, atHome: false, home: { items: [], name: '' }, epoch: 0 };
+const EMPTY: State = { snap: null, typing: {}, error: null, authError: null, analytics: null, workspaces: { mine: [], discover: [] }, atHome: false, home: { items: [], name: '' }, epoch: 0, connections: null, found: null };
 
 type Action = { ev: ServerEvent } | { clearError: true } | { expireTyping: number } | { atHome: boolean } | { forget: true } | { notSent: true };
 
@@ -44,13 +48,15 @@ function reduce(state: State, action: Action): State {
   const ev = action.ev;
   // An older server sends no `history`: then the snapshot already holds everything.
   if (ev.t === 'home') return { ...state, home: { items: ev.items, name: ev.name } };
-  if (ev.t === 'init') return { ...state, atHome: false, epoch: state.snap?.workspace.id === ev.snapshot.workspace.id ? state.epoch + 1 : state.epoch, snap: { ...ev.snapshot, history: ev.snapshot.history ?? {}, pages: ev.snapshot.pages ?? [], pageFavorites: ev.snapshot.pageFavorites ?? [], teamspaces: ev.snapshot.teamspaces ?? [], inbox: ev.snapshot.inbox ?? [] }, authError: null };
+  if (ev.t === 'init') return { ...state, atHome: false, epoch: state.snap?.workspace.id === ev.snapshot.workspace.id ? state.epoch + 1 : state.epoch, snap: { ...ev.snapshot, history: ev.snapshot.history ?? {}, pages: ev.snapshot.pages ?? [], pageFavorites: ev.snapshot.pageFavorites ?? [], teamspaces: ev.snapshot.teamspaces ?? [], inbox: ev.snapshot.inbox ?? [], roles: ev.snapshot.roles ?? [], myPermissions: ev.snapshot.myPermissions ?? [] }, authError: null };
   // Auth/invite rejections block the session, so they are kept apart from transient errors.
   // Leaving a workspace lands on Home. The message is shown as a notice there.
   if (ev.t === 'error' && ev.code === 'left') return { ...state, atHome: true, snap: null, authError: null, error: ev.message };
   if (ev.t === 'error') return ev.code ? { ...state, authError: { message: ev.message, code: ev.code } } : { ...state, error: ev.message };
   if (ev.t === 'analytics') return { ...state, analytics: ev.data };
   if (ev.t === 'workspaces') return { ...state, workspaces: { mine: ev.mine, discover: ev.discover } };
+  if (ev.t === 'connections') return { ...state, connections: ev.state };
+  if (ev.t === 'peopleResults') return { ...state, found: { q: ev.q, people: ev.people } };
   const snap = state.snap;
   if (!snap) return state;
   switch (ev.t) {
@@ -110,6 +116,8 @@ function reduce(state: State, action: Action): State {
     }
     case 'admin':
       return { ...state, snap: { ...snap, admin: ev.admin } };
+    case 'roles':
+      return { ...state, snap: { ...snap, roles: ev.roles, myPermissions: ev.myPermissions } };
     case 'pageNodes': {
       const byId = new Map(snap.pages.map((n) => [n.id, n]));
       for (const id of ev.gone) byId.delete(id);
@@ -239,7 +247,8 @@ export function useRelay(session: Session | null) {
   // link still wins, because the server checks the invite before this. lastWorkspace only marks the
   // "last used" tile on the home screen.
   const lastWorkspace = useRef(readWorkspace());
-  const target = useRef<string | undefined>(readWorkspaceLink(sessionStorage) ?? 'hq');
+  // No workspace named: the server picks the person's first one, or says they have none and they start on Home.
+  const target = useRef<string | undefined>(readWorkspaceLink(sessionStorage));
   // The workspace this tab is in, as the server last said.
   const place = useRef<string | null>(null);
   // Since when this tab has known that its links to files are getting old. They work for nearly 6 hours more.
@@ -297,7 +306,14 @@ export function useRelay(session: Session | null) {
         else if (ev.t === 'imageKey') {
           if (pictures.setKey(ev.key)) agingSince.current ||= Date.now();
         }
-        else if (ev.t === 'error' && ev.code === 'left') {
+        else if (ev.t === 'connectionNews') {
+          toast(ev.kind === 'request' ? `${ev.person.name} (@${ev.person.handle}) wants to connect. See Connections on Home.` : `${ev.person.name} accepted your request. You can message each other now.`);
+        } else if (ev.t === 'error' && ev.code === 'no-workspace') {
+          // Not in any workspace (yet): Home, where they can start a company workspace or join one.
+          target.current = 'home';
+          dispatch({ atHome: true });
+          authenticate(ws);
+        } else if (ev.t === 'error' && ev.code === 'left') {
           // This person left the workspace they were in: forget it, so a reconnect opens Home, not that workspace.
           target.current = 'home';
           dispatch({ ev });
@@ -413,7 +429,7 @@ export function useRelay(session: Session | null) {
     if (wsRef.current) authenticate(wsRef.current);
   }, []);
 
-  return { snap: state.snap, typing: state.typing, error: state.error, authError: state.authError, analytics: state.analytics, workspaces: state.workspaces, atHome: state.atHome, home: state.home, lastWorkspace: lastWorkspace.current, connected, online, epoch: state.epoch, send, listen, clearError, switchWorkspace, goHome };
+  return { snap: state.snap, typing: state.typing, error: state.error, authError: state.authError, analytics: state.analytics, workspaces: state.workspaces, atHome: state.atHome, home: state.home, connections: state.connections, found: state.found, lastWorkspace: lastWorkspace.current, connected, online, epoch: state.epoch, send, listen, clearError, switchWorkspace, goHome };
 }
 
 // Read state lives on the server, so it follows the person to every device. The server stamps the

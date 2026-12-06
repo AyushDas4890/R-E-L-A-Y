@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
+import { ACTION_LABEL, personAction } from '../connect.ts';
 import type { Message } from '../types.ts';
 import { useRelayCtx } from '../ctx.ts';
 import { channelLabel, RichText, timeLabel } from '../format.tsx';
@@ -122,7 +123,7 @@ export function DmsView({ onNew }: { onNew: () => void }) {
 
 // People directory: everyone in the workspace, searchable, one click to DM.
 export function DirectoryView({ onMessage }: { onMessage: (userId: string) => void }) {
-  const { snap } = useRelayCtx();
+  const { snap, connections } = useRelayCtx();
   const [q, setQ] = useState('');
   const people = Object.values(snap.users)
     .filter((u) => !u.bot && !u.inactive && (u.name + ' ' + u.title).toLowerCase().includes(q.toLowerCase()))
@@ -141,7 +142,12 @@ export function DirectoryView({ onMessage }: { onMessage: (userId: string) => vo
               <strong>{u.name}{u.id === snap.me ? ' (you)' : ''}</strong>
               <small className="muted">{u.title || (u.role && u.role !== 'member' ? u.role : 'Member')}</small>
               {u.status.text && <small>{u.status.emoji} {u.status.text}</small>}
-              {u.id !== snap.me && <button className="ghost-btn" onClick={() => onMessage(u.id)}>Message</button>}
+              {u.handle && <small className="muted">@{u.handle}</small>}
+              {u.id !== snap.me && (() => {
+                // Colleagues are DMed once connected; until then the button asks to connect (src/connect.ts).
+                const next = personAction(connections, snap.me, u.id);
+                return <button className="ghost-btn" disabled={next.kind === 'requested'} onClick={() => onMessage(u.id)}>{ACTION_LABEL[next.kind]}</button>;
+              })()}
             </div>
           ))}
         </div>

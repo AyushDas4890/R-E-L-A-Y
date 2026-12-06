@@ -304,8 +304,10 @@ export interface ConnectionsState {
   incoming: ConnectionRequest[];
   outgoing: ConnectionRequest[];
   blocked: PersonHit[];
-  me: { id: string; handle: string; onboarded: number };
+  // `steps`: the Home checklist for someone new, until they finish or dismiss it (onboarded is then set).
+  me: { id: string; handle: string; onboarded: number; steps?: OnboardingSteps };
 }
+export interface OnboardingSteps { workspace: boolean; profile: boolean; connection: boolean; space: boolean; message: boolean }
 
 // A change to a database, as the people who have it open receive it. Every list holds whole items
 // that changed (or the ids that went); the receiver merges them into its copy.

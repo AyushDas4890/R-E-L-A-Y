@@ -24,7 +24,7 @@ import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Banner } from '@astryxdesign/core/Banner';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
-import type { ClientEvent, HomeItem, HomeKind, HomeTask, WorkspaceSummary } from '../types.ts';
+import type { ClientEvent, ConnectionsState, HomeItem, HomeKind, HomeTask, PersonHit, WorkspaceSummary } from '../types.ts';
 import { progress } from '../home.ts';
 import { LogoMark } from './LogoIntro.tsx';
 import { WorkspaceTile } from './Workspaces.tsx';
@@ -33,6 +33,8 @@ import { carriesFiles, carriesTextOrLink, classifyDrop, isTextFile, moveBefore, 
 import '../home.css';
 import '../dnd.css';
 import { confirmDialog } from '../dialogs.ts';
+import { Connections } from './Connections.tsx';
+import { GetStarted } from './GetStarted.tsx';
 
 interface Props {
   name: string;
@@ -42,6 +44,10 @@ interface Props {
   send: (ev: ClientEvent) => void;
   onEnter: (id: string) => void;
   onSignOut: () => void;
+  connections: ConnectionsState | null;
+  found: { q: string; people: PersonHit[] } | null;
+  // Reconnects with this invite code; the server checks it before anything else.
+  onJoin: (code: string) => void;
 }
 
 const greeting = (d: Date) => (d.getHours() < 12 ? 'Good morning' : d.getHours() < 18 ? 'Good afternoon' : 'Good evening');
@@ -119,7 +125,9 @@ function HomeCard({ item, send, order }: { item: HomeItem; send: Props['send']; 
   );
 }
 
-export function HomeScreen({ name, items, mine, lastWorkspace, send, onEnter, onSignOut }: Props) {
+export function HomeScreen({ name, items, mine, lastWorkspace, send, onEnter, onSignOut, connections, found, onJoin }: Props) {
+  const [page, setPage] = useState<'home' | 'connections'>('home');
+  const waiting = connections?.incoming.length ?? 0;
   const now = new Date();
   const add = (kind: HomeKind) => send({ t: 'homeAdd', kind });
   const narrow = useMediaQuery('(max-width: 760px)');
@@ -180,7 +188,9 @@ export function HomeScreen({ name, items, mine, lastWorkspace, send, onEnter, on
         <Text weight="bold">Relay</Text>
       </HStack>
       <List density="compact" edge="flush">
-        <ListItem label="Home" startContent={<Icon n="home" />} isSelected />
+        <ListItem label="Home" startContent={<Icon n="home" />} isSelected={page === 'home'} onClick={() => setPage('home')} />
+        <ListItem label="Connections" startContent={<Icon n="users" />} isSelected={page === 'connections'} onClick={() => setPage('connections')}
+          endContent={waiting ? <Text type="supporting">{waiting} waiting</Text> : undefined} />
       </List>
       <List density="compact" edge="flush" header={<Text type="supporting">Workspaces{mine.length > 1 && ' · drag or Alt+arrows to reorder'}</Text>}>
         {sorted.map((w) => (
@@ -199,7 +209,7 @@ export function HomeScreen({ name, items, mine, lastWorkspace, send, onEnter, on
           />
         ))}
       </List>
-      {mine.length === 0 && <EmptyState isCompact headingLevel={2} title="No workspaces yet" description="When someone invites you, the workspace shows up here." />}
+      {mine.length === 0 && <Text type="supporting">No workspaces yet.</Text>}
       <HStack>
         <Button variant="ghost" label="Sign out" icon={<Icon n="logout" />} onClick={onSignOut} />
       </HStack>
@@ -212,7 +222,7 @@ export function HomeScreen({ name, items, mine, lastWorkspace, send, onEnter, on
       header={narrow ? <LayoutHeader hasDivider role="navigation" label="Workspaces">{workspaces}</LayoutHeader> : undefined}
       start={narrow ? undefined : <LayoutPanel hasDivider width={264} role="navigation" label="Workspaces">{workspaces}</LayoutPanel>}
       content={
-        <LayoutContent
+        page === 'connections' ? <LayoutContent label="Connections"><Connections state={connections} found={found} send={send} /></LayoutContent> : <LayoutContent
           label="Home"
           className={`hs-stage ${dropping ? 'dropping' : ''}`}
           onDragOver={(e) => { if (wanted(e) && !inField(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; if (!dropping) setDropping(true); } }}
@@ -230,6 +240,7 @@ export function HomeScreen({ name, items, mine, lastWorkspace, send, onEnter, on
               <Heading level={1}>{first ? `${greeting(now)}, ${first}` : 'Home'}</Heading>
               <Text type="supporting" as="p">{now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })} · {narrow ? 'Pick a workspace above' : 'Pick a workspace on the left'}, or keep things here. Only you can see this page.</Text>
             </VStack>
+            <GetStarted state={connections} hasWorkspace={mine.length > 0} onJoin={onJoin} onConnections={() => setPage('connections')} send={send} />
             <VStack gap={3}>
               <HStack gap={2} wrap="wrap" role="group" aria-label="Add to Home">
                 <Button label="Note" icon={<Icon n="pencil" />} onClick={() => add('note')} />

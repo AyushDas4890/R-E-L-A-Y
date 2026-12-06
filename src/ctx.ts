@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react';
 import type { HuddleCalls } from './huddle-call.ts';
-import type { Analytics, ClientEvent, ServerEvent, Snapshot } from './types.ts';
+import type { Analytics, ClientEvent, ConnectionsState, ServerEvent, Snapshot } from './types.ts';
 
 export interface RelayCtx {
   snap: Snapshot;
@@ -14,6 +14,8 @@ export interface RelayCtx {
   online: boolean;
   // Goes up when the workspace was loaded again after a dropped connection.
   epoch: number;
+  // The person's connections, across workspaces: who they may DM (server/connections.ts).
+  connections: ConnectionsState | null;
   // Events for the open page (see PAGE_DOC_EVENTS in store.ts).
   listen: (fn: (ev: ServerEvent) => void) => () => void;
 }

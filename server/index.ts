@@ -9,6 +9,7 @@ import type {
   AuditEntry,
   Channel,
   ClientEvent,
+  ConnectionsState,
   Flag,
   HomeItem,
   HuddleState,
@@ -65,6 +66,7 @@ import { applyListPatch, assignVerdict, can, isBuiltInRole, mergeWorkflows, remo
 import { cleanPermissions, cleanRoles, permissionsOf, roleAllowed, roleIdOf, type Permission, type RoleDef } from '../src/roles.ts';
 import { answer, cleanPeople, connectExistingDMs, connectionsFor, emptyPeople, hitOf, mayDM, remove as removeConnection, request as requestConnection, search as searchPeople, setBlock, withdraw, type PeopleDoc } from './connections.ts';
 import { handleProblem, normalizeHandle, suggestHandle } from './handles.ts';
+import { factsFor, onboardingSteps } from './onboarding.ts';
 import { cleanPrefs, mergeImport, visiblePrefs, withDnd, withEmail, withLevel, withRead } from './prefs.ts';
 import { createPageRuntime } from './pageRuntime.ts';
 import { NOT_FOUND_HTML, publishHeaders, renderPublished } from './publish.ts';
@@ -1842,7 +1844,10 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       .filter(([a, b]) => ![a, b].some((u) => u === BOT_ID || u === DELETED_ID || !db.users[u] || db.users[u].bot));
   }
 
-  return { id, db, join, handle, leave, summary, flush, stop, isPublished, renderPublic, setHandle, closeDoors, dmPairs, isMember: (userId: string) => !!db.users[userId] && !db.users[userId].inactive, hasInvite: (code?: string) => validateInvite(code, db.invites) };
+  // This workspace's part of someone's Home checklist (server/onboarding.ts).
+  const onboardingFacts = (userId: string) => factsFor(userId, db, pages.teamspacesFor(userId).filter((s) => s.kind !== 'default'));
+
+  return { id, db, join, handle, leave, summary, flush, stop, isPublished, renderPublic, setHandle, closeDoors, onboardingFacts, dmPairs, isMember: (userId: string) => !!db.users[userId] && !db.users[userId].inactive, hasInvite: (code?: string) => validateInvite(code, db.invites) };
 }
 
 const mime: Record<string, string> = {
@@ -2166,7 +2171,13 @@ function pickWorkspace(userId: string, wanted?: string, invite?: string): Runtim
 function toPerson(userId: string, ev: ServerEvent): void {
   for (const [sock, c] of conns) if (c.identity?.userId === userId) send(sock, ev);
 }
-const pushConnections = (userId: string) => toPerson(userId, { t: 'connections', state: connectionsFor(people, userId) });
+// The Connections page's data, plus the Home checklist until the person is onboarded.
+function connectionsState(userId: string): ConnectionsState {
+  const state = connectionsFor(people, userId);
+  if (!state.me.onboarded) state.me.steps = onboardingSteps([...runtimes.values()].map((rt) => rt.onboardingFacts(userId)), state.connected.length + state.outgoing.length > 0);
+  return state;
+}
+const pushConnections = (userId: string) => toPerson(userId, { t: 'connections', state: connectionsState(userId) });
 // A request or an acceptance: a toast in every open tab, or one email when they have none open.
 function tellConnection(to: string, from: string, kind: 'request' | 'accepted'): void {
   const sender = people.profiles[from];
@@ -2293,7 +2304,7 @@ async function route(ws: WebSocket, ev: ClientEvent): Promise<void> {
     conn.onSignIn?.();
     conn.identity = identity;
     touchProfile(identity.userId, identity.name, identity.email, identity.avatarUrl);
-    send(ws, { t: 'connections', state: connectionsFor(people, identity.userId) });
+    send(ws, { t: 'connections', state: connectionsState(identity.userId) });
     giveImageKey(ws, conn);
     conn.until = checked!.until;
     conn.token = ev.token as string;
