@@ -2,7 +2,7 @@
 // Shift+F10 on their tile. Someone else: your own volume for them (0-200%, this device only), Mute for me,
 // View profile, Message, Copy user ID, and for moderators Mute for everyone and Disconnect. Yourself:
 // Mute, Deafen, Camera, Share screen and the input and output devices.
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useRelayCtx } from '../ctx.ts';
 import { toast } from '../dialogs.ts';
 import { useCallSwitches, useCallView } from '../huddle-call.ts';
@@ -14,15 +14,31 @@ import { Modal } from './Modals.tsx';
 
 export interface MenuAt { userId: string; x: number; y: number }
 
-/** Props for a tile: opens the menu on right-click, the ContextMenu key and Shift+F10. */
+// One long-press at a time, so a single timer is enough.
+let pressTimer: ReturnType<typeof setTimeout> | undefined;
+const LONG_PRESS_MS = 500;
+
+/** Props for a tile: opens the menu on right-click, the ContextMenu key, Shift+F10 and a touch long-press. */
 export function menuTriggers(userId: string, open: (at: MenuAt) => void) {
+  const cancelPress = () => clearTimeout(pressTimer);
   return {
     tabIndex: 0,
     'aria-haspopup': 'menu' as const,
     onContextMenu: (e: ReactMouseEvent) => {
       e.preventDefault();
+      cancelPress();
       open({ userId, x: e.clientX, y: e.clientY });
     },
+    // iOS Safari fires no contextmenu on a long-press, so touch gets its own timer.
+    onPointerDown: (e: ReactPointerEvent) => {
+      if (e.pointerType !== 'touch') return;
+      const { clientX: x, clientY: y } = e;
+      cancelPress();
+      pressTimer = setTimeout(() => open({ userId, x, y }), LONG_PRESS_MS);
+    },
+    onPointerUp: cancelPress,
+    onPointerMove: cancelPress,
+    onPointerCancel: cancelPress,
     onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => {
       if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
         e.preventDefault();
@@ -54,14 +70,25 @@ export function HuddleMenu({ at, channelId, onClose }: { at: MenuAt; channelId: 
     setPos({ left: Math.max(8, Math.min(at.x, window.innerWidth - r.width - 8)), top: Math.max(8, Math.min(at.y, window.innerHeight - r.height - 8)) });
     el.querySelector<HTMLElement>('input, button')?.focus();
   }, [at.x, at.y, devices]);
+  // The tile re-renders with every audio level, handing over a new onClose each time, so the listeners
+  // read it from a ref instead of being re-added (which also kept restarting the click-away grace period).
+  const close = useRef(onClose);
+  useLayoutEffect(() => { close.current = onClose; });
   useEffect(() => {
-    const away = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) onClose(); };
+    // The release of the touch that opened the menu must not count as a click away.
+    const openedAt = Date.now();
+    const away = (e: MouseEvent) => { if (Date.now() - openedAt > 400 && !ref.current?.contains(e.target as Node)) close.current(); };
+    // On window, because a touch release can leave focus on the tile rather than in the menu.
+    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close.current(); } };
     window.addEventListener('mousedown', away);
-    return () => window.removeEventListener('mousedown', away);
-  }, [onClose]);
+    window.addEventListener('keydown', escape, true);
+    return () => {
+      window.removeEventListener('mousedown', away);
+      window.removeEventListener('keydown', escape, true);
+    };
+  }, []);
 
   const onKey = (e: ReactKeyboardEvent) => {
-    if (e.key === 'Escape') { e.stopPropagation(); onClose(); return; }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     const items = [...(ref.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
     if (!items.length) return;
