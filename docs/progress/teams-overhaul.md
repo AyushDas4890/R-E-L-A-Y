@@ -445,7 +445,10 @@ Audit items left undone, with the reason:
 The audit items left after round 1 that need no owner decision, no data-format change, no new package and no
 env var. Same routine: each step is tested, pushed to the branch and fast-forwarded to `main`.
 
-- [ ] 1. D5: people with the same name are told apart in the DM list (handle, initials).
+- [x] 1. D5: people with the same name are told apart. When someone else has the same name, their @handle
+      follows it in DM names (sidebar, DM list, channel head, search), the sidebar's people rows, the "Connect
+      with …?" prompt and @-mention suggestions; mention suggestions also match handles. Checked with two
+      "Sam Space" accounts in one workspace. Connections and the People directory already showed handles.
 - [ ] 2. Calendar keyboard support (C7): arrows between days, Enter, N to create, Alt+arrow moves an event.
 - [ ] 3. On a phone, the tab bar hides while scrolling down the messages (S5).
 - [ ] 4. A "Compact frame" preference, on by default on short windows (S3).

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Channel, User, UserGroup } from './types.ts';
+import { personLabel } from './sidebar.ts';
 
 export const EMOJI = ['👍', '❤️', '😂', '🎉', '🙏', '👀', '🔥', '✅', '🚀', '😮', '😢', '💯'];
 
@@ -34,7 +35,7 @@ export function initials(name: string): string {
 export function channelLabel(ch: Channel, users: Record<string, User>, me: string): string {
   if (ch.kind !== 'dm') return ch.name;
   const other = ch.members.find((m) => m !== me) ?? me;
-  return users[other]?.name ?? 'Unknown';
+  return personLabel(users[other], users);
 }
 
 const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(_[^_\n]+_)|(~[^~\n]+~)|(<@[\w-]+>)|(<!g:[\w-]+>)|(https?:\/\/[^\s<]+)|(#[a-z0-9_-]+)/gi;

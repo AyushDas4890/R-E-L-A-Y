@@ -77,3 +77,14 @@ export function pageLabel(page: { title: string; editedAt: number }, locale?: st
   const today = at.toDateString() === new Date(now).toDateString();
   return `Untitled · ${today ? at.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) : at.toLocaleDateString(locale, { day: 'numeric', month: 'short' })}`;
 }
+
+type Named = { id: string; name: string; handle?: string; bot?: boolean };
+
+// A person's name in lists. When someone else (bots aside) has the same name, their @handle follows it, so
+// two people called Mohit can be told apart (UI audit D5). A name nobody shares stays bare.
+export function personLabel(user: Named | undefined, users: Record<string, Named>): string {
+  if (!user) return 'Unknown';
+  const key = user.name.trim().toLowerCase();
+  const shared = Object.values(users).some((u) => u.id !== user.id && !u.bot && u.name.trim().toLowerCase() === key);
+  return shared && user.handle ? `${user.name} (@${user.handle})` : user.name;
+}

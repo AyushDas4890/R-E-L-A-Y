@@ -7,6 +7,7 @@ import { Icon } from './Icon.tsx';
 import { useFileDrop } from '../dnd.ts';
 import { readDraft, saveDraft } from '../unsent.ts';
 import { CLIP_AUDIO_BITS, SCREEN_VIDEO_BITS, baseType, clipClock, clipName, clipStopReason, pickClipType } from '../clip.ts';
+import { personLabel } from '../sidebar.ts';
 import '../dnd.css';
 
 const MAX_FILE = 4 * 1024 * 1024;
@@ -81,8 +82,8 @@ export function Composer({
             .filter((g) => g.handle.includes(mentionQuery.toLowerCase()))
             .map((g) => ({ key: g.id, label: `@${g.handle} · ${g.members.length} people`, token: `<!g:${g.id}>` })),
           ...Object.values(snap.users)
-            .filter((u) => !u.inactive && u.name.toLowerCase().includes(mentionQuery.toLowerCase()))
-            .map((u) => ({ key: u.id, label: `@${u.name}`, token: `<@${u.id}>` })),
+            .filter((u) => !u.inactive && (u.name.toLowerCase().includes(mentionQuery.toLowerCase()) || !!u.handle?.includes(mentionQuery.toLowerCase())))
+            .map((u) => ({ key: u.id, label: `@${personLabel(u, snap.users)}`, token: `<@${u.id}>` })),
         ].slice(0, 6);
 
   // Asks for the screen with sound first; some browsers refuse a request that includes audio, so it retries without.

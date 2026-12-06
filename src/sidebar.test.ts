@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SPACES_SHOWN, companyRows, pageLabel, roleLine, searchHint, spaceHue, visibleSpaceIds } from './sidebar.ts';
+import { SPACES_SHOWN, companyRows, pageLabel, personLabel, roleLine, searchHint, spaceHue, visibleSpaceIds } from './sidebar.ts';
 
 const counts = { admin: false, updates: 3, directMessages: 2, liveHuddles: 1, flagged: 4, handoffs: 5 };
 
@@ -49,4 +49,20 @@ test('an untitled page is labelled with when it was last edited: the time today,
   assert.equal(pageLabel({ title: '  ', editedAt: noon }, 'en-GB', noon + 3_600_000), 'Untitled · 12:05');
   assert.equal(pageLabel({ title: '  ', editedAt: noon }, 'en-GB', noon + 2 * 86_400_000), 'Untitled · 6 Dec');
   assert.equal(pageLabel({ title: '', editedAt: 0 }), 'Untitled');
+});
+
+test('personLabel adds the handle only when someone else has the same name', () => {
+  const users = {
+    a: { id: 'a', name: 'Mohit', handle: 'mohit' },
+    b: { id: 'b', name: 'mohit ', handle: 'mohit-k' },
+    c: { id: 'c', name: 'Ana', handle: 'ana' },
+    bot: { id: 'bot', name: 'Ana', bot: true },
+    d: { id: 'd', name: 'Lee' },
+    e: { id: 'e', name: 'Lee' },
+  };
+  assert.equal(personLabel(users.a, users), 'Mohit (@mohit)');
+  assert.equal(personLabel(users.b, users), 'mohit  (@mohit-k)');
+  assert.equal(personLabel(users.c, users), 'Ana', 'a bot with the same name does not count');
+  assert.equal(personLabel(users.d, users), 'Lee', 'without a handle the name stays as it is');
+  assert.equal(personLabel(undefined, users), 'Unknown');
 });

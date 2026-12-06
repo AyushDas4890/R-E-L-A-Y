@@ -52,7 +52,7 @@ import { confirmDialog, promptDialog, toast } from './dialogs.ts';
 import { personAction } from './connect.ts';
 import type { Permission } from './roles.ts';
 import { CompanyNav, RailSpaces, SidebarBrand, SidebarSearch, SidebarUser, WorkspaceSwitcher } from './components/Sidebar.tsx';
-import { companyRows, type CompanyRow } from './sidebar.ts';
+import { companyRows, personLabel, type CompanyRow } from './sidebar.ts';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 
 type Modal = null | 'spaces' | 'search' | 'new' | 'profile' | 'plan' | 'scheduled' | 'admin' | 'invite' | 'shortcuts' | { schedule: string; done: () => void };
@@ -398,7 +398,7 @@ export default function App() {
   // DMs open only between connections (spec 2026-12-teams-connections-roles, section 3): offer to connect first.
   const dmWith = async (userId: string) => {
     const next = personAction(connections, snap.me, userId);
-    const name = snap.users[userId]?.name ?? 'this person';
+    const name = snap.users[userId] ? personLabel(snap.users[userId], snap.users) : 'this person';
     if (next.kind === 'requested') return toast(`Your request to ${name} is waiting for an answer.`);
     if (next.kind === 'blocked') return toast(`You blocked ${name}. Unblock them on Home, under Connections.`);
     if (next.kind === 'accept') {
@@ -660,7 +660,7 @@ export default function App() {
             {!collapsed.dms && people.filter((u) => !dms.some((d) => d.members.includes(u.id))).slice(0, 8).map((u) => (
               <button key={u.id} className="side-item" onClick={() => dmWith(u.id)}>
                 <span className="hash"><Avatar user={u} size={18} online={snap.online.includes(u.id)} /></span>
-                <span className="label">{u.name}</span>
+                <span className="label">{personLabel(u, snap.users)}</span>
               </button>
             ))}
             {!collapsed.dms && <button className="side-item add" onClick={() => setModal('invite')}><span className="hash"><Icon n="plus" size={13} /></span><span className="label">Invite people</span></button>}
