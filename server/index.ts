@@ -56,6 +56,8 @@ import { createRelayAuth } from './betterAuth.ts';
 import { generateCode, validateInvite, decideRole } from './invites.ts';
 import { decideSignup, normalizeDomains, type SignupVerdict } from './signup.ts';
 import { cleanUpload, createFiles } from './files.ts';
+import { createPipelines } from './pipelineRuntime.ts';
+import { cleanItems, cleanPipelines, type Pipeline, type WorkItem } from '../src/pipelines.ts';
 import { firstUrl, openOutside, unfurl } from './unfurl.ts';
 import { createLinks } from './links.ts';
 import { servePicture } from './pictures.ts';
@@ -125,6 +127,9 @@ interface DB {
   removed: string[];
   // Built-in and custom roles (src/roles.ts). Filled by normalize().
   roles: RoleDef[];
+  // Pipelines and the work moving through them (docs/specs/2026-12-pipelines.md). Filled by normalize().
+  pipelines: Pipeline[];
+  workItems: WorkItem[];
   // closedAt: when Relay HQ stopped letting anyone in (docs/specs/2026-12-teams-connections-roles.md, section 1).
   meta: { name: string; color: string; createdAt: number; createdBy?: string; closedAt?: number };
 }
@@ -200,6 +205,8 @@ function seed(name = 'Relay HQ', createdBy?: string, inviteOnly = false): DB {
     prefs: {},
     removed: [],
     roles: cleanRoles(undefined),
+    pipelines: [],
+    workItems: [],
     meta: { name, color: WORKSPACE_COLORS[Math.floor(Math.random() * WORKSPACE_COLORS.length)], createdAt: now, createdBy },
   };
   db.messages.push({
@@ -258,7 +265,10 @@ function normalize(stored: Partial<DB> & Pick<DB, 'users' | 'channels' | 'messag
     meta: { name: 'Relay HQ', color: '#f5a400', createdAt: 0, ...stored.meta },
     settings: { ...DEFAULT_SETTINGS, ...stored.settings },
     roles: cleanRoles(stored.roles),
+    pipelines: cleanPipelines(stored.pipelines),
+    workItems: [],
   };
+  db.workItems = cleanItems(stored.workItems, db.pipelines);
   // Everything looked up with an id that came from a client.
   db.users = table(db.users);
   db.channels = table(db.channels);
@@ -370,6 +380,17 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     send,
     audit: (actor, action, detail) => audit(actor, action, detail),
     roleExists: (roleId) => db.roles.some((r) => r.id === roleId),
+  });
+
+  const pipelines = createPipelines({
+    db,
+    onSpace: (spaceId, userId) => pages.onSpace(spaceId, userId),
+    spacesFor: (userId) => pages.teamspacesFor(userId).map((s) => s.id),
+    online: () => onlineIds(),
+    sendToUser: (userId, ev) => sendToUser(userId, ev),
+    offload: (f) => files.offload(f),
+    persist: () => persist(),
+    audit: (actor, action, detail) => audit(actor, action, detail),
   });
 
   function canSee(ch: Channel, userId: string): boolean {
@@ -528,6 +549,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       inbox: pages.inboxFor(userId),
       roles: db.roles,
       myPermissions: [...permissionsOf(db.users[userId], db.roles)],
+      pipelines: pipelines.stateFor(userId),
     };
   }
 
@@ -869,7 +891,16 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       return;
     }
 
-    if (await pages.handle(ws, userId, ev)) return;
+    if (await pages.handle(ws, userId, ev)) {
+      // Teamspaces are pipeline teams: joining or leaving one changes which pipelines someone sees.
+      if (ev.t === 'teamspace') pipelines.pushAll();
+      return;
+    }
+    if (ev.t === 'pipeline') {
+      const problem = await pipelines.handle(userId, ev);
+      if (problem) send(ws, { t: 'error', message: problem });
+      return;
+    }
 
     switch (ev.t) {
       case 'send': {
@@ -1237,8 +1268,9 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
           members: [...new Set((Array.isArray(g.members) ? g.members : []).filter((u) => typeof u === 'string' && !!db.users[u]))],
         }));
         broadcast({ t: 'groups', groups: db.groups });
-        // Pages can be shared with a group, so who sees which pages just changed.
+        // Pages can be shared with a group, so who sees which pages just changed. Groups are pipeline teams too.
         for (const uid of onlineIds()) pages.resync(uid);
+        pipelines.pushAll();
         audit(userId, 'groups.update', `${db.groups.length} user groups`);
         persist();
         return;

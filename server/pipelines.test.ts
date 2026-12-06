@@ -1,0 +1,100 @@
+// Pipelines on a real server: a Design → Development line, an item with a file handed on and accepted, and
+// nothing for people outside the teams (docs/specs/2026-12-pipelines.md).
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { serve, tabsOf, type Ev, type Served } from './testKit.ts';
+import type { PipelineState } from '../src/pipelines.ts';
+
+let srv: Served;
+const Tab = tabsOf(() => srv.port);
+type Tab = InstanceType<typeof Tab>;
+
+before(async () => {
+  srv = await serve();
+});
+after(() => srv.stop());
+
+const errorIn = (evs: Ev[]) => evs.find((e) => e.t === 'error');
+// The newest pipeline state a tab has: from a `pipelines` event or a fresh snapshot, whichever came last.
+const stateOf = (tab: Tab): PipelineState => {
+  const e = tab.ev.filter((x) => x.t === 'pipelines' || x.t === 'init').at(-1)!;
+  return e.t === 'init' ? e.snapshot.pipelines : e;
+};
+const file = { name: 'door.txt', type: 'text/plain', size: 3, dataUrl: 'data:text/plain;base64,YWJj' };
+let boss: Tab, ann: Tab, dan: Tab, sam: Tab;
+let pipelineId = '';
+let itemId = '';
+
+test('only "Manage pipelines" sets up a pipeline, and its stages need real teams', async () => {
+  boss = await Tab.join('boss');
+  ann = await Tab.join('ann');
+  dan = await Tab.join('dan');
+  sam = await Tab.join('sam');
+  assert.equal(boss.snap.users.boss.role, 'owner');
+  await boss.ask({ t: 'groups', groups: [{ id: 'design', handle: 'design', name: 'Design', members: ['ann'] }, { id: 'dev', handle: 'dev', name: 'Development', members: ['dan'] }] });
+  const stages = [
+    { id: 'design', name: 'Design', team: { kind: 'group', id: 'design' }, checklist: ['Sketch'] },
+    { id: 'dev', name: 'Development', team: { kind: 'group', id: 'dev' }, checklist: [] },
+  ];
+  assert.match(errorIn(await ann.ask({ t: 'pipeline', op: 'create', name: 'Car', stages }))!.message, /Manage pipelines/);
+  assert.match(errorIn(await boss.ask({ t: 'pipeline', op: 'create', name: 'Car', stages: [stages[0], { ...stages[1], team: { kind: 'group', id: 'nobody' } }] }))!.message, /no longer exists/);
+  await boss.ask({ t: 'pipeline', op: 'create', name: 'Car', stages }, 200);
+  pipelineId = stateOf(boss).pipelines[0].id;
+  assert.equal(stateOf(ann).pipelines.length, 1);
+  assert.equal(stateOf(dan).pipelines.length, 1);
+  assert.equal(stateOf(sam).pipelines.length, 0, 'not on any team: sees nothing');
+  assert.ok(boss.last('admin')!.admin.audit.some((a: { action: string }) => a.action === 'pipeline.create'));
+});
+
+test('an item with a file goes from Design to Development once Development accepts', async () => {
+  assert.match(errorIn(await dan.ask({ t: 'pipeline', op: 'item', id: pipelineId, title: 'Door' }))!.message, /Design/);
+  await ann.ask({ t: 'pipeline', op: 'item', id: pipelineId, title: 'Door', due: '2027-02-01' }, 200);
+  itemId = stateOf(ann).items[0].id;
+  await ann.ask({ t: 'pipeline', op: 'file', id: itemId, file }, 300);
+  await ann.ask({ t: 'pipeline', op: 'file', id: itemId, file: { ...file, dataUrl: 'data:text/plain;base64,YWJjZA==', size: 4 } }, 300);
+  let item = stateOf(ann).items[0];
+  assert.equal(item.files.length, 1);
+  assert.equal(item.files[0].versions.length, 2, 'the same name is a new version');
+
+  assert.match(errorIn(await ann.ask({ t: 'pipeline', op: 'handoff', id: itemId, note: 'ready' }))!.message, /checklist/);
+  await ann.ask({ t: 'pipeline', op: 'check', id: itemId, index: 0, done: true });
+  await ann.ask({ t: 'pipeline', op: 'handoff', id: itemId, note: 'Specs in door.txt' }, 250);
+  const news = dan.last('pipelineNews')!;
+  assert.deepEqual({ kind: news.kind, title: news.title, stage: news.stage }, { kind: 'handoff', title: 'Door', stage: 'Development' });
+  assert.equal(stateOf(dan).waiting, 1);
+  assert.equal(stateOf(ann).waiting, 0);
+  assert.match(errorIn(await ann.ask({ t: 'pipeline', op: 'accept', id: itemId }))!.message, /Development/);
+  await dan.ask({ t: 'pipeline', op: 'accept', id: itemId }, 250);
+  item = stateOf(ann).items[0];
+  assert.equal(item.stageId, 'dev');
+  assert.equal(item.handoff, undefined);
+  assert.equal(stateOf(dan).waiting, 0);
+  assert.deepEqual(item.timeline.map((t) => t.kind), ['created', 'file', 'file', 'handoff', 'accepted']);
+  // The file came along, and Design can no longer change the item.
+  assert.equal(stateOf(dan).items[0].files[0].name, 'door.txt');
+  assert.match(errorIn(await ann.ask({ t: 'pipeline', op: 'itemUpdate', id: itemId, patch: { title: 'Mine' } }))!.message, /Development/);
+});
+
+test('people outside the teams can’t see or touch an item', async () => {
+  assert.match(errorIn(await sam.ask({ t: 'pipeline', op: 'comment', id: itemId, text: 'hi' }))!.message, /no longer exists/);
+  assert.match(errorIn(await sam.ask({ t: 'pipeline', op: 'item', id: pipelineId, title: 'x' }))!.message, /no longer exists/);
+  assert.equal(JSON.stringify(sam.ev).includes('Door'), false, 'no event to Sam ever named the item');
+});
+
+test('a team member whose role lacks "Upload files" can’t add a file', async () => {
+  await boss.ask({ t: 'roleSave', role: { id: 'new', name: 'Builder', color: '#3b9cff', permissions: ['dmMembers'] } });
+  const builder = boss.snap.roles.find((r) => r.name === 'Builder')!;
+  await boss.ask({ t: 'assignRole', userId: 'dan', roleId: builder.id }, 250);
+  const r = await dan.ask({ t: 'pipeline', op: 'file', id: itemId, file: { ...file, name: 'more.txt' } }, 250);
+  assert.match(errorIn(r)!.message, /can’t upload/);
+  assert.equal(stateOf(dan).items[0].files.length, 1);
+});
+
+test('pipelines and items survive a restart', async () => {
+  await srv.restart();
+  const again = await Tab.join('dan');
+  const s = again.snap.pipelines;
+  assert.equal(s.pipelines[0].name, 'Car');
+  assert.equal(s.items[0].stageId, 'dev');
+  assert.equal(s.items[0].files[0].versions.length, 2);
+});

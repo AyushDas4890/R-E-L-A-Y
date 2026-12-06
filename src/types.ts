@@ -1,4 +1,5 @@
 import type { Permission, RoleDef } from './roles.ts';
+import type { PipelineEvent, PipelineNewsKind, PipelineState } from './pipelines.ts';
 export interface UserStatus {
   emoji: string;
   text: string;
@@ -293,6 +294,8 @@ export interface Snapshot {
   // This workspace's roles, and what the person may do here (the server enforces it; the UI only hides).
   roles: RoleDef[];
   myPermissions: Permission[];
+  // Pipelines this person can see (src/pipelines.ts), with how many handoffs wait for their teams.
+  pipelines: PipelineState;
 }
 
 export type PersonState = 'connected' | 'outgoing' | 'incoming' | 'none';
@@ -663,6 +666,7 @@ export interface PageNode {
 export type PageMeta = Omit<Page, 'access'>;
 
 export type ClientEvent =
+  | PipelineEvent
   // `tab` names this page load. Changes it sends carry a number (see src/outbox.ts) and are confirmed with `ack`.
   | { t: 'auth'; token: string; invite?: string; workspace?: string; tab?: string }
   // The sign-in was renewed: the connection stays as it is and may live on.
@@ -853,6 +857,8 @@ export type ServerEvent =
   // A new request, or one of yours accepted: for a toast.
   | { t: 'connectionNews'; kind: 'request' | 'accepted'; person: PersonHit }
   | { t: 'roles'; roles: RoleDef[]; myPermissions: Permission[] }
+  | ({ t: 'pipelines' } & PipelineState)
+  | { t: 'pipelineNews'; kind: PipelineNewsKind; itemId: string; title: string; stage: string }
   | { t: 'error'; message: string; code?: 'auth-required' | 'invite-required' | 'no-workspace' | 'removed' | 'left' | 'domain' | 'unverified' | 'owner-pending' };
 
 export interface Analytics {

@@ -608,6 +608,15 @@ export function createPageRuntime(deps: PageDeps) {
     favoritesFor,
     inboxFor,
     teamspacesFor: (userId: string): Teamspace[] => visibleSpaces(core, userId),
+    // Whether someone is on a space's team (pipelines, src/pipelines.ts): its members, or for the default space
+    // everyone who isn't a guest.
+    onSpace: (spaceId: string, userId: string): boolean => {
+      const who = core.deps.who(userId);
+      if (!who || who.inactive) return false;
+      if (spaceId === GENERAL) return who.role !== 'guest';
+      const s = Object.hasOwn(index.teamspaces, spaceId) ? index.teamspaces[spaceId] : undefined;
+      return !!s && Object.hasOwn(s.members, userId);
+    },
     // A company role was deleted: teamspaces stop naming it (and open up again if it was the only one).
     dropRole: (roleId: string): void => {
       let changed = false;
