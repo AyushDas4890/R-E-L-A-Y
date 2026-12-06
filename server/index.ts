@@ -39,6 +39,7 @@ import {
   huddleNote,
   INVITE_MS,
   isAdmin,
+  canModerateHuddles,
   pruneRetention,
   scheduleDue,
   summarizeText,
@@ -1153,6 +1154,22 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         }
         if (ev.action === 'join') joinHuddle(ws, ch.id);
         else leaveHuddle(userId, ch.id);
+        return;
+      }
+      case 'huddleModerate': {
+        const call = calls.get(ev.channelId);
+        const ch = db.channels[ev.channelId];
+        if (!call || !ch || !canSee(ch, userId) || typeof ev.userId !== 'string' || ev.userId === userId) return;
+        if (!canModerateHuddles(db.users[userId])) {
+          send(ws, { t: 'error', message: 'Only people who can moderate huddles can do that.' });
+          return;
+        }
+        const targets = [...call.keys()].filter((other) => clients.get(other) === ev.userId);
+        if (!targets.length || (ev.action !== 'mute' && ev.action !== 'disconnect')) return;
+        const byName = db.users[userId]?.name ?? 'An admin';
+        for (const other of targets) send(other, { t: 'huddleModerated', channelId: ch.id, action: ev.action, byName });
+        if (ev.action === 'disconnect') leaveHuddle(ev.userId, ch.id);
+        audit(userId, `huddle.${ev.action}`, `${ev.action === 'mute' ? 'Muted' : 'Disconnected'} ${db.users[ev.userId]?.name ?? ev.userId} in a huddle`);
         return;
       }
       case 'rtc': {

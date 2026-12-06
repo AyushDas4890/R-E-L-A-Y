@@ -16,6 +16,10 @@ export function isAdmin(user: User | undefined): boolean {
   return user?.role === 'owner' || user?.role === 'admin';
 }
 
+// Muting someone for everyone in a huddle, or disconnecting them. Admins for now; Phase 4 turns this into the
+// "Moderate huddles" role permission.
+export const canModerateHuddles = (user: User | undefined): boolean => isAdmin(user);
+
 export function groupTag(groupId: string): string {
   return `<!g:${groupId}>`;
 }

@@ -1,5 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { ClientEvent, HuddlePeer, IceServer, RtcSignal, ServerEvent } from './types.ts';
+import { DEFAULT_VOICE, clampVolume, playback, readVoices, writeVoices, type LocalVoice } from './huddleVolume.ts';
+import { toast } from './dialogs.ts';
 
 // Huddle media is a WebRTC mesh: each tab in a huddle holds one RTCPeerConnection per other tab, sends
 // its microphone, camera and screen on each, and plays what comes back. The server only relays the
@@ -53,6 +55,8 @@ interface Peer {
   lanes: RTCRtpTransceiver[];
   voice: HTMLAudioElement;
   sound: HTMLAudioElement;
+  // Set while this listener has the person above 100%: their voice then plays through a gain node.
+  boost?: { stream: MediaStream; source: MediaStreamAudioSourceNode; gain: GainNode };
   cameraIn: MediaStream | null;
   screenIn: MediaStream | null;
   muted: boolean;
@@ -133,10 +137,15 @@ export class MeshCall {
   }
 
   // Asks for the microphone. The call does not wait for the answer: until then this tab just listens.
+  // The microphone picked in the device menu, or '' for the browser's default.
+  inputId = '';
+  // The speaker picked in the device menu, or '' for the default. Only browsers with setSinkId can switch.
+  outputId = '';
+
   async openMic(): Promise<void> {
     this.micError = '';
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, ...(this.inputId ? { deviceId: { exact: this.inputId } } : {}) } });
       if (this.closed) return stopAll(stream);
       stopAll(this.mic);
       this.mic = stream;
@@ -196,9 +205,71 @@ export class MeshCall {
   setDeafened(deafened: boolean): void {
     this.deafened = deafened;
     for (const p of this.peers.values()) {
-      p.voice.muted = deafened;
+      this.applyVoice(p);
       p.sound.muted = deafened;
     }
+  }
+
+  setInput(deviceId: string): Promise<void> {
+    this.inputId = deviceId;
+    return this.openMic();
+  }
+
+  async setOutput(deviceId: string): Promise<void> {
+    this.outputId = deviceId;
+    for (const p of this.peers.values()) await this.route(p);
+    this.changed();
+  }
+
+  private async route(p: Peer): Promise<void> {
+    for (const el of [p.voice, p.sound]) {
+      const sinkable = el as HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
+      if (!sinkable.setSinkId) return;
+      try { await sinkable.setSinkId(this.outputId); } catch (err) { console.warn('huddle speaker switch failed', err); }
+    }
+  }
+
+  // This listener's own volume and "mute for me" per person, by user id (see src/huddleVolume.ts).
+  voices: Record<string, LocalVoice> = {};
+
+  setVoices(voices: Record<string, LocalVoice>): void {
+    this.voices = voices;
+    for (const p of this.peers.values()) this.applyVoice(p);
+  }
+
+  private applyVoice(p: Peer): void {
+    const pb = playback(this.voices[p.userId] ?? DEFAULT_VOICE, this.deafened);
+    p.voice.volume = pb.elementVolume;
+    p.voice.muted = pb.elementMuted;
+    const stream = p.voice.srcObject instanceof MediaStream ? p.voice.srcObject : null;
+    if (pb.gain === null || !stream) {
+      this.unboost(p);
+      return;
+    }
+    try {
+      this.audioCtx ??= new AudioContext();
+      if (p.boost?.stream !== stream) {
+        this.unboost(p);
+        const source = this.audioCtx.createMediaStreamSource(stream);
+        const gain = this.audioCtx.createGain();
+        source.connect(gain).connect(this.audioCtx.destination);
+        p.boost = { stream, source, gain };
+      }
+      p.boost!.gain.gain.value = pb.gain;
+    } catch (err) {
+      // No Web Audio here: play the person at full element volume rather than not at all.
+      console.warn('huddle volume boost failed', err);
+      this.unboost(p);
+      p.voice.muted = false;
+      p.voice.volume = 1;
+    }
+  }
+
+  private unboost(p: Peer): void {
+    if (!p.boost) return;
+    p.boost.source.disconnect();
+    p.boost.gain.disconnect();
+    p.boost = undefined;
   }
 
   async setCamera(on: boolean): Promise<void> {
@@ -393,6 +464,8 @@ export class MeshCall {
       else {
         const el = lane === SCREEN_SOUND ? p.sound : p.voice;
         el.srcObject = stream;
+        if (el === p.voice) this.applyVoice(p);
+        if (this.outputId) void this.route(p);
         this.play(el);
       }
       this.changed();
@@ -519,6 +592,7 @@ export class MeshCall {
     const p = this.peers.get(id);
     if (!p) return;
     p.pc.close();
+    this.unboost(p);
     p.voice.srcObject = null;
     p.sound.srcObject = null;
     this.peers.delete(id);
@@ -549,11 +623,18 @@ export class MeshCall {
 }
 
 // Holds this tab's call (at most one) and lets components subscribe without re-rendering the app.
+const VOICES_KEY = 'relay.huddleVoices';
+const loadVoices = (): Record<string, LocalVoice> => {
+  try { return readVoices(localStorage.getItem(VOICES_KEY)); } catch { return {}; }
+};
+
 export class HuddleCalls {
   call: MeshCall | null = null;
   // The microphone and sound switches. They stay as set, so someone who muted joins the next call muted.
   muted = false;
   deafened = false;
+  // Per-person volume and "mute for me", kept on this device only.
+  voices: Record<string, LocalVoice> = loadVoices();
   private version = 0;
   private readonly subs = new Set<() => void>();
   // Ends the call if the server does not take it back in time.
@@ -582,6 +663,15 @@ export class HuddleCalls {
       this.call?.receive(ev.from, ev.signal);
       return;
     }
+    if (ev.t === 'huddleModerated') {
+      if (ev.action === 'mute') {
+        this.setMuted(true);
+        toast(`${ev.byName} muted you for everyone in this huddle. Unmute when you're ready to talk.`);
+      } else {
+        toast(`${ev.byName} disconnected you from the huddle.`);
+      }
+      return;
+    }
     if (ev.t !== 'huddleCall') return;
     if (!ev.channelId || this.call?.channelId !== ev.channelId) this.end();
     if (!ev.channelId) return;
@@ -590,6 +680,7 @@ export class HuddleCalls {
       this.call = new MeshCall(ev.channelId, (to, signal) => this.send({ t: 'rtc', to, signal }), this.changed);
       this.call.setMuted(this.muted);
       this.call.setDeafened(this.deafened);
+      this.call.setVoices(this.voices);
       // Exposed for debugging: `await relayHuddle.stats()` in the console shows bytes per peer.
       (window as unknown as { relayHuddle?: MeshCall }).relayHuddle = this.call;
     }
@@ -614,6 +705,18 @@ export class HuddleCalls {
   setDeafened(deafened: boolean): void {
     this.deafened = deafened;
     this.call?.setDeafened(deafened);
+    this.changed();
+  }
+
+  voiceOf(userId: string): LocalVoice {
+    return this.voices[userId] ?? DEFAULT_VOICE;
+  }
+
+  setVoice(userId: string, change: Partial<LocalVoice>): void {
+    const next = { ...this.voiceOf(userId), ...change };
+    this.voices = { ...this.voices, [userId]: { volume: clampVolume(next.volume), muted: next.muted } };
+    try { localStorage.setItem(VOICES_KEY, writeVoices(this.voices)); } catch { /* storage blocked: the setting lasts until reload */ }
+    this.call?.setVoices(this.voices);
     this.changed();
   }
 

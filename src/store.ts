@@ -348,7 +348,7 @@ export function useRelay(session: Session | null) {
         }
         if (!ev || typeof ev !== 'object') return;
         if (ev.t === 'ack') outbox.heard(ev.n);
-        else if (ev.t === 'rtc' || ev.t === 'huddleCall' || PAGE_DOC_EVENTS.has(ev.t)) listeners.current.forEach((fn) => fn(ev));
+        else if (ev.t === 'rtc' || ev.t === 'huddleCall' || ev.t === 'huddleModerated' || PAGE_DOC_EVENTS.has(ev.t)) listeners.current.forEach((fn) => fn(ev));
         else if (ev.t === 'export') downloadJson(ev.data);
         else if (ev.t === 'imageKey') {
           if (pictures.setKey(ev.key)) agingSince.current ||= Date.now();

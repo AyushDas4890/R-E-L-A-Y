@@ -5,6 +5,7 @@ import { SPEAKING, useCallView, type CallView, type HuddleCalls } from '../huddl
 import { MAX_HUDDLE } from '../types.ts';
 import { Avatar } from './Avatar.tsx';
 import { Icon } from './Icon.tsx';
+import { HuddleMenu, menuTriggers, type MenuAt } from './HuddleMenu.tsx';
 
 // Sound comes from the call itself, so every picture here is silent.
 function Video({ stream }: { stream: MediaStream }) {
@@ -25,10 +26,10 @@ function ScreenTile({ stream, label, mine }: { stream: MediaStream; label: strin
 }
 
 // One person in a video call: their camera, or their picture while it is off.
-function PersonTile({ userId, stream, label, muted, speaking, mine, status }: { userId: string; stream: MediaStream | null; label: string; muted: boolean; speaking: boolean; mine?: boolean; status?: string }) {
+function PersonTile({ userId, stream, label, muted, speaking, mine, status, onMenu }: { userId: string; stream: MediaStream | null; label: string; muted: boolean; speaking: boolean; mine?: boolean; status?: string; onMenu?: (at: MenuAt) => void }) {
   const { snap } = useRelayCtx();
   return (
-    <figure className={`call-tile ${mine ? 'mine' : ''} ${speaking ? 'speaking' : ''}`}>
+    <figure className={`call-tile ${mine ? 'mine' : ''} ${speaking ? 'speaking' : ''}`} aria-label={`${label}${status ? `, ${status}` : ''}`} {...(onMenu ? menuTriggers(userId, onMenu) : {})}>
       {stream ? <Video stream={stream} /> : <Avatar user={snap.users[userId]} size={72} />}
       <figcaption>{muted && <Icon n="micOff" size={13} />} {label}{status && <em> · {status}</em>}</figcaption>
     </figure>
@@ -91,6 +92,7 @@ export function HuddleBar({ channelId }: { channelId: string }) {
   const { snap, send, calls } = useRelayCtx();
   const view = useCallView(calls);
   const buttons = useCallButtons(calls);
+  const [menuAt, setMenuAt] = useState<MenuAt | null>(null);
   const huddle = snap.huddles.find((h) => h.channelId === channelId);
   if (!huddle) return null;
 
@@ -114,7 +116,7 @@ export function HuddleBar({ channelId }: { channelId: string }) {
             const connecting = !!inCall && !me && peer?.state !== 'connected';
             const status = connecting ? 'connecting' : muted ? 'muted' : speaking ? 'speaking' : '';
             return (
-              <span key={id} className={`huddle-avatar ${speaking ? 'speaking' : ''} ${connecting ? 'connecting' : ''}`} title={`${name(id)}${status ? ` · ${status}` : ''}`}>
+              <span key={id} className={`huddle-avatar ${speaking ? 'speaking' : ''} ${connecting ? 'connecting' : ''}`} title={`${name(id)}${status ? ` · ${status}` : ''} (right-click for options)`} aria-label={`${me ? 'You' : name(id)}${status ? `, ${status}` : ''}`} {...menuTriggers(id, setMenuAt)}>
                 <Avatar user={snap.users[id]} size={30} />
                 {muted && <i className="huddle-muted" aria-label="muted"><Icon n="micOff" size={14} /></i>}
               </span>
@@ -135,6 +137,7 @@ export function HuddleBar({ channelId }: { channelId: string }) {
         {elsewhere && <p className="call-note">You’re in this huddle in another tab or on another device. One account can be in it once, so joining here moves you.</p>}
         {inCall && <CallNotes calls={calls} view={inCall} error={buttons.error} nameOf={name} />}
       </div>
+      {menuAt && <HuddleMenu at={menuAt} channelId={channelId} onClose={() => setMenuAt(null)} />}
     </div>
   );
 }
@@ -150,6 +153,7 @@ export function CallOverlay() {
   const buttons = useCallButtons(calls);
   const [mode, setMode] = useState<'max' | 'mini'>('max');
   const [pick, setPick] = useState('');
+  const [menuAt, setMenuAt] = useState<MenuAt | null>(null);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const drag = useRef<{ dx: number; dy: number; moved: boolean } | null>(null);
   const name = (userId: string) => snap.users[userId]?.name ?? 'Someone';
@@ -196,7 +200,7 @@ export function CallOverlay() {
           </div>
           {current && <ScreenTile key={current.key} stream={current.stream} label={current.label} mine={current.mine} />}
           <div className={current ? 'call-strip' : 'call-grid'}>
-            {people.filter((p) => !current || p.stream).map(({ key, ...p }) => <PersonTile key={key} {...p} />)}
+            {people.filter((p) => !current || p.stream).map(({ key, ...p }) => <PersonTile key={key} {...p} onMenu={setMenuAt} />)}
           </div>
           <div className="screen-max-bar">
             {screens.length > 1 && (
@@ -213,6 +217,7 @@ export function CallOverlay() {
             <CallNotes calls={calls} view={view} error={buttons.error} nameOf={name} />
           </div>
         </div>
+        {menuAt && view.channelId && <HuddleMenu at={menuAt} channelId={view.channelId} onClose={() => setMenuAt(null)} />}
       </div>
     );
   }

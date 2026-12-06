@@ -1883,3 +1883,17 @@ input[type='checkbox'].fit { width: auto; }
     right: 14px;
   }
 }
+
+/* Huddle participant menu (src/components/HuddleMenu.tsx). Fixed, so it can open anywhere a tile is. */
+.menu.hm { position: fixed; right: auto; min-width: 240px; max-height: min(80vh, 520px); overflow-y: auto; z-index: 95; }
+.menu.hm hr { border: 0; border-top: 1px solid var(--line); margin: 4px; }
+.menu.hm .hm-check { float: right; display: inline-flex; color: var(--accent); }
+.hm-volume { display: grid; gap: 6px; padding: 6px 10px 8px; font-size: 13px; color: var(--muted); }
+.hm-volume > span { display: flex; justify-content: space-between; }
+.hm-volume output { color: var(--text); font-variant-numeric: tabular-nums; }
+.hm-volume input[type='range'] { width: 100%; accent-color: var(--accent); }
+.hm-profile { display: flex; gap: 16px; align-items: flex-start; }
+.hm-profile dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 14px; }
+.hm-profile dt { color: var(--muted); }
+.hm-profile dd { margin: 0; }
+.huddle-avatar:focus-visible, .call-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

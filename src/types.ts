@@ -667,6 +667,8 @@ export type ClientEvent =
   | { t: 'schedule'; channelId: string; text: string; at: number }
   | { t: 'unschedule'; id: string }
   | { t: 'huddle'; channelId: string; action: 'join' | 'leave' }
+  // Admins (and, from Phase 4, roles with "Moderate huddles") can mute someone for everyone or disconnect them.
+  | { t: 'huddleModerate'; channelId: string; userId: string; action: 'mute' | 'disconnect' }
   | { t: 'rtc'; to: string; signal: RtcSignal }
   // One change to one item, so two people editing a list don't overwrite each other.
   | { t: 'listItem'; channelId: string; id: string; patch?: Partial<Pick<ListItem, 'title' | 'status' | 'assignee' | 'due'>>; remove?: boolean }
@@ -762,6 +764,7 @@ export type ServerEvent =
   // Every numbered change of this tab up to and including `n` has arrived.
   | { t: 'ack'; n: number }
   | { t: 'huddleCall'; channelId: string | null; self: string; peers: HuddlePeer[]; ice?: IceServer[] }
+  | { t: 'huddleModerated'; channelId: string; action: 'mute' | 'disconnect'; byName: string }
   | { t: 'rtc'; from: string; signal: RtcSignal }
   | { t: 'saved'; saved: string[] }
   | { t: 'lists'; channelId: string; items: ListItem[] }
