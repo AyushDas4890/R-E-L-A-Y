@@ -34,6 +34,24 @@ export function socialProviders(env: NodeJS.ProcessEnv) {
   };
 }
 
+interface AccountRows {
+  findUserById(id: string): Promise<{ emailVerified: boolean } | null>;
+  findAccounts(userId: string): Promise<{ id: string; providerId: string }[]>;
+  deleteAccount(id: string): Promise<void>;
+  deleteUserSessions(userId: string): Promise<void>;
+}
+
+// A provider account is about to join a user whose email was never confirmed. Whoever set that password never
+// proved they own the email, so the password goes (with any sessions) and only the provider sign-in remains.
+// Without this, someone could sign up first with another person's email and keep a way in after they link GitHub.
+export async function forgetUnprovenPassword(rows: AccountRows, account: { userId?: unknown; providerId?: unknown }): Promise<void> {
+  if (account.providerId === 'credential' || typeof account.userId !== 'string') return;
+  const user = await rows.findUserById(account.userId);
+  if (!user || user.emailVerified) return;
+  for (const a of await rows.findAccounts(account.userId)) if (a.providerId === 'credential') await rows.deleteAccount(a.id);
+  await rows.deleteUserSessions(account.userId);
+}
+
 // Test accounts at the reserved .test domain may keep readable ids (bob@relay.test is "bob"), so the hundreds of
 // test assertions that name people keep working. Only with RELAY_TEST_USER_IDS=1 and never in production.
 export function testUserId(env: NodeJS.ProcessEnv, email: string): string | null {
@@ -85,9 +103,20 @@ export function createRelayAuth({ env, store, mail, legacy, reserved }: RelayAut
       },
     },
     socialProviders: providers,
-    // Account linking stays at Better Auth's default: a provider sign-in joins an existing account only when the
-    // provider says it verified the email. No provider is trusted blindly (Microsoft can return unverified ones).
+    // A provider sign-in joins an existing account only when the provider says it verified the email; no provider
+    // is trusted blindly (Microsoft can return unverified ones). It may join an account whose email was never
+    // confirmed (otherwise a failed confirmation email locks that person out of GitHub too); the account.create
+    // hook below first drops that account's unproven password.
+    account: { accountLinking: { requireLocalEmailVerified: false } },
     databaseHooks: {
+      account: {
+        create: {
+          before: async (account, ctx) => {
+            if (ctx) await forgetUnprovenPassword(ctx.context.internalAdapter, account);
+            return undefined;
+          },
+        },
+      },
       user: {
         create: {
           // Someone who used Relay before gets their old id back (docs/specs/2026-12-better-auth.md, section 5).

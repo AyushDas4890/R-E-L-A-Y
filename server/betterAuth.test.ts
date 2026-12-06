@@ -4,6 +4,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { forgetUnprovenPassword } from './betterAuth.ts';
 import { authCall, lastEmail, linkIn, passwordSignIn, PASSWORD, serve, sleep, tabsOf, type Served } from './testKit.ts';
 
 let srv: Served;
@@ -115,4 +116,27 @@ test('sessions survive a restart', async () => {
   const t = await Tab.join(token!, 'hq');
   assert.ok(t.snap, JSON.stringify(t.ev.slice(-2)));
   t.ws.close();
+});
+
+test('GitHub joining an unconfirmed account drops the password nobody proved, and leaves confirmed ones alone', async () => {
+  const rows = (verified: boolean) => {
+    const accounts = [{ id: 'a1', providerId: 'credential' }, { id: 'a2', providerId: 'google' }];
+    const done: string[] = [];
+    return {
+      done,
+      findUserById: async () => ({ emailVerified: verified }),
+      findAccounts: async () => accounts,
+      deleteAccount: async (id: string) => void done.push(`account ${id}`),
+      deleteUserSessions: async (id: string) => void done.push(`sessions ${id}`),
+    };
+  };
+  const unconfirmed = rows(false);
+  await forgetUnprovenPassword(unconfirmed, { userId: 'u1', providerId: 'github' });
+  assert.deepEqual(unconfirmed.done, ['account a1', 'sessions u1']);
+  const confirmed = rows(true);
+  await forgetUnprovenPassword(confirmed, { userId: 'u1', providerId: 'github' });
+  assert.deepEqual(confirmed.done, []);
+  const signUp = rows(false);
+  await forgetUnprovenPassword(signUp, { userId: 'u1', providerId: 'credential' });
+  assert.deepEqual(signUp.done, [], 'a password sign-up itself is not a provider joining');
 });
