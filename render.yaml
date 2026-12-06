@@ -24,6 +24,20 @@ services:
         sync: false
       - key: RELAY_OWNER_EMAIL
         sync: false
+      # Sign-in (Better Auth). Without BETTER_AUTH_SECRET sign-in is off. Both URLs are the UI's public address.
+      - key: BETTER_AUTH_SECRET
+        sync: false
+      - key: BETTER_AUTH_URL
+        sync: false
+      - key: RELAY_APP_URL
+        sync: false
+      # Email for confirming sign-ups and resets: RELAY_EMAIL_PROVIDER=resend.
+      - key: RELAY_EMAIL_PROVIDER
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RELAY_EMAIL_FROM
+        sync: false
       # Relay for huddles between strict networks (see "Huddles" in README.md).
       - key: CLOUDFLARE_TURN_KEY_ID
         sync: false

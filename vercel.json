@@ -4,6 +4,8 @@
   "outputDirectory": "dist",
   "rewrites": [
     { "source": "/p/:token", "destination": "https://relay-server-m7b5.onrender.com/p/:token" },
+    { "source": "/api/auth/:path*", "destination": "https://relay-server-m7b5.onrender.com/api/auth/:path*" },
+    { "source": "/api/sign-in-options", "destination": "https://relay-server-m7b5.onrender.com/api/sign-in-options" },
     { "source": "/(.*)", "destination": "/index.html" }
   ],
   "headers": [
