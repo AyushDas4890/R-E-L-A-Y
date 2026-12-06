@@ -2,7 +2,7 @@
 // nothing for people outside the teams (docs/specs/2026-12-pipelines.md).
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { serve, tabsOf, type Ev, type Served } from './testKit.ts';
+import { emailsTo, serve, tabsOf, type Ev, type Served } from './testKit.ts';
 import type { PipelineState } from '../src/pipelines.ts';
 
 let srv: Served;
@@ -97,4 +97,23 @@ test('pipelines and items survive a restart', async () => {
   assert.equal(s.pipelines[0].name, 'Car');
   assert.equal(s.items[0].stageId, 'dev');
   assert.equal(s.items[0].files[0].versions.length, 2);
+  again.ws.close();
+});
+
+test('when nobody on the receiving team is online, they get one email per handoff', async () => {
+  const a = await Tab.join('ann');
+  await a.ask({ t: 'pipeline', op: 'item', id: pipelineId, title: 'Wheel' }, 200);
+  const wheel = stateOf(a).items.find((i) => i.title === 'Wheel')!.id;
+  await a.ask({ t: 'pipeline', op: 'check', id: wheel, index: 0, done: true });
+  await a.ask({ t: 'pipeline', op: 'handoff', id: wheel, note: 'Rim size in the notes' }, 250);
+  // Withdrawn and handed off again: still one email.
+  await a.ask({ t: 'pipeline', op: 'withdraw', id: wheel }, 150);
+  await a.ask({ t: 'pipeline', op: 'handoff', id: wheel, note: 'again' }, 300);
+  const mails = emailsTo(srv.port, 'dan@relay.test').filter((m) => m.subject.includes('Wheel'));
+  assert.equal(mails.length, 1, JSON.stringify(mails));
+  assert.match(mails[0].subject, /“Wheel” is waiting for Development/);
+  assert.match(mails[0].text, /^ann handed “Wheel” to Development in Car/);
+  assert.match(mails[0].text, /Rim size in the notes/);
+  assert.equal(emailsTo(srv.port, 'ann@relay.test').some((m) => m.subject.includes('Wheel')), false, 'not the sender');
+  a.ws.close();
 });

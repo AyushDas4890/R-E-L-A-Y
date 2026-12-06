@@ -391,6 +391,11 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     offload: (f) => files.offload(f),
     persist: () => persist(),
     audit: (actor, action, detail) => audit(actor, action, detail),
+    email: (to, subject, text) => {
+      const address = db.users[to]?.email;
+      if (!mail || !address) return;
+      mail.send({ to: address, subject, text: `${text}${appUrl ? `\n\nOpen Relay: ${appUrl}/` : ''}` }).catch((err) => console.error('email failed:', err instanceof Error ? err.message : err));
+    },
   });
 
   function canSee(ch: Channel, userId: string): boolean {

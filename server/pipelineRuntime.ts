@@ -10,6 +10,7 @@ import {
   type Actor, type Pipeline, type PipelineEvent, type PipelineNewsKind, type PipelineState, type Stage, type TeamRef, type WorkItem,
 } from '../src/pipelines.ts';
 import { cleanUpload } from './files.ts';
+import { createLimiter } from './guards.ts';
 
 export interface PipelineDeps {
   db: { pipelines: Pipeline[]; workItems: WorkItem[]; groups: UserGroup[]; users: Record<string, User>; roles: RoleDef[] };
@@ -21,8 +22,16 @@ export interface PipelineDeps {
   offload: (file: FileAttachment) => Promise<FileAttachment>;
   persist: () => void;
   audit: (actor: string, action: string, detail: string) => void;
+  // Emails one person (by their workspace email), when email is set up. Used when nobody on a team is online.
+  email?: (userId: string, subject: string, text: string) => void;
   now?: () => number;
 }
+
+// Handing off and returning wait on another team, so when none of that team is online they get an email:
+// once per person, item, stage and kind a day (an item handed back and forth doesn't flood anyone), and to
+// at most this many people per handoff.
+const MAX_EMAILED_PER_HANDOFF = 25;
+const EMAILED: PipelineNewsKind[] = ['handoff', 'returned'];
 
 export function createPipelines(deps: PipelineDeps) {
   const { db } = deps;
@@ -52,13 +61,31 @@ export function createPipelines(deps: PipelineDeps) {
     for (const userId of new Set(deps.online())) deps.sendToUser(userId, { t: 'pipelines', ...stateFor(userId) });
   }
 
-  // Everyone on a stage's team except whoever just acted hears about it.
+  const emailOnce = createLimiter(1, 24 * 3600_000);
+
+  // Everyone on a stage's team except whoever just acted hears about it: a toast for those online, or an email
+  // when none of them is.
   function tell(p: Pipeline, stageId: string, except: string, kind: PipelineNewsKind, item: WorkItem): void {
     const stage = stageOf(p, stageId);
     if (!stage) return;
-    for (const userId of new Set(deps.online())) {
-      if (userId !== except && actorFor(userId).on(stage.team)) deps.sendToUser(userId, { t: 'pipelineNews', kind, itemId: item.id, title: item.title, stage: stage.name });
+    const online = new Set(deps.online());
+    let told = 0;
+    for (const userId of online) {
+      if (userId !== except && actorFor(userId).on(stage.team)) {
+        deps.sendToUser(userId, { t: 'pipelineNews', kind, itemId: item.id, title: item.title, stage: stage.name });
+        told += 1;
+      }
     }
+    if (told || !deps.email || !EMAILED.includes(kind)) return;
+    const by = db.users[except]?.name ?? 'Someone';
+    const note = kind === 'handoff' ? item.handoff?.note : [...item.timeline].reverse().find((e) => e.kind === 'returned')?.note;
+    const subject = kind === 'handoff' ? `“${item.title}” is waiting for ${stage.name}` : `“${item.title}” came back to ${stage.name}`;
+    const what = kind === 'handoff'
+      ? `${by} handed “${item.title}” to ${stage.name} in ${p.name}. Someone on the team needs to accept it.`
+      : `${by} returned “${item.title}” to ${stage.name} in ${p.name}.`;
+    const text = note?.trim() ? `${what}\n\nTheir note: ${note.trim()}` : what;
+    const team = Object.keys(db.users).filter((id) => id !== except && actorFor(id).on(stage.team)).slice(0, MAX_EMAILED_PER_HANDOFF);
+    for (const userId of team) if (emailOnce(`${userId} ${item.id} ${stageId} ${kind}`)) deps.email(userId, subject, text);
   }
 
   function teamExists(team: TeamRef, userId: string): boolean {

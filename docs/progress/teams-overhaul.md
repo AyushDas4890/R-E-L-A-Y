@@ -367,7 +367,7 @@ change. Each step is tested, pushed to the branch and fast-forwarded to `main`.
 
 - [x] 1. Sign-up tells people when the confirmation email couldn't be sent (today it says "check your inbox"
       while Resend refuses the unverified domain).
-- [ ] 2. Handoff emails to the receiving team when none of them is online (one per item and stage, capped).
+- [x] 2. Handoff emails to the receiving team when none of them is online (one per item and stage, capped).
 - [ ] 3. UI audit, section 1: calendar fixes, starting with the invisible selected view button.
 - [ ] 4. UI audit, section 2: more room for messages at 1440×900 and 375×812.
 - [ ] 5. UI audit, section 3: duplicates (bot welcome per join, repeated workspace name, unqualified "Untitled").

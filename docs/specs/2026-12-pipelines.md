@@ -135,13 +135,15 @@ base64-encoded; the composer keeps its own 4 MB), 10 versions a file (the oldest
 4. A stage's checklist must be complete before its team can hand off.
 5. The receiving team can **Return** an item with a note; the prompt only asked for accept.
 6. Visibility follows the stage teams (section 3); there is no per-pipeline sharing.
-7. Notifications are in-app (a toast and the sidebar badge). Email for handoffs isn't built.
+7. Notifications are in-app (a toast and the sidebar badge). When nobody on the receiving team is online, a
+   handoff or a return is emailed to the team (owner's go-ahead, December 6): once per person, item, stage and
+   kind a day, at most 25 people per handoff. Finishing an item is not emailed.
 8. Storage option A, with the limits in section 6.
 
 ## Owner questions
 
 1. Storage: stay with A, or add the private bucket B (and D for large files)?
-2. Should handoffs also be emailed to the receiving team when they're away?
+2. ~~Should handoffs also be emailed to the receiving team when they're away?~~ Yes (built).
 3. Should a stage be able to hand off to a team other than the next stage's own (routing), or is **Move** enough?
 
 ## Tests
