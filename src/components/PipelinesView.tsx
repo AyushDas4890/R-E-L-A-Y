@@ -25,7 +25,7 @@ import { Link } from '@astryxdesign/core/Link';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { ScrollableArea } from '@astryxdesign/core/ScrollableArea';
 import { useRelayCtx } from '../ctx.ts';
-import { promptDialog, toast } from '../dialogs.ts';
+import { promptDialog } from '../dialogs.ts';
 import { checksAt, LIMITS, progressOf, sees, stageIndex, stageOf, waitingFor, type Pipeline, type PipelineEvent, type Stage, type WorkItem } from '../pipelines.ts';
 import { actorFromSnapshot, columnsOf, handoffsForSpace, overdue, teamFromValue, teamName, teamOptions, teamValue, timelineText } from '../pipelineView.ts';
 import { Icon } from './Icon.tsx';
@@ -166,7 +166,7 @@ function ItemCard({ item, pipeline, onOpen }: { item: WorkItem; pipeline: Pipeli
 }
 
 function ItemDrawer({ item, pipeline, onClose }: { item: WorkItem; pipeline: Pipeline; onClose: () => void }) {
-  const { snap, send } = useRelayCtx();
+  const { snap, send, listen } = useRelayCtx();
   const me = actorFromSnapshot(snap);
   const op = (ev: Omit<PipelineEvent, 't' | 'id'>) => send({ t: 'pipeline', id: item.id, ...ev });
   const at = stageIndex(pipeline, item.stageId);
@@ -200,19 +200,25 @@ function ItemDrawer({ item, pipeline, onClose }: { item: WorkItem; pipeline: Pip
   const upload = async (f: File | null) => {
     setPicked(f);
     if (!f) return;
-    if (f.size > LIMITS.fileBytes) return toast(`Files can be up to ${LIMITS.fileBytes / 1024 / 1024} MB.`, 'error');
+    if (f.size > LIMITS.fileBytes) return setNotice(`Files can be up to ${LIMITS.fileBytes / 1024 / 1024} MB.`);
     try {
       op({ op: 'file', file: { name: f.name, type: f.type, size: f.size, dataUrl: await readFile(f) } });
     } catch (e) {
       console.error('reading a pipeline file failed', e);
-      toast('That file couldn’t be read.', 'error');
+      setNotice('That file couldn’t be read.');
     }
     setPicked(null);
   };
 
+  // The app's banner and toasts sit outside the drawer, where its modal makes them dim and unclickable, so
+  // refusals from the server and problems with a file are shown in here.
+  const [notice, setNotice] = useState('');
+  useEffect(() => listen((ev) => { if (ev.t === 'error') setNotice(ev.message); }), [listen]);
+
   return (
     <Drawer isOpen onOpenChange={(o) => { if (!o) onClose(); }} label={item.title} width={480} padding={5}>
       <VStack gap={5}>
+        {notice && <Banner status="error" title={notice} endContent={<Button size="sm" label="Dismiss" onClick={() => setNotice('')} />} />}
         <VStack gap={2}>
           <Text type="supporting" size="sm">{pipeline.name}</Text>
           <Heading level={2}>{item.title}</Heading>

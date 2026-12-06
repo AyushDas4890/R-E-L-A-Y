@@ -302,6 +302,8 @@ export function useRelay(session: Session | null) {
           return;
         }
         if (!ev || typeof ev !== 'object') return;
+        // A plain refusal also goes to listeners, so a modal (the pipeline drawer) can show it inside itself.
+        if (ev.t === 'error' && !ev.code) listeners.current.forEach((fn) => fn(ev));
         if (ev.t === 'ack') outbox.heard(ev.n);
         else if (ev.t === 'rtc' || ev.t === 'huddleCall' || ev.t === 'huddleModerated' || PAGE_DOC_EVENTS.has(ev.t)) listeners.current.forEach((fn) => fn(ev));
         else if (ev.t === 'export') downloadJson(ev.data);
