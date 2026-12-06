@@ -10,8 +10,8 @@ The goal is a standalone application one organisation deploys for itself. Anyone
 
 ## 2. Goals
 
-- One organisation per deployment. Every member can see the directory and DM any other member.
-- Self-service sign-up with email and password (verified), plus Google, GitHub and Microsoft sign-in. Password reset. Admin-controlled allowed email domains and invite links.
+- ~~One organisation per deployment. Every member can see the directory and DM any other member.~~ Superseded 2026-12-06 by `docs/specs/2026-12-teams-connections-roles.md`: many private company workspaces per deployment with a visible switcher, no automatic entry to Relay HQ, DMs only between accepted connections, and owner-defined roles.
+- Self-service sign-up with email and password (verified), plus Google, GitHub and Microsoft sign-in. Password reset. Admin-controlled allowed email domains and invite links. (Sign-in moved to Better Auth in December 2026: `docs/specs/2026-12-better-auth.md`.)
 - Keep the current document store (`relay_state` row or `data/db.json`) and single server process. New features extend the document.
 - Management features beyond chat: tasks and projects, calendar and meetings, announcements with read receipts, polls, people directory with org chart, personal profile and availability, notifications centre with email digests, file library, full-text search.
 - A redesigned app shell: three-pane layout, command palette, light and dark theme, virtualised message list, keyboard navigation, mobile layout, accessible contrast and focus states.
