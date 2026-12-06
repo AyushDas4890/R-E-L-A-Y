@@ -608,6 +608,17 @@ export function createPageRuntime(deps: PageDeps) {
     favoritesFor,
     inboxFor,
     teamspacesFor: (userId: string): Teamspace[] => visibleSpaces(core, userId),
+    // A company role was deleted: teamspaces stop naming it (and open up again if it was the only one).
+    dropRole: (roleId: string): void => {
+      let changed = false;
+      for (const s of Object.values(index.teamspaces)) {
+        if (!s.roles?.includes(roleId)) continue;
+        s.roles = s.roles.filter((r) => r !== roleId);
+        if (!s.roles.length) delete s.roles;
+        changed = true;
+      }
+      if (changed) core.touchIndex();
+    },
     // A person's role or membership changed: what they may see did too.
     resync: (userId: string): void => {
       const nodes = nodesFor(userId);

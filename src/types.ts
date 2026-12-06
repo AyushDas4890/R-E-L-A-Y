@@ -1,3 +1,4 @@
+import type { Permission, RoleDef } from './roles.ts';
 export interface UserStatus {
   emoji: string;
   text: string;
@@ -17,6 +18,10 @@ export interface User {
   email?: string;
   // Left or was removed. Kept so old messages still show a name; hidden from people lists.
   inactive?: boolean;
+  // A custom role of this workspace; without one, `role` decides what they may do (src/roles.ts).
+  customRole?: string;
+  // Their @handle, the same in every workspace (from the people document).
+  handle?: string;
 }
 
 export interface Invite {
@@ -38,6 +43,8 @@ export interface Channel {
   members: string[];
   createdAt: number;
   postingPolicy?: 'everyone' | 'admins';
+  // When set, only people with one of these roles (and the owner) may see or join it.
+  roles?: string[];
 }
 
 export interface FileAttachment {
@@ -283,6 +290,21 @@ export interface Snapshot {
   pageFavorites: string[];
   teamspaces: Teamspace[];
   inbox: InboxItem[];
+  // This workspace's roles, and what the person may do here (the server enforces it; the UI only hides).
+  roles: RoleDef[];
+  myPermissions: Permission[];
+}
+
+export type PersonState = 'connected' | 'outgoing' | 'incoming' | 'none';
+// Someone found or listed on the Connections page. Never carries an email.
+export interface PersonHit { id: string; name: string; handle: string; avatarUrl?: string; state: PersonState }
+export interface ConnectionRequest { id: string; person: PersonHit; at: number }
+export interface ConnectionsState {
+  connected: PersonHit[];
+  incoming: ConnectionRequest[];
+  outgoing: ConnectionRequest[];
+  blocked: PersonHit[];
+  me: { id: string; handle: string; onboarded: number };
 }
 
 // A change to a database, as the people who have it open receive it. Every list holds whole items
@@ -557,6 +579,8 @@ export interface Teamspace {
   kind: 'default' | 'open' | 'closed' | 'private';
   // Member user id -> role in this teamspace.
   members: Record<string, 'owner' | 'member'>;
+  // When set, only people with one of these roles (and the owner) may see it or open its pages.
+  roles?: string[];
 }
 
 export interface Reminder { id: string; userId: string; pageId: string; at: number; text: string }
@@ -729,7 +753,7 @@ export type ClientEvent =
   | { t: 'pageRestoreVersion'; id: string; versionId: string }
   | { t: 'pageVerify'; id: string; days: number }
   | { t: 'pagePublish'; id: string; on: boolean; duplicate?: boolean }
-  | { t: 'teamspace'; op: 'create' | 'update' | 'delete' | 'join' | 'leave' | 'setMember' | 'removeMember'; id?: string; name?: string; icon?: string; description?: string; kind?: Teamspace['kind']; userId?: string; role?: 'owner' | 'member' }
+  | { t: 'teamspace'; op: 'create' | 'update' | 'delete' | 'join' | 'leave' | 'setMember' | 'removeMember'; id?: string; name?: string; icon?: string; description?: string; kind?: Teamspace['kind']; userId?: string; role?: 'owner' | 'member'; roles?: string[] }
   | { t: 'search'; q: string }
   | { t: 'inboxRead'; id: string }
   | { t: 'inboxArchive'; id: string }
@@ -745,7 +769,22 @@ export type ClientEvent =
   | { t: 'pageClose'; id: string }
   // `keep`: nobody is there to settle a clash, so a line someone else changed meanwhile keeps both texts.
   | { t: 'blockOps'; id: string; ops: BlockOp[]; keep?: boolean }
-  | { t: 'pagePresence'; id: string; cursor: string | null };
+  | { t: 'pagePresence'; id: string; cursor: string | null }
+  // Connections: global, so they work on Home as well as in a workspace (docs/specs/2026-12-teams-connections-roles.md).
+  | { t: 'peopleSearch'; q: string }
+  | { t: 'connect'; userId: string }
+  | { t: 'connectAnswer'; id: string; accept: boolean }
+  | { t: 'connectWithdraw'; id: string }
+  | { t: 'disconnect'; userId: string }
+  | { t: 'block'; userId: string; on: boolean }
+  | { t: 'setHandle'; handle: string }
+  | { t: 'onboarded' }
+  // Company roles.
+  | { t: 'roleSave'; role: Pick<RoleDef, 'id' | 'name' | 'color' | 'permissions'> }
+  | { t: 'roleDelete'; id: string }
+  | { t: 'assignRole'; userId: string; roleId: string }
+  | { t: 'transferOwnership'; userId: string }
+  | { t: 'channelRoles'; channelId: string; roles: string[] };
 
 export type ServerEvent =
   | { t: 'init'; snapshot: Snapshot }
@@ -807,6 +846,11 @@ export type ServerEvent =
   | { t: 'calendarFeed'; items: CalendarItem[]; dbs: CalendarDb[] }
   // Lets this tab load pictures from elsewhere through the server (see src/pictures.ts).
   | { t: 'imageKey'; key: string }
+  | { t: 'connections'; state: ConnectionsState }
+  | { t: 'peopleResults'; q: string; people: PersonHit[] }
+  // A new request, or one of yours accepted: for a toast.
+  | { t: 'connectionNews'; kind: 'request' | 'accepted'; person: PersonHit }
+  | { t: 'roles'; roles: RoleDef[]; myPermissions: Permission[] }
   | { t: 'error'; message: string; code?: 'auth-required' | 'invite-required' | 'no-workspace' | 'removed' | 'left' | 'domain' | 'unverified' | 'owner-pending' };
 
 export interface Analytics {

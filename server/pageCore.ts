@@ -23,6 +23,8 @@ export interface PageDeps {
   groupMembers?: (groupId: string) => string[];
   send: (ws: WebSocket, ev: ServerEvent) => void;
   audit: (actor: string, action: string, detail: string) => void;
+  // Whether a company role with this id exists, for limiting a teamspace to some roles.
+  roleExists?: (id: string) => boolean;
   now?: () => number;
   newId?: () => string;
 }

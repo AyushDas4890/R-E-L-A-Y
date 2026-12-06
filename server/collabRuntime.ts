@@ -2,7 +2,7 @@
 // the inbox and search. Every event checks the person's level on the page first (see pages.ts).
 import { randomBytes } from 'node:crypto';
 import type { Block, BlockOp, Page, PageComment, PageShare, SearchHit, Teamspace, ClientEvent } from '../src/types.ts';
-import { GENERAL, applyOps, atLeast, cleanRich, getPage, nodeFor, plainText, subtree, type PageBody } from './pages.ts';
+import { GENERAL, applyOps, spaceRoleOk, whoMay, atLeast, cleanRich, getPage, nodeFor, plainText, subtree, type PageBody } from './pages.ts';
 import type { Core, Handler } from './pageCore.ts';
 import { titleOfRow } from './dbRuntime.ts';
 import { cleanUpload } from './files.ts';
@@ -29,6 +29,7 @@ export function visibleSpaces(core: Core, userId: string): Teamspace[] {
   const out: Teamspace[] = [];
   if (!guest) out.push({ id: GENERAL, name: core.deps.workspaceName() || 'General', icon: '🏢', description: 'Everyone in the workspace', kind: 'default', members: {} });
   for (const s of Object.values(core.index.teamspaces)) {
+    if (!spaceRoleOk(s, who)) continue;
     if (s.members[userId] || (!guest && s.kind !== 'private')) out.push(s);
   }
   return out;
@@ -200,6 +201,10 @@ export function createCollabRuntime(core: Core): Handler {
       case 'pageUpload': {
         const t = await core.target(ws, userId, ev.id, 'edit');
         if (!t) return true;
+        if (!whoMay(who, 'uploadFiles', true)) {
+          core.deps.send(ws, { t: 'error', message: 'Your role in this workspace can’t upload files.' });
+          return true;
+        }
         const file = cleanUpload(ev.file);
         if (!file || !core.deps.offload || typeof ev.blockId !== 'string' || ev.blockId.length > 64) {
           core.deps.send(ws, { t: 'error', message: file ? 'File uploads aren’t set up on this server. Paste a link instead.' : 'That file couldn’t be uploaded (limit 10 MB).' });
@@ -453,7 +458,7 @@ export function createCollabRuntime(core: Core): Handler {
         const people = core.deps.people();
         const onlyOwner = (s: Teamspace, uid: string) => s.members[uid] === 'owner' && !Object.entries(s.members).some(([u, r]) => u !== uid && r === 'owner');
         if (ev.op === 'create') {
-          if (who.role === 'guest') return fail('Guests can’t create teamspaces.'), true;
+          if (!whoMay(who, 'manageChannels', who.role !== 'guest')) return fail('Your role in this workspace can’t create teamspaces.'), true;
           if (Object.keys(index.teamspaces).length >= MAX_SPACES) return fail(`A workspace can have up to ${MAX_SPACES} teamspaces.`), true;
           const name = typeof ev.name === 'string' ? ev.name.trim().slice(0, 60) : '';
           if (!name) return fail('Give the teamspace a name.'), true;
@@ -472,13 +477,21 @@ export function createCollabRuntime(core: Core): Handler {
           if (typeof ev.icon === 'string' && ev.icon.length <= 16 && !/[<>"'&]/.test(ev.icon)) space.icon = ev.icon;
           if (typeof ev.description === 'string') space.description = ev.description.slice(0, 300);
           if (ev.kind === 'open' || ev.kind === 'closed' || ev.kind === 'private') space.kind = ev.kind;
+          if (Array.isArray(ev.roles)) {
+            // Limiting a space to some roles is a workspace-wide decision (spec section 4).
+            if (!whoMay(who, 'manageWorkspace', who.role === 'owner' || who.role === 'admin')) return fail('Your role can’t limit who sees a teamspace.'), true;
+            const list = [...new Set(ev.roles.filter((r): r is string => typeof r === 'string' && !!core.deps.roleExists?.(r)))];
+            if (list.length) space.roles = list;
+            else delete space.roles;
+            core.deps.audit(userId, 'space.roles', `${space.name}: ${list.length ? list.join(', ') : 'everyone'}`);
+          }
         } else if (ev.op === 'delete') {
           if (!manage) return core.denied(ws), true;
           if (Object.values(index.pages).some((p) => p.teamspaceId === space.id)) return fail('Move or delete this teamspace’s pages first.'), true;
           delete index.teamspaces[space.id];
           core.deps.audit(userId, 'teamspace.delete', space.name);
         } else if (ev.op === 'join') {
-          if (who.role === 'guest' || space.kind !== 'open') return fail('You can’t join that teamspace on your own.'), true;
+          if (who.role === 'guest' || space.kind !== 'open' || !spaceRoleOk(space, who)) return fail('You can’t join that teamspace on your own.'), true;
           space.members[userId] = 'member';
         } else if (ev.op === 'leave') {
           if (!space.members[userId]) return true;

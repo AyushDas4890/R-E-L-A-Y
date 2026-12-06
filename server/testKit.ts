@@ -33,7 +33,7 @@ export async function serve(env: Record<string, string> = {}): Promise<Served> {
   dataOf.set(port, data);
   const start = async () => {
     const child = spawn(process.execPath, [path.join(root, 'server/index.ts')], {
-      env: { ...process.env, PORT: String(port), DATA_DIR: data, NODE_ENV: 'development', SUPABASE_URL: '', SUPABASE_SERVICE_ROLE_KEY: '', BETTER_AUTH_SECRET: '', BETTER_AUTH_URL: '', RELAY_APP_URL: '', RELAY_EMAIL_PROVIDER: 'outbox', RELAY_TEST_USER_IDS: '1', RELAY_OWNER_EMAIL: '', ...env },
+      env: { ...process.env, PORT: String(port), DATA_DIR: data, NODE_ENV: 'development', SUPABASE_URL: '', SUPABASE_SERVICE_ROLE_KEY: '', BETTER_AUTH_SECRET: '', BETTER_AUTH_URL: '', RELAY_APP_URL: '', RELAY_EMAIL_PROVIDER: 'outbox', RELAY_TEST_USER_IDS: '1', RELAY_OWNER_EMAIL: '', RELAY_OPEN_HQ: '1', ...env },
       stdio: process.env.RELAY_TEST_LOG ? 'inherit' : 'ignore',
     });
     for (let i = 0; i < 150; i++) {
@@ -131,7 +131,8 @@ export const tabsOf = (port: () => number) => class Tab {
   static async join(who: string, workspace?: string): Promise<Tab> {
     const token = who.includes('.') ? who : await tokenOf(port(), who);
     const t = await Tab.open();
-    await t.ask({ t: 'auth', token, workspace });
+    // Nobody lands in Relay HQ by default any more, so the suites that live there ask for it.
+    await t.ask({ t: 'auth', token, workspace: workspace ?? 'hq' });
     return t;
   }
   send(ev: unknown): void {
@@ -142,6 +143,13 @@ export const tabsOf = (port: () => number) => class Tab {
     this.send(ev);
     await sleep(ms);
     return this.ev.slice(from);
+  }
+  // DMs open only between connections: this person asks, the other accepts.
+  async connect(other: Tab): Promise<void> {
+    const them = other.last('connections')!.state.me.id as string;
+    await this.ask({ t: 'connect', userId: them });
+    const req = (other.last('connections')!.state.incoming as { id: string; person: { id: string } }[]).find((r) => r.person.id === this.last('connections')!.state.me.id);
+    if (req) await other.ask({ t: 'connectAnswer', id: req.id, accept: true });
   }
   last(type: string): Ev | undefined {
     return this.ev.filter((e) => e.t === type).at(-1);

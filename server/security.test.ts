@@ -66,6 +66,7 @@ test('a call in a DM is invisible to everyone else', async () => {
   const a = await Tab.join('owner1');
   const b = await Tab.join('bob');
   const c = await Tab.join('carol');
+  await a.connect(b);
   await a.ask({ t: 'openDM', userId: 'bob' });
   await a.ask({ t: 'huddle', channelId: 'dm-bob-owner1', action: 'join' });
   assert.equal(b.last('huddles')!.huddles.length, 1);
@@ -210,6 +211,7 @@ test('saving and starring only take things that exist and can be seen', async ()
 test('a person who erased their account and came back can talk to the same people again', async () => {
   const a = await Tab.join('owner1');
   const e = await Tab.join('erin');
+  await e.connect(a);
   await e.ask({ t: 'openDM', userId: 'owner1' });
   await e.ask({ t: 'send', channelId: 'dm-erin-owner1', text: 'first life' });
   await e.ask({ t: 'deleteMyAccount' });

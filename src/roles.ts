@@ -1,0 +1,85 @@
+// Company roles: a permission matrix per workspace, shared by the server (which enforces it in server/access.ts)
+// and the UI (which only hides what the server would refuse). See docs/specs/2026-12-teams-connections-roles.md.
+import type { Role, User } from './types.ts';
+
+export const PERMISSIONS = [
+  { key: 'manageWorkspace', label: 'Manage workspace', hint: 'Rename, settings, legal holds, reports, exports, user groups, channel access' },
+  { key: 'manageRoles', label: 'Manage roles', hint: 'Create and edit roles, give people roles' },
+  { key: 'inviteMembers', label: 'Invite members', hint: 'Create and revoke invites, restore removed people' },
+  { key: 'removeMembers', label: 'Remove members', hint: 'Take people out of the workspace' },
+  { key: 'manageChannels', label: 'Create channels and spaces', hint: 'New channels and teamspaces' },
+  { key: 'deleteMessages', label: "Delete others' messages", hint: 'Remove any message' },
+  { key: 'managePipelines', label: 'Manage pipelines', hint: 'Create and change pipelines and their stages' },
+  { key: 'moderateHuddles', label: 'Moderate huddles', hint: 'Mute or disconnect people in a huddle' },
+  { key: 'uploadFiles', label: 'Upload files', hint: 'Attach files to messages and pages' },
+  { key: 'viewAnalytics', label: 'View analytics', hint: 'Workspace analytics' },
+  { key: 'dmMembers', label: 'DM members', hint: 'Direct messages with connections' },
+] as const;
+
+export type Permission = (typeof PERMISSIONS)[number]['key'];
+const ALL = PERMISSIONS.map((p) => p.key) as Permission[];
+const KNOWN = new Set<string>(ALL);
+
+export interface RoleDef {
+  id: string;
+  name: string;
+  color: string;
+  permissions: Permission[];
+  // owner, admin, member, guest: always present, never deleted.
+  builtIn?: boolean;
+}
+
+export const BUILT_IN_IDS: readonly Role[] = ['owner', 'admin', 'member', 'guest'];
+export const MAX_CUSTOM_ROLES = 30;
+
+// Defaults match what each base role could do before roles existed.
+export function builtInRoles(): RoleDef[] {
+  return [
+    { id: 'owner', name: 'Owner', color: '#e0577d', permissions: [...ALL], builtIn: true },
+    { id: 'admin', name: 'Admin', color: '#7c5cff', permissions: ALL.filter((p) => p !== 'manageRoles'), builtIn: true },
+    { id: 'member', name: 'Member', color: '#3b9cff', permissions: ['manageChannels', 'uploadFiles', 'dmMembers'], builtIn: true },
+    { id: 'guest', name: 'Guest', color: '#8a8f98', permissions: ['uploadFiles', 'dmMembers'], builtIn: true },
+  ];
+}
+
+const COLOR = /^#[0-9a-f]{6}$/i;
+export const cleanPermissions = (list: unknown): Permission[] => (Array.isArray(list) ? [...new Set(list.filter((p): p is Permission => typeof p === 'string' && KNOWN.has(p)))] : []);
+
+// Stored roles as normalize() wants them: the four built-in ones first (owner always holding everything), then
+// well-formed custom ones. Anything unknown is dropped.
+export function cleanRoles(stored: unknown): RoleDef[] {
+  const list = Array.isArray(stored) ? stored.filter((r): r is Partial<RoleDef> => !!r && typeof r === 'object') : [];
+  const byId = new Map(list.filter((r) => typeof r.id === 'string').map((r) => [r.id as string, r]));
+  const builtIn = builtInRoles().map((d) => {
+    const s = byId.get(d.id);
+    if (!s || d.id === 'owner') return d;
+    return { ...d, name: typeof s.name === 'string' && s.name.trim() ? s.name.trim().slice(0, 40) : d.name, color: typeof s.color === 'string' && COLOR.test(s.color) ? s.color : d.color, permissions: Array.isArray(s.permissions) ? cleanPermissions(s.permissions) : d.permissions };
+  });
+  const custom = list
+    .filter((r) => typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id) && !BUILT_IN_IDS.includes(r.id as Role) && typeof r.name === 'string' && r.name.trim())
+    .slice(0, MAX_CUSTOM_ROLES)
+    .map((r) => ({ id: r.id as string, name: (r.name as string).trim().slice(0, 40), color: typeof r.color === 'string' && COLOR.test(r.color) ? r.color : '#8a8f98', permissions: cleanPermissions(r.permissions) }));
+  return [...builtIn, ...custom];
+}
+
+// The role that decides what this person may do: their custom role, or else their base role.
+export function roleIdOf(user: User | undefined, roles: RoleDef[]): string {
+  if (!user) return 'guest';
+  if (user.role === 'owner') return 'owner';
+  if (user.customRole && roles.some((r) => r.id === user.customRole && !r.builtIn)) return user.customRole;
+  return user.role ?? 'member';
+}
+
+export function permissionsOf(user: User | undefined, roles: RoleDef[]): Set<Permission> {
+  if (!user || user.inactive || user.bot) return new Set();
+  if (user.role === 'owner') return new Set(ALL);
+  const id = roleIdOf(user, roles);
+  return new Set(roles.find((r) => r.id === id)?.permissions ?? []);
+}
+
+// Who may see a channel or space limited to some roles. The owner always may; an empty list means everyone.
+export function roleAllowed(allowed: string[] | undefined, user: User | undefined, roles: RoleDef[]): boolean {
+  if (!allowed?.length) return true;
+  if (user?.role === 'owner') return true;
+  return allowed.includes(roleIdOf(user, roles));
+}

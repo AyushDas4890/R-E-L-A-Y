@@ -1,0 +1,136 @@
+// Closed workspaces, connections and company roles on a real server (docs/specs/2026-12-teams-connections-roles.md).
+// This server runs as production does: Relay HQ is closed and nobody is sent into it.
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { serve, tabsOf, tokenOf, type Ev, type Served } from './testKit.ts';
+
+let srv: Served;
+const Tab = tabsOf(() => srv.port);
+type Tab = InstanceType<typeof Tab>;
+
+before(async () => {
+  srv = await serve({ RELAY_OPEN_HQ: '' });
+});
+after(() => srv.stop());
+
+const errorIn = (evs: Ev[]) => evs.find((e) => e.t === 'error');
+const file = { name: 'notes.txt', type: 'text/plain', size: 3, dataUrl: 'data:text/plain;base64,YWJj' };
+let ws = '';
+let founder: Tab;
+let bea: Tab;
+
+test('nobody is sent into Relay HQ: a newcomer starts a company workspace and owns it', async () => {
+  const t = await Tab.open();
+  const r = await t.ask({ t: 'auth', token: await tokenOf(srv.port, 'founder') }, 200);
+  assert.equal(errorIn(r)?.code, 'no-workspace');
+  assert.deepEqual(r.find((e) => e.t === 'workspaces')!.mine, []);
+  // Asking for HQ by name doesn't help either: it is invite-only now.
+  assert.equal(errorIn(await t.ask({ t: 'auth', token: await tokenOf(srv.port, 'founder'), workspace: 'hq' }, 200))?.code, 'invite-required');
+  const made = await t.ask({ t: 'createWorkspace', name: 'Acme' }, 300);
+  ws = made.find((e) => e.t === 'workspaceCreated')!.id;
+  founder = await Tab.join('founder', ws);
+  assert.equal(founder.snap.users.founder.role, 'owner');
+  assert.ok(founder.snap.myPermissions.includes('manageRoles'));
+  // Everyone gets a handle on their first sign-in.
+  assert.equal(founder.last('connections')!.state.me.handle, 'founder');
+  t.ws.close();
+});
+
+test('someone invited joins; they can’t DM until the other person accepts their request', async () => {
+  await founder.ask({ t: 'inviteCreate' });
+  const code = founder.last('admin')!.admin.invites[0].code;
+  bea = await Tab.open();
+  await bea.ask({ t: 'auth', token: await tokenOf(srv.port, 'bea'), invite: code }, 250);
+  assert.equal(bea.snap.workspace.id, ws);
+  assert.equal(bea.snap.users.bea.role, 'member');
+
+  assert.match(errorIn(await bea.ask({ t: 'openDM', userId: 'founder' }))!.message, /Connect with this person first/);
+  // An existing DM channel can't be written to either.
+  assert.equal((await bea.ask({ t: 'send', channelId: 'dm-bea-founder', text: 'hi' })).some((e) => e.t === 'message'), false);
+
+  await bea.ask({ t: 'connect', userId: 'founder' });
+  const news = founder.last('connectionNews')!;
+  assert.equal(news.kind, 'request');
+  assert.equal(news.person.id, 'bea');
+  assert.equal(JSON.stringify(founder.last('connections')).includes('@relay.test'), false, 'no emails');
+  assert.match(errorIn(await bea.ask({ t: 'openDM', userId: 'founder' }))!.message, /Connect/, 'a pending request is not enough');
+
+  const req = founder.last('connections')!.state.incoming[0];
+  await founder.ask({ t: 'connectAnswer', id: req.id, accept: true });
+  assert.equal(bea.last('connectionNews')!.kind, 'accepted');
+  const opened = await bea.ask({ t: 'openDM', userId: 'founder' });
+  assert.ok(opened.some((e) => e.t === 'channel' && e.channel.id === 'dm-bea-founder'));
+  assert.ok((await bea.ask({ t: 'send', channelId: 'dm-bea-founder', text: 'hello' })).some((e) => e.t === 'message'));
+
+  // Removing the connection closes the DM again.
+  await founder.ask({ t: 'disconnect', userId: 'bea' });
+  assert.match(errorIn(await bea.ask({ t: 'send', channelId: 'dm-bea-founder', text: 'still there?' }))!.message, /Connect/);
+});
+
+test('search finds handles and whole emails, never part of one, and never someone who blocked you', async () => {
+  const ask = async (q: string) => (await bea.ask({ t: 'peopleSearch', q })).find((e) => e.t === 'peopleResults')!.people.map((p: { id: string }) => p.id);
+  assert.deepEqual(await ask('@found'), ['founder']);
+  assert.deepEqual(await ask('founder@relay.test'), ['founder']);
+  assert.deepEqual(await ask('founder@relay'), []);
+  assert.equal(JSON.stringify(await bea.ask({ t: 'peopleSearch', q: 'founder' })).includes('@relay.test'), false);
+  await founder.ask({ t: 'block', userId: 'bea', on: true });
+  assert.deepEqual(await ask('@found'), []);
+  assert.match(errorIn(await bea.ask({ t: 'connect', userId: 'founder' }))!.message, /can’t connect/);
+  await founder.ask({ t: 'block', userId: 'bea', on: false });
+  // A handle can be changed, and the new one shows in the workspace.
+  await bea.ask({ t: 'setHandle', handle: '@Bea.Builds' });
+  assert.equal(bea.last('connections')!.state.me.handle, 'bea.builds');
+  assert.equal(founder.last('user')!.user.handle, 'bea.builds');
+  assert.match(errorIn(await bea.ask({ t: 'setHandle', handle: 'founder' }))!.message, /taken/);
+});
+
+test('a custom role without "Upload files" can’t attach a file, and every role change is audited', async () => {
+  assert.ok((await bea.ask({ t: 'send', channelId: 'general', text: 'with a file', files: [file] }, 300)).some((e) => e.t === 'message'));
+  await founder.ask({ t: 'roleSave', role: { id: 'new', name: 'Viewer', color: '#336699', permissions: ['dmMembers'] } });
+  const viewer = founder.snap.roles.find((r) => r.name === 'Viewer')!;
+  assert.deepEqual(viewer.permissions, ['dmMembers']);
+  await founder.ask({ t: 'assignRole', userId: 'bea', roleId: viewer.id });
+  assert.equal(bea.snap.users.bea.customRole, viewer.id);
+  assert.deepEqual(bea.snap.myPermissions, ['dmMembers']);
+  const r = await bea.ask({ t: 'send', channelId: 'general', text: 'another file', files: [file] }, 300);
+  assert.match(errorIn(r)!.message, /can’t upload files/);
+  assert.equal(r.some((e) => e.t === 'message'), false);
+  // Nor create channels, nor change roles.
+  assert.match(errorIn(await bea.ask({ t: 'createChannel', name: 'mine', topic: '', kind: 'public' }))!.message, /can’t create channels/);
+  assert.match(errorIn(await bea.ask({ t: 'roleSave', role: { id: viewer.id, name: 'Viewer', color: '#336699', permissions: ['dmMembers', 'uploadFiles'] } }))!.message, /Manage roles/);
+  const actions = founder.last('admin')!.admin.audit.map((a: { action: string }) => a.action);
+  for (const a of ['role.create', 'role.assign']) assert.ok(actions.includes(a), a);
+});
+
+test('a channel limited to some roles is invisible to everyone else', async () => {
+  const ch = (await founder.ask({ t: 'createChannel', name: 'leads', topic: '', kind: 'public' })).find((e) => e.t === 'channel')!.channel;
+  assert.ok(bea.snap.channels[ch.id] || bea.ev.some((e) => e.t === 'channel' && e.channel.id === ch.id), 'public at first');
+  await founder.ask({ t: 'channelRoles', channelId: ch.id, roles: ['admin'] }, 250);
+  assert.equal(bea.snap.channels[ch.id], undefined);
+  assert.equal((await bea.ask({ t: 'join', channelId: ch.id })).some((e) => e.t === 'channel'), false);
+  assert.ok(founder.snap.channels[ch.id], 'the owner always sees it');
+  assert.match(errorIn(await bea.ask({ t: 'channelRoles', channelId: ch.id, roles: [] }))!.message, /can’t limit/);
+});
+
+test('ownership moves only through Transfer ownership', async () => {
+  assert.match(errorIn(await founder.ask({ t: 'assignRole', userId: 'bea', roleId: 'owner' }))!.message, /Transfer ownership/);
+  assert.match(errorIn(await founder.ask({ t: 'role', userId: 'bea', role: 'owner' }))!.message, /Transfer ownership/);
+  assert.match(errorIn(await bea.ask({ t: 'transferOwnership', userId: 'founder' }))!.message, /Only the owner/);
+  await founder.ask({ t: 'transferOwnership', userId: 'bea' }, 250);
+  assert.equal(bea.snap.users.bea.role, 'owner');
+  assert.equal(bea.snap.users.bea.customRole, undefined);
+  assert.equal(founder.snap.users.founder.role, 'admin');
+  assert.ok(bea.last('admin')!.admin.audit.some((a: { action: string }) => a.action === 'owner.transfer'));
+});
+
+test('connections and handles survive a restart', async () => {
+  await bea.ask({ t: 'connect', userId: 'founder' });
+  const req = founder.last('connections')!.state.incoming[0];
+  await founder.ask({ t: 'connectAnswer', id: req.id, accept: true }, 400);
+  await srv.restart();
+  const again = await Tab.join('bea', ws);
+  const state = again.last('connections')!.state;
+  assert.equal(state.me.handle, 'bea.builds');
+  assert.deepEqual(state.connected.map((p: { id: string }) => p.id), ['founder']);
+  assert.ok((await again.ask({ t: 'openDM', userId: 'founder' })).some((e) => e.t === 'channel'));
+});

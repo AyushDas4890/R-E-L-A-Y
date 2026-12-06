@@ -18,7 +18,14 @@ export const BLOCK_TYPES: readonly BlockType[] = [
 ];
 
 export type Pages = Record<string, Page>;
-export interface Who { id: string; role?: User['role']; inactive?: boolean; bot?: boolean; groups?: string[] }
+// roleId and perms: the person's company role in this workspace and what it allows (src/roles.ts).
+export interface Who { id: string; role?: User['role']; inactive?: boolean; bot?: boolean; groups?: string[]; roleId?: string; perms?: string[] }
+
+// What a person's company role allows. A caller that knows nothing of roles (no `perms`) gets the old rule.
+export const whoMay = (who: Who, perm: string, otherwise: boolean): boolean => (who.perms ? who.perms.includes(perm) : otherwise);
+
+// A teamspace limited to some roles is closed to everyone else, its own members included; the owner always passes.
+export const spaceRoleOk = (space: Teamspace, who: Who): boolean => !space.roles?.length || who.role === 'owner' || (!!who.roleId && space.roles.includes(who.roleId));
 export interface StoredVersion { id: string; at: number; by: string; title: string; blocks: Block[] }
 export interface PageBody {
   id: string;
@@ -85,6 +92,8 @@ export function levelFor(pages: Pages, page: Page, who: Who | undefined, spaces?
   const admin = who.role === 'owner' || who.role === 'admin';
   if (ts !== null && ts !== GENERAL && spaces && !space) {
     // The teamspace is gone: only its pages' creators keep them.
+    if (page.createdBy !== who.id) best = 0;
+  } else if (space && !spaceRoleOk(space, who)) {
     if (page.createdBy !== who.id) best = 0;
   } else if (space) {
     // Teamspaces other than the default: members edit, owners manage, and the kind decides what outsiders see.
@@ -207,7 +216,7 @@ export function orderAfter(pages: Pages, parentId: string | null, teamspaceId: s
 // May this person add top-level pages to a teamspace? Members and owners do; admins may in any that is not private.
 export function spaceAllows(spaces: Spaces, id: string, who: Who): boolean {
   const space = Object.hasOwn(spaces, id) ? spaces[id] : undefined;
-  if (!space) return false;
+  if (!space || !spaceRoleOk(space, who)) return false;
   return Object.hasOwn(space.members, who.id) || (space.kind !== 'private' && (who.role === 'owner' || who.role === 'admin'));
 }
 

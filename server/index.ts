@@ -39,7 +39,6 @@ import {
   huddleNote,
   INVITE_MS,
   isAdmin,
-  canModerateHuddles,
   pruneRetention,
   scheduleDue,
   summarizeText,
@@ -62,7 +61,10 @@ import { servePicture } from './pictures.ts';
 import { isCursor, olderMessages, recentMessages } from './history.ts';
 import { consoleProvider, createMailer, type EmailProvider } from './mailer.ts';
 import { digest, digestLine, enqueue, mayEmail, recipients, takeDue, type Outbox } from './notifications.ts';
-import { applyListPatch, mergeWorkflows, removeVerdict, userView } from './access.ts';
+import { applyListPatch, assignVerdict, can, isBuiltInRole, mergeWorkflows, removeVerdict, roleDeleteVerdict, roleSaveVerdict, transferVerdict, userView } from './access.ts';
+import { cleanPermissions, cleanRoles, permissionsOf, roleAllowed, roleIdOf, type Permission, type RoleDef } from '../src/roles.ts';
+import { answer, cleanPeople, connectExistingDMs, connectionsFor, emptyPeople, hitOf, mayDM, remove as removeConnection, request as requestConnection, search as searchPeople, setBlock, withdraw, type PeopleDoc } from './connections.ts';
+import { handleProblem, normalizeHandle, suggestHandle } from './handles.ts';
 import { cleanPrefs, mergeImport, visiblePrefs, withDnd, withEmail, withLevel, withRead } from './prefs.ts';
 import { createPageRuntime } from './pageRuntime.ts';
 import { NOT_FOUND_HTML, publishHeaders, renderPublished } from './publish.ts';
@@ -119,7 +121,10 @@ interface DB {
   starred: Record<string, string[]>;
   prefs: Record<string, UserPrefs>;
   removed: string[];
-  meta: { name: string; color: string; createdAt: number; createdBy?: string };
+  // Built-in and custom roles (src/roles.ts). Filled by normalize().
+  roles: RoleDef[];
+  // closedAt: when Relay HQ stopped letting anyone in (docs/specs/2026-12-teams-connections-roles.md, section 1).
+  meta: { name: string; color: string; createdAt: number; createdBy?: string; closedAt?: number };
 }
 
 const DEFAULT_SETTINGS: Settings = { retentionDays: 0, terms: '', termsVersion: 0, barriers: [], allowedDomains: [], defaultRole: 'member', defaultChannels: ['general', 'random'], orgName: '' };
@@ -192,6 +197,7 @@ function seed(name = 'Relay HQ', createdBy?: string, inviteOnly = false): DB {
     starred: {},
     prefs: {},
     removed: [],
+    roles: cleanRoles(undefined),
     meta: { name, color: WORKSPACE_COLORS[Math.floor(Math.random() * WORKSPACE_COLORS.length)], createdAt: now, createdBy },
   };
   db.messages.push({
@@ -249,6 +255,7 @@ function normalize(stored: Partial<DB> & Pick<DB, 'users' | 'channels' | 'messag
     ...stored,
     meta: { name: 'Relay HQ', color: '#f5a400', createdAt: 0, ...stored.meta },
     settings: { ...DEFAULT_SETTINGS, ...stored.settings },
+    roles: cleanRoles(stored.roles),
   };
   // Everything looked up with an id that came from a client.
   db.users = table(db.users);
@@ -355,16 +362,31 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     groupMembers: (gid) => db.groups.find((g) => g.id === gid)?.members ?? [],
     who: (userId) => {
       const u = db.users[userId];
-      return u ? { id: u.id, role: u.role, inactive: u.inactive, bot: u.bot, groups: db.groups.filter((g) => g.members.includes(userId)).map((g) => g.id) } : undefined;
+      return u ? { id: u.id, role: u.role, inactive: u.inactive, bot: u.bot, groups: db.groups.filter((g) => g.members.includes(userId)).map((g) => g.id), roleId: roleIdOf(u, db.roles), perms: [...permissionsOf(u, db.roles)] } : undefined;
     },
     people: () => Object.fromEntries(Object.values(db.users).filter((u) => !u.inactive && !u.bot).map((u) => [u.id, u.name])),
     send,
     audit: (actor, action, detail) => audit(actor, action, detail),
+    roleExists: (roleId) => db.roles.some((r) => r.id === roleId),
   });
 
   function canSee(ch: Channel, userId: string): boolean {
+    // A channel limited to some roles is closed to everyone else, members included (spec section 4).
+    if (ch.kind !== 'dm' && !roleAllowed(ch.roles, db.users[userId], db.roles)) return false;
     if (db.users[userId]?.role === 'guest') return ch.members.includes(userId);
     return ch.kind === 'public' || ch.members.includes(userId);
+  }
+
+  // Every permission check in this workspace (src/roles.ts, server/access.ts).
+  const allowed = (userId: string, perm: Permission): boolean => can(db.users[userId], db.roles, perm);
+  // The admin console's data goes to anyone who looks after some part of the workspace.
+  const ADMIN_PERMS: Permission[] = ['manageWorkspace', 'manageRoles', 'inviteMembers', 'removeMembers'];
+  const seesAdmin = (userId: string): boolean => isAdmin(db.users[userId]) || ADMIN_PERMS.some((p) => allowed(userId, p));
+  const deny = (ws: WebSocket, what: string) => send(ws, { t: 'error', message: `Your role in ${db.meta.name} can’t ${what}.` });
+
+  // The DM rule (server/connections.ts): a connection, "DM members", no barrier. Yourself and the bot always.
+  function dmVerdict(userId: string, other: string) {
+    return mayDM(people, userId, other, { bot: BOT_ID, canDM: allowed(userId, 'dmMembers'), barred: barred(userId, other, db.groups, db.settings.barriers) });
   }
 
   function adminData(): AdminData {
@@ -380,7 +402,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
   }
 
   function broadcastAdmin(): void {
-    broadcast({ t: 'admin', admin: adminData() }, (uid) => isAdmin(db.users[uid]));
+    broadcast({ t: 'admin', admin: adminData() }, seesAdmin);
   }
 
   function audit(actor: string, action: string, detail: string): void {
@@ -397,6 +419,16 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
 
   function resendInit(userId: string): void {
     for (const [ws, uid] of clients) if (uid === userId) send(ws, { t: 'init', snapshot: snapshotFor(userId) });
+  }
+
+  // A role's permissions changed: every open tab gets fresh rights, and pages follow.
+  function rolesChanged(): void {
+    for (const uid of onlineIds()) {
+      resendInit(uid);
+      pages.resync(uid);
+    }
+    broadcastAdmin();
+    persist();
   }
 
   // Each person gets the user record as they may see it (email only for admins and the user).
@@ -487,11 +519,13 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       settings: db.settings,
       termsAccepted: db.termsAccepted[userId] ?? 0,
       prefs: prefsFor(userId),
-      admin: isAdmin(db.users[userId]) ? adminData() : undefined,
+      admin: seesAdmin(userId) ? adminData() : undefined,
       pages: pages.nodesFor(userId),
       pageFavorites: pages.favoritesFor(userId),
       teamspaces: pages.teamspacesFor(userId),
       inbox: pages.inboxFor(userId),
+      roles: db.roles,
+      myPermissions: [...permissionsOf(db.users[userId], db.roles)],
     };
   }
 
@@ -625,7 +659,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
   function mayPost(ch: Channel, userId: string): boolean {
     if (!canSee(ch, userId) || !canPost(ch, db.users[userId])) return false;
     const other = ch.kind === 'dm' ? ch.members.find((u) => u !== userId) : undefined;
-    return !(other && (db.users[other]?.inactive || barred(userId, other, db.groups, db.settings.barriers)));
+    return !(other && (db.users[other]?.inactive || !dmVerdict(userId, other).ok));
   }
 
   // Workflows arrive from the client as-is. Keep only well-formed ones, and only let a publisher
@@ -686,7 +720,9 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
           emailVerified: identity.emailVerified,
           isMember,
           removed: false, // already refused above
-          hasOwner,
+          // Once HQ is closed, being the first one in no longer makes you its owner: nobody is sent here any more,
+          // so whoever asked for it by name would take it. RELAY_OWNER_EMAIL still can.
+          hasOwner: hasOwner || (!!db.meta.closedAt && !!db.settings.inviteOnly),
           ownerEmail: process.env.RELAY_OWNER_EMAIL,
           allowedDomains: db.settings.allowedDomains,
           inviteOnly: !!db.settings.inviteOnly,
@@ -726,9 +762,14 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         user.avatarUrl = avatarUrl ?? user.avatarUrl;
         user.email = email ?? user.email;
         if (role === 'owner') user.role = 'owner';
+        // The owner holds every permission; a custom role would only confuse what their badge says.
+        if (user.role === 'owner') delete user.customRole;
         user.role ??= 'member';
       }
 
+      // The handle is the person's own, from the people document, the same in every workspace.
+      const handle = people.profiles[userId]?.handle;
+      if (handle) user.handle = handle;
       clients.set(ws, userId);
       send(ws, { t: 'init', snapshot: snapshotFor(userId) });
       broadcastUser(user);
@@ -837,8 +878,9 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
           return;
         }
         const other = ch.kind === 'dm' ? ch.members.find((u) => u !== userId) : undefined;
-        if (other && barred(userId, other, db.groups, db.settings.barriers)) {
-          send(ws, { t: 'error', message: 'An information barrier blocks messages between you two.' });
+        const dm = other ? dmVerdict(userId, other) : { ok: true as const };
+        if (!dm.ok) {
+          send(ws, { t: 'error', message: dm.message });
           return;
         }
         if (other && db.users[other]?.inactive) {
@@ -901,6 +943,10 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
           return;
         }
         const offered = Array.isArray(ev.files) ? ev.files.slice(0, 5) : [];
+        if (offered.length && !allowed(userId, 'uploadFiles')) {
+          deny(ws, 'upload files');
+          return;
+        }
         const uploads = offered.map(cleanUpload).filter((f) => f !== null);
         // Say so when a file is dropped, instead of sending the message without it (or not at all) in silence.
         if (uploads.length < offered.length) send(ws, { t: 'error', message: `${offered.length - uploads.length === 1 ? 'A file' : 'Some files'} couldn't be attached: each must be under 10 MB.` });
@@ -941,7 +987,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       case 'delete': {
         const idx = db.messages.findIndex((x) => x.id === ev.id);
         const m = db.messages[idx];
-        if (!m || (m.userId !== userId && !isAdmin(db.users[userId]))) return;
+        if (!m || (m.userId !== userId && !allowed(userId, 'deleteMessages'))) return;
         for (const x of db.messages) if (x.id === ev.id || x.threadId === ev.id) preserve(x);
         db.messages = db.messages.filter((x) => x.id !== ev.id && x.threadId !== ev.id);
         if (m.userId !== userId) audit(userId, 'message.delete', `Removed a message by ${db.users[m.userId]?.name ?? m.userId}`);
@@ -991,8 +1037,8 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       }
       case 'createChannel': {
         if (typeof ev.name !== 'string' || typeof ev.topic !== 'string') return;
-        if (db.users[userId]?.role === 'guest') {
-          send(ws, { t: 'error', message: 'Guests can’t create channels. Ask a member or an admin.' });
+        if (!allowed(userId, 'manageChannels')) {
+          deny(ws, 'create channels');
           return;
         }
         if (Object.values(db.channels).filter((c) => c.kind !== 'dm').length >= MAX_CHANNELS) {
@@ -1047,9 +1093,10 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         return;
       }
       case 'openDM': {
-        if (!db.users[ev.userId] || db.users[ev.userId].inactive) return;
-        if (barred(userId, ev.userId, db.groups, db.settings.barriers)) {
-          send(ws, { t: 'error', message: 'An information barrier blocks DMs with this person.' });
+        if (typeof ev.userId !== 'string' || !Object.hasOwn(db.users, ev.userId) || db.users[ev.userId].inactive) return;
+        const verdict = dmVerdict(userId, ev.userId);
+        if (!verdict.ok) {
+          send(ws, { t: 'error', message: verdict.message });
           return;
         }
         openDM(userId, ev.userId);
@@ -1118,8 +1165,9 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         const ch = db.channels[ev.channelId];
         if (!ch || !canSee(ch, userId)) return;
         const other = ch.kind === 'dm' ? ch.members.find((u) => u !== userId) : undefined;
-        if (ev.action === 'join' && other && barred(userId, other, db.groups, db.settings.barriers)) {
-          send(ws, { t: 'error', message: 'An information barrier blocks huddles between you two.' });
+        const dmCall = ev.action === 'join' && other ? dmVerdict(userId, other) : { ok: true as const };
+        if (!dmCall.ok) {
+          send(ws, { t: 'error', message: dmCall.message });
           return;
         }
         if (ev.action === 'join') joinHuddle(ws, ch.id);
@@ -1130,7 +1178,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         const call = calls.get(ev.channelId);
         const ch = db.channels[ev.channelId];
         if (!call || !ch || !canSee(ch, userId) || typeof ev.userId !== 'string' || ev.userId === userId) return;
-        if (!canModerateHuddles(db.users[userId])) {
+        if (!allowed(userId, 'moderateHuddles')) {
           send(ws, { t: 'error', message: 'Only people who can moderate huddles can do that.' });
           return;
         }
@@ -1179,7 +1227,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         return;
       }
       case 'groups': {
-        if (!isAdmin(db.users[userId]) || !Array.isArray(ev.groups)) return;
+        if (!allowed(userId, 'manageWorkspace') || !Array.isArray(ev.groups)) return;
         db.groups = ev.groups.slice(0, 100).map((g) => ({
           id: String(g.id || randomUUID()).slice(0, 64),
           handle: String(g.handle ?? '').toLowerCase().replace(/[^a-z0-9-_]/g, '').slice(0, 30) || 'group',
@@ -1216,7 +1264,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         return;
       }
       case 'resolveFlag': {
-        if (!isAdmin(db.users[userId])) return;
+        if (!allowed(userId, 'manageWorkspace')) return;
         const flag = db.flags.find((f) => f.id === ev.id);
         if (!flag) return;
         db.flags = db.flags.filter((f) => f.id !== ev.id);
@@ -1233,31 +1281,114 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         persist();
         return;
       }
-      case 'role': {
-        const actor = db.users[userId];
-        const target = db.users[ev.userId];
-        if (!isAdmin(actor) || !target || target.bot || target.inactive || !['owner', 'admin', 'member', 'guest'].includes(ev.role)) return;
-        // Only owners can grant or revoke admin rights, and nobody can demote the last owner.
-        if ((ev.role === 'owner' || target.role === 'owner' || target.role === 'admin' || ev.role === 'admin') && actor?.role !== 'owner') {
-          send(ws, { t: 'error', message: 'Only an owner can change admin or owner roles.' });
+      case 'role':
+      case 'assignRole': {
+        // `role` is the older event for the built-in roles; both go through the same rules (server/access.ts).
+        const roleId = ev.t === 'role' ? ev.role : ev.roleId;
+        const target = typeof ev.userId === 'string' && Object.hasOwn(db.users, ev.userId) ? db.users[ev.userId] : undefined;
+        // An id nobody has (or a JavaScript internal like __proto__) gets no answer at all.
+        if (typeof roleId !== 'string' || !target) return;
+        const verdict = assignVerdict(db.users[userId], target, db.roles, roleId);
+        if (!verdict.ok || !target) {
+          if (!verdict.ok) send(ws, { t: 'error', message: verdict.message });
           return;
         }
-        const owners = Object.values(db.users).filter((u) => u.role === 'owner');
-        if (target.role === 'owner' && ev.role !== 'owner' && owners.length === 1) {
-          send(ws, { t: 'error', message: 'The workspace needs at least one owner.' });
-          return;
+        if (isBuiltInRole(roleId)) {
+          target.role = roleId as User['role'];
+          delete target.customRole;
+        } else {
+          // A custom role sits on a base tier; guests stay guests, anyone else becomes a member underneath.
+          if (target.role === 'admin') target.role = 'member';
+          target.customRole = roleId;
         }
-        target.role = ev.role;
         broadcastUser(target);
-        audit(userId, 'user.role', `${target.name} → ${ev.role}`);
+        audit(userId, 'role.assign', `${target.name} → ${db.roles.find((r) => r.id === roleId)?.name ?? roleId}`);
         resendInit(target.id);
         pages.resync(target.id);
         persist();
         return;
       }
+      case 'roleSave': {
+        const r = ev.role;
+        if (!r || typeof r !== 'object' || typeof r.id !== 'string') return;
+        const id = r.id === 'new' ? `role-${randomUUID().slice(0, 8)}` : r.id;
+        const prev = db.roles.find((x) => x.id === id);
+        if (r.id !== 'new' && !prev) return;
+        const verdict = roleSaveVerdict(db.users[userId], db.roles, { id, permissions: r.permissions });
+        if (!verdict.ok) {
+          send(ws, { t: 'error', message: verdict.message });
+          return;
+        }
+        const next = cleanRoles([...db.roles.filter((x) => x.id !== id), { ...prev, id, name: typeof r.name === 'string' ? r.name : prev?.name, color: r.color, permissions: cleanPermissions(r.permissions) }]);
+        if (!next.some((x) => x.id === id)) {
+          send(ws, { t: 'error', message: 'Give the role a name.' });
+          return;
+        }
+        // Keep the order people arranged: a changed role stays where it was, a new one goes last.
+        db.roles = prev ? db.roles.map((x) => next.find((y) => y.id === x.id)!) : next;
+        audit(userId, prev ? 'role.update' : 'role.create', `${next.find((x) => x.id === id)!.name}: ${cleanPermissions(r.permissions).join(', ') || 'no permissions'}`);
+        rolesChanged();
+        return;
+      }
+      case 'roleDelete': {
+        const verdict = roleDeleteVerdict(db.users[userId], db.roles, ev.id);
+        if (!verdict.ok) {
+          send(ws, { t: 'error', message: verdict.message });
+          return;
+        }
+        const gone = db.roles.find((r) => r.id === ev.id)!;
+        db.roles = db.roles.filter((r) => r.id !== ev.id);
+        // Its holders fall back to their base role; channels and spaces stop naming it.
+        for (const u of Object.values(db.users)) if (u.customRole === ev.id) delete u.customRole;
+        for (const ch of Object.values(db.channels)) if (ch.roles?.includes(ev.id)) ch.roles = ch.roles.filter((x) => x !== ev.id);
+        pages.dropRole(ev.id);
+        audit(userId, 'role.delete', gone.name);
+        rolesChanged();
+        return;
+      }
+      case 'transferOwnership': {
+        const actor = db.users[userId];
+        const target = typeof ev.userId === 'string' && Object.hasOwn(db.users, ev.userId) ? db.users[ev.userId] : undefined;
+        const verdict = transferVerdict(actor, target);
+        if (!verdict.ok || !target) {
+          if (!verdict.ok) send(ws, { t: 'error', message: verdict.message });
+          return;
+        }
+        target.role = 'owner';
+        delete target.customRole;
+        actor.role = 'admin';
+        broadcastUser(target);
+        broadcastUser(actor);
+        audit(userId, 'owner.transfer', `${actor.name} → ${target.name}`);
+        for (const uid of [userId, target.id]) {
+          resendInit(uid);
+          pages.resync(uid);
+        }
+        persist();
+        return;
+      }
+      case 'channelRoles': {
+        const ch = db.channels[ev.channelId];
+        if (!ch || ch.kind === 'dm' || !Array.isArray(ev.roles)) return;
+        if (!allowed(userId, 'manageWorkspace')) {
+          deny(ws, 'limit who sees a channel');
+          return;
+        }
+        const list = [...new Set(ev.roles.filter((r): r is string => typeof r === 'string' && db.roles.some((x) => x.id === r)))];
+        if (list.length) ch.roles = list;
+        else delete ch.roles;
+        audit(userId, 'channel.roles', `#${ch.name}: ${list.length ? list.map((r) => db.roles.find((x) => x.id === r)!.name).join(', ') : 'everyone'}`);
+        // Who sees it just changed, so everyone gets a fresh view; anyone shut out leaves its huddle.
+        for (const uid of onlineIds()) {
+          if (!canSee(ch, uid)) leaveHuddle(uid, ch.id);
+          resendInit(uid);
+        }
+        persist();
+        return;
+      }
       case 'channelPolicy': {
         const ch = db.channels[ev.channelId];
-        if (!ch || ch.kind === 'dm' || !isAdmin(db.users[userId])) return;
+        if (!ch || ch.kind === 'dm' || !allowed(userId, 'manageWorkspace')) return;
         ch.postingPolicy = ev.postingPolicy === 'admins' ? 'admins' : 'everyone';
         broadcastChannel(ch, { t: 'channel', channel: ch });
         audit(userId, 'channel.policy', `#${ch.name}: ${ch.postingPolicy} can post`);
@@ -1285,7 +1416,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         return;
       }
       case 'settings': {
-        if (!isAdmin(db.users[userId])) return;
+        if (!allowed(userId, 'manageWorkspace')) return;
         // Partial updates: the invite switch and the policies form each send only their own fields.
         const next = { ...db.settings, ...ev.settings };
         const terms = (next.terms ?? '').slice(0, 20_000);
@@ -1307,14 +1438,14 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         return;
       }
       case 'legalHold': {
-        if (!isAdmin(db.users[userId]) || !db.users[ev.userId]) return;
+        if (!allowed(userId, 'manageWorkspace') || !db.users[ev.userId]) return;
         db.legalHolds = ev.on ? [...new Set([...db.legalHolds, ev.userId])] : db.legalHolds.filter((u) => u !== ev.userId);
         audit(userId, ev.on ? 'legalHold.place' : 'legalHold.release', db.users[ev.userId].name);
         persist();
         return;
       }
       case 'inviteCreate': {
-        if (!isAdmin(db.users[userId])) return;
+        if (!allowed(userId, 'inviteMembers')) return;
         const inv = { code: generateCode(), createdBy: userId, createdAt: Date.now(), expiresAt: Date.now() + INVITE_MS, revoked: false };
         db.invites.push(inv);
         audit(userId, 'invite.create', inv.code);
@@ -1322,7 +1453,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         return;
       }
       case 'inviteRevoke': {
-        if (!isAdmin(db.users[userId])) return;
+        if (!allowed(userId, 'inviteMembers')) return;
         const inv = db.invites.find((i) => i.code === ev.code);
         if (!inv) return;
         inv.revoked = true;
@@ -1331,7 +1462,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         return;
       }
       case 'renameWorkspace': {
-        if (!isAdmin(db.users[userId])) return;
+        if (!allowed(userId, 'manageWorkspace')) return;
         const name = ev.name.trim().slice(0, 40);
         if (!name) return;
         db.meta.name = name;
@@ -1368,7 +1499,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       case 'removeMember': {
         const actor = db.users[userId];
         const target = typeof ev.userId === 'string' ? db.users[ev.userId] : undefined;
-        const verdict = removeVerdict(actor, target);
+        const verdict = removeVerdict(actor, target, allowed(userId, 'removeMembers'));
         if (verdict === 'owner-only') send(ws, { t: 'error', message: 'Only an owner can remove admins or owners.' });
         if (verdict !== 'ok' || !target) return;
         if (!db.removed.includes(target.id)) db.removed.push(target.id);
@@ -1377,7 +1508,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         return;
       }
       case 'restoreMember': {
-        if (!isAdmin(db.users[userId]) || typeof ev.userId !== 'string' || !db.removed.includes(ev.userId)) return;
+        if (!allowed(userId, 'inviteMembers') || typeof ev.userId !== 'string' || !db.removed.includes(ev.userId)) return;
         db.removed = db.removed.filter((u) => u !== ev.userId);
         audit(userId, 'member.restore', db.users[ev.userId]?.name ?? ev.userId);
         persist();
@@ -1454,13 +1585,13 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         return;
       }
       case 'analytics': {
-        if (!isAdmin(db.users[userId])) return;
+        if (!allowed(userId, 'viewAnalytics')) return;
         audit(userId, 'analytics.view', 'Workspace analytics');
         send(ws, { t: 'analytics', data: computeAnalytics(db.messages, db.channels, db.users, Date.now()) });
         return;
       }
       case 'export': {
-        if (!isAdmin(db.users[userId])) return;
+        if (!allowed(userId, 'manageWorkspace')) return;
         audit(userId, 'data.export', 'Full workspace export');
         const { users, channels, messages, canvases, lists, groups, preserved } = db;
         send(ws, { t: 'export', data: { exportedAt: new Date().toISOString(), users, channels, messages, canvases, lists, groups, preserved } });
@@ -1683,7 +1814,35 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     });
   }
 
-  return { id, db, join, handle, leave, summary, flush, stop, isPublished, renderPublic, isMember: (userId: string) => !!db.users[userId] && !db.users[userId].inactive, hasInvite: (code?: string) => validateInvite(code, db.invites) };
+  // A person's handle changed in the people document: their record here follows.
+  function setHandle(userId: string, handle: string): void {
+    const user = Object.hasOwn(db.users, userId) ? db.users[userId] : undefined;
+    if (!user || user.handle === handle) return;
+    user.handle = handle;
+    broadcastUser(user);
+    persist();
+  }
+
+  // Relay HQ stops letting anyone in without an invite, once (spec section 1). Members stay.
+  function closeDoors(): boolean {
+    if (db.meta.closedAt) return false;
+    db.settings.inviteOnly = true;
+    db.meta.closedAt = Date.now();
+    audit('system', 'settings.update', 'Relay HQ is now invite-only, like every company workspace');
+    persist();
+    return true;
+  }
+
+  // Pairs of people who have written to each other in a DM, for turning into connections once.
+  function dmPairs(): [string, string][] {
+    const talked = new Set(db.messages.map((m) => m.channelId));
+    return Object.values(db.channels)
+      .filter((ch) => ch.kind === 'dm' && ch.members.length === 2 && talked.has(ch.id))
+      .map((ch) => [ch.members[0], ch.members[1]] as [string, string])
+      .filter(([a, b]) => ![a, b].some((u) => u === BOT_ID || u === DELETED_ID || !db.users[u] || db.users[u].bot));
+  }
+
+  return { id, db, join, handle, leave, summary, flush, stop, isPublished, renderPublic, setHandle, closeDoors, dmPairs, isMember: (userId: string) => !!db.users[userId] && !db.users[userId].inactive, hasInvite: (code?: string) => validateInvite(code, db.invites) };
 }
 
 const mime: Record<string, string> = {
@@ -1839,6 +1998,42 @@ const rowFor = (id: string) => (id === HQ ? undefined : `ws-${id}`);
 const dirStore = createStore<Directory>(() => ({ workspaces: [{ id: HQ, createdAt: Date.now() }] }), path.join(dataDir, 'directory.json'), 'directory');
 const directory = await dirStore.load();
 
+// ---- People: profiles, handles and connections, across every workspace (server/connections.ts). One document
+// beside the directory (people.json / the 'people' row), saved 250 ms after a change.
+const peopleStore = createStore<PeopleDoc>(emptyPeople, path.join(dataDir, 'people.json'), 'people');
+const people = cleanPeople(await peopleStore.load());
+let peopleTimer: NodeJS.Timeout | undefined;
+let peopleDirty = false;
+function savePeopleSoon(): void {
+  peopleDirty = true;
+  clearTimeout(peopleTimer);
+  peopleTimer = setTimeout(() => void flushPeople(), 250);
+}
+async function flushPeople(): Promise<void> {
+  clearTimeout(peopleTimer);
+  if (!peopleDirty) return;
+  peopleDirty = false;
+  await peopleStore.save(people).catch((err) => {
+    peopleDirty = true;
+    console.error('people save failed:', err instanceof Error ? err.message : err);
+  });
+}
+const handleTaken = (h: string, except?: string) => Object.values(people.profiles).some((p) => p.handle === h && p.id !== except);
+// Written on every sign-in, so search shows people as they are now. A first sign-in gets a free handle.
+function touchProfile(id: string, name: string, email: string | null | undefined, avatarUrl: string | undefined): void {
+  const was = Object.hasOwn(people.profiles, id) ? people.profiles[id] : undefined;
+  people.profiles[id] = {
+    ...was,
+    id,
+    name: name || was?.name || 'Member',
+    handle: was?.handle ?? suggestHandle(name, email, (h) => handleTaken(h)),
+    emailKey: email ? email.trim().toLowerCase() : was?.emailKey,
+    avatarUrl: avatarUrl ?? was?.avatarUrl,
+    seen: Date.now(),
+  };
+  savePeopleSoon();
+}
+
 async function loadRuntime(id: string, fresh?: () => DB): Promise<Runtime> {
   const st = createStore<DB>(fresh ?? (() => seed()), fileFor(id), rowFor(id));
   const db = normalize((await st.load()) as Partial<DB> & Pick<DB, 'users' | 'channels' | 'messages'>);
@@ -1873,6 +2068,29 @@ for (const w of directory.workspaces) await loadRuntime(w.id);
   legacyByEmail = legacy.byEmail;
   if (legacy.conflicts) console.warn(`Auth: ${legacy.conflicts} email(s) belonged to more than one old account; the most active one keeps it.`);
   if (legacy.withoutEmail) console.log(`Auth: ${legacy.withoutEmail} old member(s) have no email and can't sign in again; their messages stay.`);
+}
+// Relay HQ closes once, like every company workspace. Test servers may keep it open (never in production).
+const openHq = process.env.RELAY_OPEN_HQ === '1' && process.env.NODE_ENV !== 'production';
+if (process.env.RELAY_OPEN_HQ === '1' && !openHq) console.warn('RELAY_OPEN_HQ is ignored in production.');
+if (!openHq && runtimes.get(HQ)?.closeDoors()) console.log('Relay HQ is now invite-only. Its members stay; an admin can open it again in settings.');
+{
+  // Everyone already in a workspace gets a profile (and a handle) so they can be found, and people who have
+  // been writing to each other in DMs start out connected (spec section 3, migration).
+  let added = 0;
+  for (const rt of runtimes.values()) {
+    for (const u of Object.values(rt.db.users)) {
+      if (u.bot || u.inactive || u.id === DELETED_ID || Object.hasOwn(people.profiles, u.id)) continue;
+      people.profiles[u.id] = { id: u.id, name: u.name, handle: suggestHandle(u.name, u.email, (h) => handleTaken(h)), emailKey: u.email?.toLowerCase(), avatarUrl: u.avatarUrl, seen: 0 };
+      added += 1;
+    }
+  }
+  if (!people.migratedDMs) {
+    const pairs = [...runtimes.values()].flatMap((rt) => rt.dmPairs());
+    const connected = connectExistingDMs(people, pairs, () => randomUUID(), Date.now());
+    console.log(`Connections: ${connected} pair(s) who already shared DMs are now connected.`);
+    added += 1;
+  }
+  if (added) savePeopleSoon();
 }
 
 interface Conn {
@@ -1934,14 +2152,107 @@ function workspacesFor(userId: string): { mine: WorkspaceSummary[]; discover: Wo
   return { mine, discover };
 }
 
-// Which workspace a fresh connection lands in: the one an invite code belongs to, the one
-// asked for, the user's first workspace, or else the open Relay HQ.
+// Which workspace a fresh connection lands in: the one an invite code belongs to, the one asked for, or the
+// person's first workspace. Nobody is sent into Relay HQ any more: without any of these they stay on Home and
+// start or join a company workspace there (docs/specs/2026-12-teams-connections-roles.md, section 1).
 function pickWorkspace(userId: string, wanted?: string, invite?: string): Runtime | undefined {
   if (invite) for (const rt of runtimes.values()) if (rt.hasInvite(invite)) return rt;
   if (wanted && runtimes.has(wanted)) return runtimes.get(wanted);
   for (const rt of runtimes.values()) if (rt.isMember(userId)) return rt;
-  // Everyone else lands in the organisation; its join policy decides whether they get in.
-  return runtimes.get(HQ);
+  return undefined;
+}
+
+// Every open tab of a person, wherever it is (Home or any workspace).
+function toPerson(userId: string, ev: ServerEvent): void {
+  for (const [sock, c] of conns) if (c.identity?.userId === userId) send(sock, ev);
+}
+const pushConnections = (userId: string) => toPerson(userId, { t: 'connections', state: connectionsFor(people, userId) });
+// A request or an acceptance: a toast in every open tab, or one email when they have none open.
+function tellConnection(to: string, from: string, kind: 'request' | 'accepted'): void {
+  const sender = people.profiles[from];
+  if (!sender) return;
+  const online = [...conns.values()].some((c) => c.identity?.userId === to);
+  if (online) {
+    toPerson(to, { t: 'connectionNews', kind, person: hitOf(people, to, sender) });
+    return;
+  }
+  const address = [...runtimes.values()].map((rt) => rt.db.users[to]?.email).find((e) => !!e);
+  if (!mail || !address) return;
+  const what = kind === 'request' ? `${sender.name} (@${sender.handle}) wants to connect with you on Relay.` : `${sender.name} (@${sender.handle}) accepted your request. You can message each other now.`;
+  mail.send({ to: address, subject: kind === 'request' ? `${sender.name} wants to connect` : `${sender.name} accepted your request`, text: `${what}${appUrl ? `\n\nOpen Relay: ${appUrl}/` : ''}` }).catch((err) => console.error('email failed:', err instanceof Error ? err.message : err));
+}
+
+// Connection events. They don't belong to a workspace, so they work on Home too. Returns false for other events.
+function handlePeople(ws: WebSocket, me: string, ev: ClientEvent): boolean {
+  const fail = (message: string) => send(ws, { t: 'error', message });
+  const now = Date.now();
+  const changed = (...ids: string[]) => {
+    savePeopleSoon();
+    for (const id of new Set(ids)) pushConnections(id);
+  };
+  const other = (id: unknown) => (typeof id === 'string' && Object.hasOwn(people.profiles, id) ? id : '');
+  switch (ev.t) {
+    case 'peopleSearch': {
+      const q = typeof ev.q === 'string' ? ev.q.slice(0, 100) : '';
+      send(ws, { t: 'peopleResults', q, people: searchPeople(people, me, q, new Set([BOT_ID, DELETED_ID])) });
+      return true;
+    }
+    case 'connect': {
+      const to = other(ev.userId);
+      const r = requestConnection(people, me, to, randomUUID(), now);
+      if (!r.ok) return fail(r.message), true;
+      changed(me, to);
+      if (r.notify) tellConnection(r.notify, me, r.notify === to && r.connection?.status === 'pending' ? 'request' : 'accepted');
+      return true;
+    }
+    case 'connectAnswer': {
+      const r = answer(people, me, typeof ev.id === 'string' ? ev.id : '', ev.accept === true, now);
+      if (!r.ok) return fail(r.message), true;
+      changed(me, ...(r.connection ? [r.connection.from] : []));
+      if (r.notify) tellConnection(r.notify, me, 'accepted');
+      return true;
+    }
+    case 'connectWithdraw': {
+      const c = people.connections.find((x) => x.id === ev.id);
+      const r = withdraw(people, me, typeof ev.id === 'string' ? ev.id : '');
+      if (!r.ok) return fail(r.message), true;
+      changed(me, ...(c ? [c.to] : []));
+      return true;
+    }
+    case 'disconnect': {
+      const r = removeConnection(people, me, other(ev.userId));
+      if (!r.ok) return fail(r.message), true;
+      changed(me, ev.userId);
+      return true;
+    }
+    case 'block': {
+      const who = other(ev.userId);
+      if (!who) return true;
+      const r = setBlock(people, me, who, ev.on === true, now);
+      if (!r.ok) return fail(r.message), true;
+      changed(me, who);
+      return true;
+    }
+    case 'setHandle': {
+      const h = normalizeHandle(ev.handle);
+      const problem = handleProblem(h, (x) => handleTaken(x, me));
+      if (problem) return fail(problem), true;
+      const profile = people.profiles[me];
+      if (!profile) return true;
+      profile.handle = h;
+      changed(me);
+      for (const rt of runtimes.values()) rt.setHandle(me, h);
+      return true;
+    }
+    case 'onboarded': {
+      const profile = people.profiles[me];
+      if (!profile || profile.onboarded) return true;
+      profile.onboarded = now;
+      changed(me);
+      return true;
+    }
+  }
+  return false;
 }
 
 // The key for pictures changes a few times a day; a tab that stays open gets the new one before the old one ends.
@@ -1981,6 +2292,8 @@ async function route(ws: WebSocket, ev: ClientEvent): Promise<void> {
     }
     conn.onSignIn?.();
     conn.identity = identity;
+    touchProfile(identity.userId, identity.name, identity.email, identity.avatarUrl);
+    send(ws, { t: 'connections', state: connectionsFor(people, identity.userId) });
     giveImageKey(ws, conn);
     conn.until = checked!.until;
     conn.token = ev.token as string;
@@ -2057,12 +2370,8 @@ async function route(ws: WebSocket, ev: ClientEvent): Promise<void> {
       send(ws, { t: 'error', message: 'Sign in to continue.', code: 'auth-required' });
       return;
     }
-    // Only active members of the organisation may start a workspace; anyone refused at the door
-    // (no invite, wrong domain, removed) cannot route around it by creating their own.
-    if (!runtimes.get(HQ)?.isMember(conn.identity.userId)) {
-      send(ws, { t: 'error', message: 'Only members of the organisation can create workspaces.' });
-      return;
-    }
+    // Anyone signed in (with a confirmed email: the socket refuses others) may start a company workspace and own
+    // it. Before Phase 4 only Relay HQ members could, which left newcomers nowhere to go once HQ closed.
     const name = typeof ev.name === 'string' ? ev.name.trim().slice(0, 40) : '';
     if (!name) return;
     const owned = directory.workspaces.filter((w) => w.createdBy === conn.identity!.userId).length;
@@ -2100,6 +2409,8 @@ async function route(ws: WebSocket, ev: ClientEvent): Promise<void> {
     sendHome(userId, h.doc);
     return;
   }
+
+  if (conn.identity && handlePeople(ws, conn.identity.userId, ev)) return;
 
   if (!conn.rt) {
     // Signed in but on Home (or turned away from a workspace): workspace events have nowhere to go.
@@ -2238,6 +2549,7 @@ async function shutdown(signal: string): Promise<void> {
   await Promise.all([...runtimes.values()].map((rt) => rt.flush()));
   await Promise.all([...homes.values()].map((h) => { clearTimeout(h.timer); return h.save().catch(() => undefined); }));
   await authStore.flush();
+  await flushPeople();
   process.exit();
 }
 process.on('SIGTERM', () => void shutdown('SIGTERM'));
