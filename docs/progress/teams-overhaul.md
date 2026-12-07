@@ -537,4 +537,7 @@ display: nothing pointed you at the work that needs you, and nothing reached the
       due date is reminded once, kept on the item so a restart doesn't repeat it; changing the date arms it
       again. The server checks 30 seconds after it starts and every 10 minutes.
 
-Not done: time-in-stage analytics across a pipeline.
+- [x] 6. Insights: a toggle above the board shows how work flows, from every item's timeline. Per stage: items on
+      it now, the average stay (arrival until the next team accepts, a move, or finishing), the average wait
+      for a handoff to it to be accepted, and how often work was sent back to it; for the pipeline, how many
+      finished in the last 30 days, the average time from start to finish, and the stage items stay longest in.

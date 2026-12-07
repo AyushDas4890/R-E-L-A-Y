@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actorFromSnapshot, columnsOf, daysOnStage, dropOn, enteredStageAt, handoffsForSpace, itemFromMessage, matchesText, overdue, passes, teamFromValue, teamName, teamValue, timelineText } from './pipelineView.ts';
+import { actorFromSnapshot, columnsOf, daysOnStage, dropOn, durationText, flowOf, enteredStageAt, handoffsForSpace, itemFromMessage, matchesText, overdue, passes, teamFromValue, teamName, teamValue, timelineText } from './pipelineView.ts';
 import type { Pipeline, WorkItem } from './pipelines.ts';
 import type { Snapshot, Teamspace, User } from './types.ts';
 
@@ -131,4 +131,34 @@ test('dropping a card hands it on, accepts it, or moves it, by the same rules as
   assert.deepEqual(dropOn(three, item('d', { state: 'done', stageId: 's3' }), 's1', boss), { ok: true, action: 'move', stageId: 's1' });
   assert.match((dropOn(three, item('d', { state: 'done' }), 's1', ann) as { message: string }).message, /finished/);
   assert.match((dropOn({ ...three, archived: true }, fresh, 's2', ann) as { message: string }).message, /archived/);
+});
+
+test('the flow shows how long stages hold work, how long handoffs wait, and what was sent back', () => {
+  const H = 3_600_000;
+  const D = 24 * H;
+  const by = 'ann';
+  const done = item('done', {
+    state: 'done', stageId: 's2', createdAt: 0,
+    timeline: [
+      { kind: 'created', stageId: 's1', at: 0, by },
+      { kind: 'handoff', from: 's1', to: 's2', note: '', at: 1 * D, by },
+      { kind: 'returned', stageId: 's1', note: 'No specs', at: 1 * D + 2 * H, by: 'dan' },
+      { kind: 'handoff', from: 's1', to: 's2', note: '', at: 2 * D, by },
+      { kind: 'accepted', stageId: 's2', at: 2 * D + 4 * H, by: 'dan' },
+      { kind: 'finished', at: 5 * D, by: 'dan' },
+    ],
+  });
+  const open = item('open', { createdAt: 0, timeline: [{ kind: 'created', stageId: 's1', at: 0, by }] });
+  const flow = flowOf(p, [done, open, item('elsewhere', { pipelineId: 'other' })], 10 * D);
+  const [design, dev] = flow.stages;
+  assert.equal(design.now, 1);
+  assert.equal(design.stay, 2 * D + 4 * H, 'from arrival until the next team accepted it');
+  assert.equal(design.sentBack, 1);
+  assert.equal(design.wait, null, 'nothing was handed to the first stage');
+  assert.equal(dev.wait, 4 * H, 'only the handoff that was accepted counts');
+  assert.equal(dev.stay, 2 * D + 20 * H);
+  assert.equal(flow.cycle, 5 * D);
+  assert.equal(flow.finishedLately, 1);
+  assert.equal(flowOf(p, [done], 40 * D).finishedLately, 0, 'only the last 30 days');
+  assert.deepEqual([durationText(null), durationText(H / 2), durationText(H), durationText(5 * H), durationText(D), durationText(2.25 * D)], ['—', 'under an hour', '1 hour', '5 hours', '1 day', '2.3 days']);
 });

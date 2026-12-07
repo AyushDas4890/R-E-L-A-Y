@@ -26,10 +26,11 @@ import { Link } from '@astryxdesign/core/Link';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { ScrollableArea } from '@astryxdesign/core/ScrollableArea';
 import { ToggleButton, ToggleButtonGroup } from '@astryxdesign/core/ToggleButton';
+import { Table, proportional, type TableColumn } from '@astryxdesign/core/Table';
 import { useRelayCtx } from '../ctx.ts';
 import { promptDialog } from '../dialogs.ts';
 import { checksAt, LIMITS, progressOf, sees, stageIndex, stageOf, waitingFor, type Pipeline, type PipelineEvent, type Stage, type WorkItem } from '../pipelines.ts';
-import { actorFromSnapshot, BOARD_FILTERS, columnsOf, daysOnStage, dropOn, handoffsForSpace, matchesText, overdue, passes, teamFromValue, teamName, teamOptions, teamValue, timelineText, type BoardFilter, type DropTarget } from '../pipelineView.ts';
+import { actorFromSnapshot, BOARD_FILTERS, columnsOf, daysOnStage, dropOn, durationText, flowOf, handoffsForSpace, matchesText, overdue, passes, teamFromValue, teamName, teamOptions, teamValue, timelineText, type BoardFilter, type DropTarget, type StageFlow } from '../pipelineView.ts';
 import { Icon } from './Icon.tsx';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -61,6 +62,7 @@ export function PipelinesView({ spaceFilter, onClearFilter, openItem, onOpened }
   const shown = (i: WorkItem) => !!pipeline && passes(filter, pipeline, i, me, today()) && matchesText(i, query);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [refused, setRefused] = useState('');
+  const [insights, setInsights] = useState(false);
 
   // A card dropped on a column: the same handoff, accept and move the drawer offers, with the same questions.
   const dropped = (dragged: WorkItem, target: DropTarget) => {
@@ -86,11 +88,12 @@ export function PipelinesView({ spaceFilter, onClearFilter, openItem, onOpened }
       <HStack gap={2} hAlign="between" vAlign="center" wrap="wrap">
         <VStack gap={1}>
           <Heading level={1}>Pipelines</Heading>
-          <Text type="supporting" as="p">Work moves from team to team. A stage hands an item on when its checklist is done, and the next team accepts it. Drag a card to the next stage to hand it on, or onto your stage to accept it.</Text>
+          <Text type="supporting" as="p">Work moves from team to team. When a stage’s checklist is done, drag the card on to the next stage; that team accepts it.</Text>
         </VStack>
         <HStack gap={2} wrap="wrap">
           {live.length > 1 && !space && <Selector label="Pipeline" isLabelHidden options={live.map((p) => ({ value: p.id, label: p.name }))} value={pipeline?.id} onChange={setPicked} />}
           {pipeline && !space && (me.manages || me.on(pipeline.stages[0].team)) && <Button variant="primary" label="New item" icon={<Icon n="plus" />} onClick={() => void newItem()} />}
+          {pipeline && !space && <ToggleButton label="Insights" isPressed={insights} onPressedChange={setInsights} />}
           {pipeline && !space && me.manages && <Button label="Edit pipeline" onClick={() => setSetup(pipeline)} />}
           {me.manages && !space && <Button label="New pipeline" onClick={() => setSetup('new')} />}
         </HStack>
@@ -111,6 +114,7 @@ export function PipelinesView({ spaceFilter, onClearFilter, openItem, onOpened }
             </ScrollableArea>
             <TextInput label="Find an item" isLabelHidden size="sm" placeholder="Find an item" hasClear value={query} onChange={setQuery} />
           </HStack>
+          {insights && <FlowCard pipeline={pipeline} items={onBoard} />}
           {refused && <Banner status="warning" title={refused} endContent={<Button size="sm" label="Dismiss" onClick={() => setRefused('')} />} />}
           <Board pipeline={pipeline} items={onBoard.filter(shown)} onOpen={setOpen} onDrop={dropped} />
         </>
@@ -120,6 +124,34 @@ export function PipelinesView({ spaceFilter, onClearFilter, openItem, onOpened }
       {setup && <PipelineDialog initial={setup === 'new' ? null : setup} onClose={() => setSetup(null)} />}
       {ask && <AskDialog ask={ask} onClose={() => setAsk(null)} />}
     </VStack>
+  );
+}
+
+// Where work waits: per stage, from every item's timeline (filters don't apply).
+function FlowCard({ pipeline, items }: { pipeline: Pipeline; items: WorkItem[] }) {
+  const flow = flowOf(pipeline, items, Date.now());
+  const rows = flow.stages.map((f) => ({ ...f, key: f.stage.id }));
+  const slowest = flow.stages.reduce<StageFlow | null>((best, f) => (f.stay !== null && (best?.stay ?? -1) < f.stay ? f : best), null);
+  const cell = (text: string | number) => <Text>{text}</Text>;
+  const columns: TableColumn<(typeof rows)[number]>[] = [
+    // Narrow minimums so a phone shows the stage and its first numbers before scrolling sideways.
+    { key: 'stage', header: 'Stage', width: proportional(1.4, { minWidth: 110 }), renderCell: (r) => <Text weight="semibold">{r.stage.name}</Text> },
+    { key: 'now', header: 'On it now', width: proportional(1, { minWidth: 80 }), renderCell: (r) => cell(r.now) },
+    { key: 'stay', header: 'Average stay', width: proportional(1, { minWidth: 80 }), renderCell: (r) => cell(durationText(r.stay)) },
+    { key: 'wait', header: 'Wait to accept', width: proportional(1, { minWidth: 80 }), renderCell: (r) => cell(durationText(r.wait)) },
+    { key: 'sentBack', header: 'Sent back', width: proportional(1, { minWidth: 80 }), renderCell: (r) => cell(r.sentBack) },
+  ];
+  return (
+    <Card padding={4}>
+      <VStack gap={3}>
+        <Heading level={2}>How work flows</Heading>
+        <Text type="supporting" as="p">
+          {flow.finishedLately} finished in the last 30 days{flow.cycle !== null ? `, taking ${durationText(flow.cycle)} from start to finish on average` : ''}.
+          {slowest ? ` Items stay longest in ${slowest.stage.name}.` : ''}
+        </Text>
+        <Table data={rows} columns={columns} idKey="key" density="compact" dividers="rows" />
+      </VStack>
+    </Card>
   );
 }
 

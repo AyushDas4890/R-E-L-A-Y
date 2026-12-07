@@ -159,3 +159,63 @@ export function dropOn(p: Pipeline, item: WorkItem, target: DropTarget, a: Actor
   }
   return a.manages ? moveTo() : refuse(`Items go one stage at a time: drag it to ${next ? next.name : 'Done'} to hand it on.`);
 }
+
+// How work flows through a pipeline, from the items' timelines: per stage, how many items are on it, how long
+// a stay there lasts, how long a handoff to it waits to be accepted, and how often work was sent back to it;
+// and for the pipeline, how many finished in the last 30 days and how long start to finish took. Averages are
+// in milliseconds, null when nothing has happened yet to measure.
+export interface StageFlow { stage: Pipeline['stages'][number]; now: number; stay: number | null; wait: number | null; sentBack: number }
+export interface Flow { stages: StageFlow[]; finishedLately: number; cycle: number | null }
+const MONTH = 30 * 86_400_000;
+const mean = (xs: number[] | undefined): number | null => (xs?.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+
+export function flowOf(p: Pipeline, items: WorkItem[], now: number): Flow {
+  const stays = new Map<string, number[]>();
+  const waits = new Map<string, number[]>();
+  const sentBack = new Map<string, number>();
+  const add = (m: Map<string, number[]>, k: string, v: number) => m.set(k, [...(m.get(k) ?? []), Math.max(0, v)]);
+  const cycles: number[] = [];
+  let finishedLately = 0;
+  for (const item of items) {
+    if (item.pipelineId !== p.id) continue;
+    let at: { stageId: string; since: number } | null = null;
+    let waiting: { to: string; since: number } | null = null;
+    for (const e of item.timeline) {
+      if (e.kind === 'created') at = { stageId: e.stageId, since: e.at };
+      else if (e.kind === 'handoff') waiting = { to: e.to, since: e.at };
+      else if (e.kind === 'withdrawn') waiting = null;
+      else if (e.kind === 'returned') {
+        waiting = null;
+        sentBack.set(e.stageId, (sentBack.get(e.stageId) ?? 0) + 1);
+      } else if (e.kind === 'accepted' || e.kind === 'moved') {
+        if (e.kind === 'accepted' && waiting?.to === e.stageId) add(waits, e.stageId, e.at - waiting.since);
+        if (at) add(stays, at.stageId, e.at - at.since);
+        at = { stageId: e.stageId, since: e.at };
+        waiting = null;
+      } else if (e.kind === 'finished') {
+        if (at) add(stays, at.stageId, e.at - at.since);
+        at = null;
+        cycles.push(Math.max(0, e.at - item.createdAt));
+        if (now - e.at <= MONTH) finishedLately += 1;
+      }
+    }
+  }
+  return {
+    stages: p.stages.map((stage) => ({
+      stage,
+      now: items.filter((i) => i.pipelineId === p.id && i.state === 'active' && i.stageId === stage.id).length,
+      stay: mean(stays.get(stage.id)), wait: mean(waits.get(stage.id)), sentBack: sentBack.get(stage.id) ?? 0,
+    })),
+    finishedLately,
+    cycle: mean(cycles),
+  };
+}
+
+export function durationText(ms: number | null): string {
+  if (ms === null) return '—';
+  const hours = ms / 3_600_000;
+  if (hours < 1) return 'under an hour';
+  if (hours < 24) return `${Math.round(hours)} ${Math.round(hours) === 1 ? 'hour' : 'hours'}`;
+  const days = Math.round((hours / 24) * 10) / 10;
+  return `${days} ${days === 1 ? 'day' : 'days'}`;
+}
