@@ -1,10 +1,10 @@
 // Calendar: every dated row from every database you can open, in month, week and day views.
 // Events are database rows, so adding, moving, editing and deleting here are the same row events the
 // database views use, and the server checks the person may edit each row.
-import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { localDay } from '../../dbquery.ts';
 import { useRelayCtx } from '../../ctx.ts';
-import { addDay, buildSpan, clock, daysBetween, hasTime, lanes, localeFirstDay, minutesOf, moveToDay, moveToTime, nudge, sourceColor, spanOf, stepAnchor, viewDays, type SpanInput } from '../../calendarMath.ts';
+import { addDay, buildSpan, clock, daysBetween, endAt, hasTime, lanes, localeFirstDay, minutesOf, moveToDay, moveToTime, nudge, sourceColor, spanOf, stepAnchor, stretch, viewDays, type SpanInput } from '../../calendarMath.ts';
 import { SOURCES, sourceItems } from '../../calendarSources.ts';
 import { channelLabel } from '../../format.tsx';
 import type { CalendarDb, CalendarItem, DateValue } from '../../types.ts';
@@ -147,8 +147,42 @@ export function CalendarApp({ onOpen, onPipelineItem }: { onOpen: (id: string) =
 
   // ---- Dragging an event to another day (or hour) reschedules its row.
   const dragProps = (it: CalendarItem) => it.canEdit
-    ? { draggable: true, onDragStart: (e: DragEvent) => { dragged.current = it; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', keyOf(it)); }, onDragEnd: () => { dragged.current = null; } }
+    ? { draggable: true, onDragStart: (e: DragEvent) => { if (resizing.current) { e.preventDefault(); return; } dragged.current = it; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', keyOf(it)); }, onDragEnd: () => { dragged.current = null; } }
     : {};
+
+  // ---- Dragging a timed event's bottom edge changes when it ends, in 15-minute steps, shown as it moves. Pointer
+  // events rather than drag and drop, so it works with a finger and never starts moving the event instead.
+  const [stretching, setStretching] = useState<{ key: string; day: string; end: number } | null>(null);
+  const resizing = useRef(false);
+  const skipClick = useRef(false);
+  function startResize(e: ReactPointerEvent, it: CalendarItem, day: string, startMins: number) {
+    e.preventDefault();
+    e.stopPropagation();
+    const column = (e.currentTarget as HTMLElement).closest('.cal-day-col');
+    if (!column) return;
+    const at = (y: number) => Math.min(1440, Math.max(startMins + 15, Math.round(((y - column.getBoundingClientRect().top) / HOUR) * 4) * 15));
+    const key = keyOf(it);
+    resizing.current = true;
+    setStretching({ key, day, end: at(e.clientY) });
+    const onMove = (ev: PointerEvent) => setStretching({ key, day, end: at(ev.clientY) });
+    const onUp = (ev: PointerEvent) => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      resizing.current = false;
+      setStretching(null);
+      // The release would otherwise click the event and open its form.
+      skipClick.current = true;
+      setTimeout(() => { skipClick.current = false; }, 0);
+      if (ev.type === 'pointercancel') return;
+      const v = valueOf(it);
+      const next = endAt(v, day, at(ev.clientY));
+      if (next.end !== v.end) move(it, next);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  }
   const dropOn = (day: string, mins?: number) => ({
     onDragOver: (e: DragEvent) => { if (dragged.current) e.preventDefault(); },
     onDrop: (e: DragEvent) => {
@@ -211,6 +245,12 @@ export function CalendarApp({ onOpen, onPipelineItem }: { onOpen: (id: string) =
     if (!e.altKey || !it.canEdit || step === undefined) return;
     e.preventDefault();
     const v = valueOf(it);
+    // Alt+Shift+Up/Down: end 15 minutes earlier or later.
+    if (e.shiftKey && grid === 'time' && hasTime(v.start) && Math.abs(step) === 7) {
+      move(it, stretch(v, Math.sign(step) * 15));
+      focusNext.current = `ev:${keyOf(it)}`;
+      return;
+    }
     const across = Math.abs(step) === 1;
     const next = across || grid === 'month' ? nudge(v, step) : nudge(v, 0, Math.sign(step) * 15);
     if (next.start === v.start) return;
@@ -245,7 +285,8 @@ export function CalendarApp({ onOpen, onPipelineItem }: { onOpen: (id: string) =
               const spans = timed.map((it) => {
                 const s = it.start.slice(0, 10) === d ? minutesOf(it.start)! : 0;
                 const e = it.end && it.end.slice(0, 10) >= d && hasTime(it.end) ? (it.end.slice(0, 10) === d ? minutesOf(it.end)! : 1440) : s + 60;
-                return { start: s, end: Math.min(Math.max(e, s + 20), 1440) };
+                const live = stretching && stretching.key === keyOf(it) && stretching.day === d ? stretching.end : e;
+                return { start: s, end: Math.min(Math.max(live, s + 20), 1440) };
               });
               const place = lanes(spans);
               return (
@@ -260,12 +301,16 @@ export function CalendarApp({ onOpen, onPipelineItem }: { onOpen: (id: string) =
                       className={`cal-event bg-${sourceColor(it.dbId)}`}
                       style={{ top: (spans[i].start / 60) * HOUR, height: Math.max(((spans[i].end - spans[i].start) / 60) * HOUR - 2, 18), left: `${(place[i].lane / place[i].of) * 100}%`, width: `calc(${100 / place[i].of}% - 2px)` }}
                       title={`${it.title} · ${it.dbTitle}`}
-                      onClick={(e) => { e.stopPropagation(); setSelected(d); activate(it); }}
+                      onClick={(e) => { e.stopPropagation(); if (skipClick.current) return; setSelected(d); activate(it); }}
                       onKeyDown={(e) => eventKey(e, it, 'time')}
                       data-focus={`ev:${keyOf(it)}`}
                       {...dragProps(it)}
                     >
                       <b>{it.start.slice(11, 16)}</b> {it.title}
+                      {/* Only on the day it ends; Alt+Shift+Up/Down does the same from the keyboard. */}
+                      {it.canEdit && (!it.end || it.end.slice(0, 10) === d) && (
+                        <span className="cal-resize" aria-hidden onPointerDown={(e) => startResize(e, it, d, spans[i].start)} onClick={(e) => e.stopPropagation()} />
+                      )}
                     </button>
                   ))}
                 </div>
@@ -371,7 +416,7 @@ export function CalendarApp({ onOpen, onPipelineItem }: { onOpen: (id: string) =
         </div>
       ) : (
         <div className="cal-layout">
-          <p id="cal-keys" className="sr-only">Arrow keys move between days, N adds an event, Alt and an arrow key move the focused event.</p>
+          <p id="cal-keys" className="sr-only">Arrow keys move between days, N adds an event, Alt and an arrow key move the focused event, and Alt+Shift+Up or Down make it end earlier or later.</p>
           {view === 'month' ? monthGrid() : timeGrid()}
           <aside className="cal-day" aria-label="Selected day">
             {draft ? form() : (

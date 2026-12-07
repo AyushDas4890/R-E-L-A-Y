@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSpan, lanes, localeFirstDay, moveToDay, moveToTime, nudge, sourceColor, spanOf, stepAnchor, viewDays } from './calendarMath.ts';
+import { buildSpan, endAt, lanes, localeFirstDay, moveToDay, moveToTime, nudge, sourceColor, spanOf, stepAnchor, stretch, viewDays } from './calendarMath.ts';
 
 test('moveToDay keeps time of day and length, across month ends', () => {
   assert.deepEqual(moveToDay({ start: '2026-11-20' }, '2026-12-02'), { start: '2026-12-02' });
@@ -69,4 +69,17 @@ test('nudge moves by days and, when timed, by minutes, keeping length and shape'
   assert.deepEqual(nudge({ start: '2026-12-06T00:10' }, 0, -15), { start: '2026-12-05T23:55' });
   assert.deepEqual(nudge({ start: '2026-12-06T09:00' }, 1), { start: '2026-12-07T09:00' });
   assert.deepEqual(nudge({ start: '2026-12-06' }, 0, 15), { start: '2026-12-06' }, 'all-day values move by whole days only');
+});
+
+test('a timed event’s end can be dragged or stretched, never to under 15 minutes', () => {
+  const v = { start: '2026-12-08T09:00', end: '2026-12-08T10:00' };
+  assert.deepEqual(endAt(v, '2026-12-08', 11 * 60 + 30), { start: '2026-12-08T09:00', end: '2026-12-08T11:30' });
+  assert.deepEqual(endAt(v, '2026-12-08', 8 * 60), { start: '2026-12-08T09:00', end: '2026-12-08T09:15' }, 'not before it starts');
+  assert.deepEqual(endAt(v, '2026-12-08', 1440), { start: '2026-12-08T09:00', end: '2026-12-09T00:00' }, 'up to midnight');
+  assert.deepEqual(endAt({ start: '2026-12-07T22:00', end: '2026-12-08T01:00' }, '2026-12-08', 120), { start: '2026-12-07T22:00', end: '2026-12-08T02:00' }, 'on the day it ends');
+  assert.deepEqual(endAt({ start: '2026-12-08' }, '2026-12-08', 600), { start: '2026-12-08' }, 'all-day values stay');
+  assert.deepEqual(stretch(v, 15), { start: '2026-12-08T09:00', end: '2026-12-08T10:15' });
+  assert.deepEqual(stretch({ start: '2026-12-08T09:00' }, -15), { start: '2026-12-08T09:00', end: '2026-12-08T09:45' }, 'no end counts as an hour');
+  assert.deepEqual(stretch({ start: '2026-12-08T09:00', end: '2026-12-08T09:15' }, -15), { start: '2026-12-08T09:00', end: '2026-12-08T09:15' });
+  assert.deepEqual(stretch({ start: '2026-12-08T23:30', end: '2026-12-08T23:45' }, 30), { start: '2026-12-08T23:30', end: '2026-12-09T00:15' });
 });

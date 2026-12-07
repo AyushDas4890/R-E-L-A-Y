@@ -73,6 +73,9 @@
 .cal-slot { box-sizing: border-box; border-bottom: 1px solid var(--line); cursor: pointer; }
 .cal-event { position: absolute; text-align: left; font-size: 12px; padding: 2px 5px; border-radius: 5px; overflow: hidden; color: var(--text); box-sizing: border-box; line-height: 1.25; }
 .cal-event[draggable="true"] { cursor: grab; }
+/* The bottom edge of an event you can edit: drag it to change when the event ends. */
+.cal-resize { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; cursor: ns-resize; touch-action: none; }
+.cal-resize:hover { background: color-mix(in srgb, currentColor 18%, transparent); }
 .inbox-list { max-width: 760px; }
 .inbox-tools { display: flex; gap: 8px; margin-bottom: 8px; }
 .inbox-item { display: flex; align-items: center; border-bottom: 1px solid var(--line); }

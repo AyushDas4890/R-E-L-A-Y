@@ -38,6 +38,26 @@ export function nudge(v: DateValue, days: number, mins = 0): DateValue {
   return v.end ? { start: shift(v.start), end: shift(v.end) } : { start: shift(v.start) };
 }
 
+// Where a timed value ends, from its resize handle: `mins` after midnight on `day` (up to the next midnight),
+// and at least 15 minutes after it starts. An all-day value doesn't change.
+const stamp = (ms: number) => new Date(ms).toISOString().slice(0, 16);
+const MIN_LENGTH = 15 * 60_000;
+export function endAt(v: DateValue, day: string, mins: number): DateValue {
+  if (!hasTime(v.start)) return v;
+  const start = Date.parse(`${v.start}:00Z`);
+  const wanted = Date.parse(`${day}T00:00:00Z`) + Math.min(Math.max(mins, 0), 1440) * 60_000;
+  return { start: v.start, end: stamp(Math.max(wanted, start + MIN_LENGTH)) };
+}
+
+// Lengthens or shortens a timed value by minutes (from the keyboard: Alt+Shift+Up/Down), never under 15. One
+// with no end counts as an hour long.
+export function stretch(v: DateValue, mins: number): DateValue {
+  if (!hasTime(v.start)) return v;
+  const start = Date.parse(`${v.start}:00Z`);
+  const end = v.end && hasTime(v.end) ? Date.parse(`${v.end}:00Z`) : start + 3_600_000;
+  return { start: v.start, end: stamp(Math.max(end + mins * 60_000, start + MIN_LENGTH)) };
+}
+
 // What the edit form holds: a date, an optional time, and an optional end.
 export interface SpanInput { date: string; time: string; endDate: string; endTime: string }
 

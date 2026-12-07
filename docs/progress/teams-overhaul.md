@@ -548,3 +548,12 @@ display: nothing pointed you at the work that needs you, and nothing reached the
       `pipelineItem` on its own messages (the server builds them), quoted text can't mention anyone, an item
       can't be made from a message the person can't see, and DMs go only to assignees who can still see the
       pipeline.
+
+## After the pipelines
+
+- [x] 1. Calendar resize handle (open from the audit). A timed event you can edit has a handle on its bottom edge
+      in the week and day views: drag it to change when the event ends, in 15-minute steps, shown as you drag
+      and saved on release (Undo works as for a move). It uses pointer events, so it works with a finger and
+      never starts moving the event; releasing doesn't open the edit form. From the keyboard, Alt+Shift+Up or
+      Down makes the focused event end 15 minutes earlier or later. Never shorter than 15 minutes, never past
+      midnight of the day it ends on.
