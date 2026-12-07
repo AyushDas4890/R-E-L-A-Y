@@ -520,5 +520,9 @@ display: nothing pointed you at the work that needs you, and nothing reached the
       messages has an "Open in Pipelines" button for people who can see the item. Titles, notes and names are
       quoted so they can't mention anyone through the bot; posts are capped (30 per item and 10 DMs per person
       and item every 10 minutes) so blocking and unblocking can't flood anyone.
-- [ ] 3. "Add to pipeline" from a chat message.
+- [x] 3. "Add to a pipeline" is a message action (shown when you can start items in some pipeline). It asks
+      which pipeline and suggests the message's first line as the title; the message, with mentions as names,
+      becomes the notes. The item remembers the message, Relay Bot replies under it with "Open in Pipelines",
+      and the item's drawer has "Open the conversation", which opens the channel with that thread. The server
+      refuses a message the person can't see.
 - [ ] 4. Drag a card to the next column to hand it off.

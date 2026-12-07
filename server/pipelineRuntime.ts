@@ -26,10 +26,12 @@ export interface PipelineDeps {
   // Emails one person (by their workspace email), when email is set up. Used when nobody on a team is online.
   email?: (userId: string, subject: string, text: string) => void;
   // Relay Bot's messages about an item: in a pipeline's updates channel, and in a DM with the assignee.
-  post?: (channelId: string, text: string, itemId: string) => void;
+  post?: (channelId: string, text: string, itemId: string, threadId?: string) => void;
   dm?: (userId: string, text: string, itemId: string) => void;
   // Whether this person may pick this channel for a pipeline's updates (a channel they can see, not a DM).
   channelOk?: (channelId: string, userId: string) => boolean;
+  // A chat message this person can see, for an item made from it.
+  messageFor?: (messageId: string, userId: string) => { channelId: string; text: string; threadId: string } | null;
   now?: () => number;
 }
 
@@ -195,12 +197,17 @@ export function createPipelines(deps: PipelineDeps) {
       if (!p || !sees(p, a)) return 'That pipeline no longer exists.';
       if (db.workItems.filter((i) => i.pipelineId === p.id).length >= LIMITS.itemsPerPipeline) return `A pipeline can hold up to ${LIMITS.itemsPerPipeline} items.`;
       const assignee = typeof ev.assignee === 'string' && sees(p, actorFor(ev.assignee)) ? ev.assignee : undefined;
-      const r = create(p, a, { id: randomUUID(), title: String(ev.title ?? ''), notes: typeof ev.notes === 'string' ? ev.notes : '', assignee, due: ev.due }, t);
+      const from = typeof ev.messageId === 'string' ? deps.messageFor?.(ev.messageId, userId) ?? null : undefined;
+      if (from === null) return 'That message is gone, or you can’t see it.';
+      const r = create(p, a, { id: randomUUID(), title: String(ev.title ?? ''), notes: typeof ev.notes === 'string' ? ev.notes : from?.text ?? '', assignee, due: ev.due }, t);
       if (!r.ok) return r.message;
+      if (from && typeof ev.messageId === 'string') r.item.source = { channelId: from.channelId, messageId: ev.messageId, threadId: from.threadId };
       db.workItems.push(r.item);
       deps.persist();
       pushAll();
       announce(p, r.item, r.item.timeline[0], userId);
+      // The conversation it came from hears where it went.
+      if (from) deps.post?.(from.channelId, updateText(p, r.item, `${nameOf(userId)} added this to ${p.stages[0].name}`), r.item.id, from.threadId);
       if (r.item.assignee) tellAssignee(p, r.item, r.item.assignee, userId, updateText(p, r.item, `${nameOf(userId)} assigned it to you`));
       return;
     }

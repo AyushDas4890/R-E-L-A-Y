@@ -2,7 +2,7 @@
 // only the buttons the server would allow), the board's columns, the handoffs waiting for a space, and the
 // timeline in words. The server decides everything (server/pipelineRuntime.ts).
 import type { Snapshot } from './types.ts';
-import { stageOf, waitingFor, type Actor, type Pipeline, type PipelineState, type TeamRef, type TimelineEntry, type WorkItem } from './pipelines.ts';
+import { LIMITS, stageOf, waitingFor, type Actor, type Pipeline, type PipelineState, type TeamRef, type TimelineEntry, type WorkItem } from './pipelines.ts';
 
 type Ctx = Pick<Snapshot, 'me' | 'users' | 'groups' | 'teamspaces' | 'myPermissions'>;
 
@@ -122,3 +122,16 @@ export function enteredStageAt(item: WorkItem): number {
 }
 
 export const daysOnStage = (item: WorkItem, now: number): number => Math.max(0, Math.floor((now - enteredStageAt(item)) / 86_400_000));
+
+// A work item from a chat message: mentions read as names, the first line (without formatting) is the title,
+// and the whole message becomes the notes.
+export function itemFromMessage(text: string, users: Record<string, { name: string }>, groups: { id: string; handle: string }[]): { title: string; notes: string } {
+  const notes = text
+    .replace(/<@([\w-]+)>/g, (_, id: string) => `@${users[id]?.name ?? 'someone'}`)
+    .replace(/<!g:([\w-]+)>/g, (_, id: string) => `@${groups.find((g) => g.id === id)?.handle ?? 'group'}`)
+    .slice(0, LIMITS.notes);
+  const first = notes.split('\n').map((l) => l.replace(/^>\s?/, '').replace(/```|\*\*|[`~]/g, '').replace(/\s+/g, ' ').trim()).find(Boolean) ?? '';
+  const max = 80;
+  const title = first.length <= max ? first : `${first.slice(0, first.lastIndexOf(' ', max) > 40 ? first.lastIndexOf(' ', max) : max).trimEnd()}…`;
+  return { title, notes };
+}

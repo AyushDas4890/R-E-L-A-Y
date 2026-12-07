@@ -160,3 +160,25 @@ test('a pipeline’s updates channel hears what happens, and the assignee hears 
   assert.equal(bot(d, (c) => c === 'general').length, posts);
   for (const t of [a, b, d]) t.ws.close();
 });
+
+test('an item made from a chat message remembers it, and the conversation hears where it went', async () => {
+  const a = await Tab.join('ann');
+  const s = await Tab.join('sam');
+  const said = (await a.ask({ t: 'send', channelId: 'general', text: 'The hinge squeaks' })).find((e) => e.t === 'message')!.message;
+  assert.match(errorIn(await a.ask({ t: 'pipeline', op: 'item', id: pipelineId, title: 'Hinge', messageId: 'nope' }))!.message, /message is gone/);
+  await a.ask({ t: 'pipeline', op: 'item', id: pipelineId, title: 'Hinge', messageId: said.id }, 300);
+  const hinge = stateOf(a).items.find((i) => i.title === 'Hinge')!;
+  assert.deepEqual(hinge.source, { channelId: 'general', messageId: said.id, threadId: said.id });
+  assert.equal(hinge.notes, 'The hinge squeaks', 'the message is the notes unless others are given');
+  const reply = s.ev.filter((e) => e.t === 'message' && e.message.threadId === said.id).at(-1)!.message;
+  assert.equal(reply.userId, 'relaybot');
+  assert.equal(reply.pipelineItem, hinge.id);
+  assert.match(reply.text, /ann added this to Design$/);
+  // A message in a channel you can't see can't be turned into an item.
+  const secret = (await s.ask({ t: 'createChannel', name: 'secret-hinges', topic: '', kind: 'private' }, 200)).find((e) => e.t === 'channel')!.channel;
+  const hidden = (await s.ask({ t: 'send', channelId: secret.id, text: 'private' })).find((e) => e.t === 'message')!.message;
+  assert.match(errorIn(await a.ask({ t: 'pipeline', op: 'item', id: pipelineId, title: 'Peek', messageId: hidden.id }))!.message, /message is gone/);
+  assert.equal(stateOf(a).items.some((i) => i.title === 'Peek'), false);
+  a.ws.close();
+  s.ws.close();
+});

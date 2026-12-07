@@ -188,7 +188,15 @@ function ItemCard({ item, pipeline, onOpen }: { item: WorkItem; pipeline: Pipeli
 }
 
 function ItemDrawer({ item, pipeline, onClose }: { item: WorkItem; pipeline: Pipeline; onClose: () => void }) {
-  const { snap, send, listen } = useRelayCtx();
+  const { snap, send, listen, openChannel, openThread } = useRelayCtx();
+  const sourceChannel = item.source && Object.hasOwn(snap.channels, item.source.channelId) ? snap.channels[item.source.channelId] : undefined;
+  // The thread opens only when its first message is loaded; otherwise the conversation opens at its newest.
+  const openSource = () => {
+    if (!item.source || !sourceChannel) return;
+    const threadId = item.source.threadId;
+    openChannel(sourceChannel.id);
+    if (snap.messages.some((x) => x.id === threadId)) openThread(threadId);
+  };
   const me = actorFromSnapshot(snap);
   const op = (ev: Omit<PipelineEvent, 't' | 'id'>) => send({ t: 'pipeline', id: item.id, ...ev });
   const at = stageIndex(pipeline, item.stageId);
@@ -250,6 +258,12 @@ function ItemDrawer({ item, pipeline, onClose }: { item: WorkItem; pipeline: Pip
                 <Token size="sm" color={item.state === 'done' ? 'green' : 'blue'} label={item.state === 'done' ? 'Done' : `${stage?.name} · ${stage ? teamName(stage.team, snap) : ''}`} />
                 {overdue(item, today()) && <Token size="sm" color="orange" label="Overdue" />}
               </HStack>
+              {sourceChannel && (
+                <HStack gap={2} vAlign="center" wrap="wrap">
+                  <Text type="supporting" size="sm">Made from a message in {sourceChannel.kind === 'dm' ? 'a direct message' : `#${sourceChannel.name}`}</Text>
+                  <Button size="sm" variant="ghost" label="Open the conversation" onClick={openSource} />
+                </HStack>
+              )}
               <ProgressBar label={`Stage ${Math.min(at + 1, pipeline.stages.length)} of ${pipeline.stages.length}`} value={progressOf(pipeline, item) * 100} variant={item.blocked ? 'error' : item.state === 'done' ? 'success' : 'accent'} />
             </VStack>
 

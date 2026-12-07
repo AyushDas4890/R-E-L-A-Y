@@ -50,6 +50,8 @@ export interface WorkItem {
   links: ItemLink[];
   comments: ItemComment[];
   timeline: TimelineEntry[];
+  // The chat message it was made from, and the thread that message is in (its own id when it isn't a reply).
+  source?: { channelId: string; messageId: string; threadId: string };
   createdBy: string;
   createdAt: number;
   updatedAt: number;
@@ -370,6 +372,8 @@ export function cleanItems(raw: unknown, pipelines: Pipeline[]): WorkItem[] {
       links: arr<ItemLink>(i.links).filter((l) => l && typeof l.url === 'string'),
       comments: arr<ItemComment>(i.comments).filter((c) => c && typeof c.text === 'string'),
       timeline: arr<TimelineEntry>(i.timeline).filter((t) => t && typeof t.kind === 'string'),
+      source: i.source && typeof i.source.channelId === 'string' && typeof i.source.messageId === 'string' && typeof i.source.threadId === 'string'
+        ? { channelId: i.source.channelId, messageId: i.source.messageId, threadId: i.source.threadId } : undefined,
       createdBy: String(i.createdBy ?? ''), createdAt: Number(i.createdAt) || 0, updatedAt: Number(i.updatedAt) || 0,
     }];
   });
@@ -409,6 +413,8 @@ export interface PipelineEvent {
   text?: string;
   // create/update: the updates channel, or null for none.
   channelId?: string | null;
+  // item: the chat message it is made from.
+  messageId?: string;
 }
 export type PipelineNewsKind = 'handoff' | 'returned' | 'finished';
 export interface PipelineState { pipelines: Pipeline[]; items: WorkItem[]; waiting: number }

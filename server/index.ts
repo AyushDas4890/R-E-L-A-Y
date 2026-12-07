@@ -404,10 +404,16 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       if (!mail || !address) return;
       mail.send({ to: address, subject, text: `${text}${appUrl ? `\n\nOpen Relay: ${appUrl}/` : ''}` }).catch((err) => console.error('email failed:', err instanceof Error ? err.message : err));
     },
-    // A removed channel just means nowhere to post; the setting stays until someone changes it.
-    post: (channelId, text, itemId) => {
-      const ch = db.channels[channelId];
-      if (ch && ch.kind !== 'dm') postMessage(ch.id, BOT_ID, text, { pipelineItem: itemId });
+    // A removed channel just means nowhere to post; the setting stays until someone changes it. An updates
+    // channel is never a DM (channelOk), but the reply under a message an item was made from can be in one.
+    post: (channelId, text, itemId, threadId) => {
+      const ch = Object.hasOwn(db.channels, channelId) ? db.channels[channelId] : undefined;
+      if (ch) postMessage(ch.id, BOT_ID, text, { pipelineItem: itemId, ...(threadId ? { threadId } : {}) });
+    },
+    messageFor: (messageId, userId) => {
+      const m = db.messages.find((x) => x.id === messageId);
+      const ch = m && Object.hasOwn(db.channels, m.channelId) ? db.channels[m.channelId] : undefined;
+      return m && ch && canSee(ch, userId) ? { channelId: ch.id, text: m.text, threadId: m.threadId ?? m.id } : null;
     },
     dm: (userId, text, itemId) => {
       if (!db.users[userId] || db.users[userId].inactive) return;

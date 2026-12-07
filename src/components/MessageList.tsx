@@ -11,6 +11,8 @@ import { Avatar } from './Avatar.tsx';
 import { Icon } from './Icon.tsx';
 import { confirmDialog, promptDialog } from '../dialogs.ts';
 import { canStillEdit, editClosesAt, editedTitle } from '../editWindow.ts';
+import { actorFromSnapshot } from '../pipelineView.ts';
+import { AddToPipeline } from './AddToPipeline.tsx';
 
 // Re-renders once when the editing window of the viewer's own message closes, so Edit disappears on time.
 function useEditWindow(m: Message, mine: boolean): boolean {
@@ -33,9 +35,15 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(m.text);
   const [picker, setPicker] = useState(false);
+  const [adding, setAdding] = useState(false);
   const user = snap.users[m.userId];
   const mine = m.userId === snap.me;
   const canModerate = isAdmin(snap.users[snap.me]);
+  // Pipelines this person can start an item in (the server checks again).
+  const startable = () => {
+    const me = actorFromSnapshot(snap);
+    return snap.pipelines.pipelines.filter((p) => !p.archived && (me.manages || me.on(p.stages[0].team)));
+  };
   const replies = inThread ? [] : snap.messages.filter((x) => x.threadId === m.id);
   const repliers = [...new Set(replies.map((x) => x.userId))].slice(0, 3);
   const saved = snap.saved.includes(m.id);
@@ -142,6 +150,7 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
         {!inThread && <button title="Reply in thread" onClick={() => openThread(m.id)}><Icon n="message" /></button>}
         <button title={m.pinned ? 'Unpin' : 'Pin'} onClick={() => send({ t: 'pin', id: m.id })}><Icon n="pin" /></button>
         <button title={saved ? 'Unsave' : 'Save for later'} onClick={() => send({ t: 'save', id: m.id })}><Icon n="star" fill={saved} /></button>
+        {!m.system && !m.pipelineItem && startable().length > 0 && <button title="Add to a pipeline" onClick={() => setAdding(true)}><Icon n="route" /></button>}
         {mine && editOpen && <button title="Edit" onClick={() => { setDraft(m.text); setEditing(true); }}><Icon n="pencil" /></button>}
         {(mine || canModerate) && <button title="Delete" onClick={async () => { if (await confirmDialog({ title: 'Delete message?', message: 'This removes the message for everyone. It cannot be undone.', confirmLabel: 'Delete', danger: true })) send({ t: 'delete', id: m.id }); }}><Icon n="trash" /></button>}
         {!mine && (
@@ -163,6 +172,7 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
           </div>
         )}
       </div>
+      {adding && <AddToPipeline message={m} pipelines={startable()} onClose={() => setAdding(false)} />}
     </div>
   );
 }

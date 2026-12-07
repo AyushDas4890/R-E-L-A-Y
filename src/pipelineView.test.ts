@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actorFromSnapshot, columnsOf, daysOnStage, enteredStageAt, handoffsForSpace, matchesText, overdue, passes, teamFromValue, teamName, teamValue, timelineText } from './pipelineView.ts';
+import { actorFromSnapshot, columnsOf, daysOnStage, enteredStageAt, handoffsForSpace, itemFromMessage, matchesText, overdue, passes, teamFromValue, teamName, teamValue, timelineText } from './pipelineView.ts';
 import type { Pipeline, WorkItem } from './pipelines.ts';
 import type { Snapshot, Teamspace, User } from './types.ts';
 
@@ -98,4 +98,15 @@ test('days on a stage count from when the item arrived there', () => {
   assert.equal(daysOnStage(it, 5 * day + 10), 3);
   assert.equal(enteredStageAt(item('y', { stageId: 's2', createdAt: 7, timeline: [] })), 7, 'an item whose arrival dropped off the timeline counts from when it was made');
   assert.equal(daysOnStage(item('z', { createdAt: 10 * day }), 0), 0, 'never negative when clocks disagree');
+});
+
+test('a chat message becomes an item: names for mentions, the first line for a title', () => {
+  const users = { ann: { name: 'Ann Lee' } };
+  const groups = [{ id: 'g1', handle: 'design' }];
+  const made = itemFromMessage('\n> **Fix** the `door` hinge, <@ann> and <!g:g1>\nIt squeaks <@gone>', users, groups);
+  assert.equal(made.title, 'Fix the door hinge, @Ann Lee and @design');
+  assert.equal(made.notes, '\n> **Fix** the `door` hinge, @Ann Lee and @design\nIt squeaks @someone');
+  const long = itemFromMessage(`${'word '.repeat(30)}end`, {}, []);
+  assert.ok(long.title.length <= 81 && long.title.endsWith('word…'), long.title);
+  assert.equal(itemFromMessage('', {}, []).title, '');
 });
