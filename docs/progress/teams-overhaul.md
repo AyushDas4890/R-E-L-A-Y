@@ -460,7 +460,11 @@ env var. Same routine: each step is tested, pushed to the branch and fast-forwar
       returns at the newest message (the list gains 60 px at 375×812). It hides only on the reader's own scroll
       upwards, so the list resizing can't make it flicker; it comes back when the channel list opens or another
       channel does. Chosen over "hide on any scroll down": in a chat, reading back is when room matters.
-- [ ] 4. A "Compact frame" preference, on by default on short windows (S3).
+- [x] 4. A "Window frame" setting under Appearance (S3): Automatic (the default), Compact or Framed. Compact
+      shrinks the space around and between the sidebar and the page from 10 to 4 px; Automatic uses it on
+      windows 900 px tall or less, which is most laptops. Stored in this browser like density and applied before
+      first paint. At 1440×800 the message list gains 12 px of height and the page 18 px of width. Kept the
+      sheets apart rather than removing the gap entirely, so the Notebook look still reads as two sheets.
 - [ ] 5. The calendar updates live when a dated row changes (audit item 9).
 - [ ] 6. Read-only calendar sources for what Relay already knows the date of (audit item 10).
 - [ ] 7. Report.

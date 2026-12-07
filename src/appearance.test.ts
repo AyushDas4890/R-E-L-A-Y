@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { adoptNotebook, BACKGROUNDS, clampSide, firstLook, migrateTheme, readDensity, resolveTheme, SIDE_DEFAULT, SIDE_MAX, SIDE_MIN, THEMES } from './appearance.ts';
+import { adoptNotebook, BACKGROUNDS, clampSide, firstLook, migrateTheme, readDensity, readFrame, resolveTheme, SIDE_DEFAULT, SIDE_MAX, SIDE_MIN, THEMES } from './appearance.ts';
 
 test('the sidebar width is clamped, and junk falls back to the default', () => {
   assert.equal(clampSide(300), 300);
@@ -85,4 +85,12 @@ test('a stored density reads back, and anything missing or unknown falls back to
   assert.equal(readDensity(''), 'comfortable');
   assert.equal(readDensity('cozy'), 'comfortable');
   assert.equal(readDensity('COMPACT'), 'comfortable');
+});
+
+test('readFrame keeps compact and framed and reads anything else as automatic', () => {
+  assert.equal(readFrame('compact'), 'compact');
+  assert.equal(readFrame('framed'), 'framed');
+  assert.equal(readFrame('auto'), 'auto');
+  assert.equal(readFrame(null), 'auto');
+  assert.equal(readFrame('tight'), 'auto');
 });

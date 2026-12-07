@@ -90,6 +90,11 @@ export type Density = 'comfortable' | 'compact';
 // The stored density, with anything missing or unknown read as comfortable. index.html applies the same
 // rule (and the theme rule above) inline before first paint, so keep the two in step.
 export const readDensity = (raw: string | null): Density => (raw === 'compact' ? 'compact' : 'comfortable');
+// The window frame on a wide screen (UI audit S3). Automatic is compact on short windows (900 px or less tall,
+// most laptops) and framed otherwise; the CSS decides that, so only the choice is stored. index.html applies the
+// stored choice before first paint, so keep the two in step.
+export type Frame = 'auto' | 'compact' | 'framed';
+export const readFrame = (raw: string | null): Frame => (raw === 'compact' || raw === 'framed' ? raw : 'auto');
 const DARK_QUERY = '(prefers-color-scheme: dark)';
 const systemDark = () => typeof matchMedia === 'function' && matchMedia(DARK_QUERY).matches;
 
@@ -134,6 +139,7 @@ export function useAppearance() {
   }, []);
   const resolved = resolveTheme(theme, prefersDark);
   const [density, setDensityState] = useState<Density>(() => readDensity(read('relay.density', 'comfortable')));
+  const [frame, setFrameState] = useState<Frame>(() => readFrame(read('relay.frame', 'auto')));
   const [bgId, setBgId] = useState(() => read('relay.bg', 'none'));
   const [accent, setAccentState] = useState(() => read('relay.accent', ''));
   // How much the theme colour covers the background, so text stays readable (0–95%).
@@ -152,6 +158,10 @@ export function useAppearance() {
     document.documentElement.dataset.density = density;
     write('relay.density', density);
   }, [density]);
+  useEffect(() => {
+    document.documentElement.dataset.frame = frame;
+    write('relay.frame', frame === 'auto' ? null : frame);
+  }, [frame]);
 
   // An accent overrides the theme's: buttons, links, focus rings and the selected sidebar row.
   useEffect(() => {
@@ -198,6 +208,8 @@ export function useAppearance() {
     setTheme: setThemeState,
     density,
     setDensity: setDensityState,
+    frame,
+    setFrame: setFrameState,
     background,
     chooseBackground,
     uploadBackground,

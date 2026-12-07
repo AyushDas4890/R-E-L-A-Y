@@ -54,6 +54,16 @@ export function AppearanceSettings({ a }: { a: Appearance }) {
         ))}
       </div>
 
+      <div className="appearance-label">Window frame</div>
+      <div className="segmented" role="radiogroup" aria-label="Window frame">
+        {(['auto', 'compact', 'framed'] as const).map((f) => (
+          <button key={f} role="radio" aria-checked={a.frame === f} className={a.frame === f ? 'on' : ''} onClick={() => a.setFrame(f)}>
+            {f === 'auto' ? 'Automatic' : f === 'compact' ? 'Compact' : 'Framed'}
+          </button>
+        ))}
+      </div>
+      <p className="muted small">Compact trims the space around the sidebar and page. Automatic uses it on windows 900 px tall or less.</p>
+
       <label>
         <span className="appearance-label">Colour theme</span>
         <select value={a.theme} onChange={(e) => a.setTheme(e.target.value)}>

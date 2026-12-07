@@ -89,6 +89,14 @@
   }
   [data-theme^='apple'] .shell.side-collapsed .topbar { left: calc(var(--gap) + 4px); }
 }
+/* Compact frame (UI audit S3): the space around and between the sidebar and the page shrinks to a sliver.
+   Automatic uses it on windows 900 px tall or less; Framed never does (src/appearance.ts, readFrame). */
+@media (min-width: 769px) {
+  :root[data-frame='compact'] { --gap: 4px; }
+}
+@media (min-width: 769px) and (max-height: 900px) {
+  :root:not([data-frame='framed']) { --gap: 4px; }
+}
 [data-theme^='apple'] .crumbs { font-size: 15px; font-weight: 500; }
 [data-theme^='apple'] .crumbs span:last-child { font-weight: 650; letter-spacing: -.01em; }
 [data-theme^='apple'] .topbar .icon-btn { width: 32px; height: 30px; border-radius: 9px; }
