@@ -30,6 +30,14 @@ export function moveToTime(v: DateValue, day: string, mins: number): DateValue {
   return { start: `${day}T${clock(mins)}`, end: `${endDay}T${clock(end % 1440)}` };
 }
 
+// Moves a date value by whole days and, for a timed one, by minutes (from the keyboard: Alt+arrows). Its length
+// and shape stay the same; an all-day value doesn't move by minutes at all.
+export function nudge(v: DateValue, days: number, mins = 0): DateValue {
+  if (mins && !hasTime(v.start)) return v;
+  const shift = (s: string) => (hasTime(s) ? new Date(Date.parse(`${s}:00Z`) + (days * 1440 + mins) * 60_000).toISOString().slice(0, 16) : addDay(s, days));
+  return v.end ? { start: shift(v.start), end: shift(v.end) } : { start: shift(v.start) };
+}
+
 // What the edit form holds: a date, an optional time, and an optional end.
 export interface SpanInput { date: string; time: string; endDate: string; endTime: string }
 

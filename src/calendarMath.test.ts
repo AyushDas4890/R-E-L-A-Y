@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSpan, lanes, moveToDay, moveToTime, spanOf, stepAnchor, viewDays, localeFirstDay, sourceColor } from './calendarMath.ts';
+import { buildSpan, lanes, localeFirstDay, moveToDay, moveToTime, nudge, sourceColor, spanOf, stepAnchor, viewDays } from './calendarMath.ts';
 
 test('moveToDay keeps time of day and length, across month ends', () => {
   assert.deepEqual(moveToDay({ start: '2026-11-20' }, '2026-12-02'), { start: '2026-12-02' });
@@ -60,4 +60,13 @@ test('weeks start on the locale’s first day', () => {
 test('a source keeps its colour', () => {
   assert.equal(sourceColor('db-1'), sourceColor('db-1'));
   assert.ok(['blue', 'green', 'purple', 'pink', 'yellow', 'red'].includes(sourceColor('anything')));
+});
+
+test('nudge moves by days and, when timed, by minutes, keeping length and shape', () => {
+  assert.deepEqual(nudge({ start: '2026-12-31' }, 1), { start: '2027-01-01' });
+  assert.deepEqual(nudge({ start: '2026-12-01', end: '2026-12-03' }, -7), { start: '2026-11-24', end: '2026-11-26' });
+  assert.deepEqual(nudge({ start: '2026-12-06T23:50', end: '2026-12-07T00:20' }, 0, 15), { start: '2026-12-07T00:05', end: '2026-12-07T00:35' });
+  assert.deepEqual(nudge({ start: '2026-12-06T00:10' }, 0, -15), { start: '2026-12-05T23:55' });
+  assert.deepEqual(nudge({ start: '2026-12-06T09:00' }, 1), { start: '2026-12-07T09:00' });
+  assert.deepEqual(nudge({ start: '2026-12-06' }, 0, 15), { start: '2026-12-06' }, 'all-day values move by whole days only');
 });

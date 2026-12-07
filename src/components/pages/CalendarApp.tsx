@@ -1,10 +1,10 @@
 // Calendar: every dated row from every database you can open, in month, week and day views.
 // Events are database rows, so adding, moving, editing and deleting here are the same row events the
 // database views use, and the server checks the person may edit each row.
-import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import { localDay } from '../../dbquery.ts';
 import { useRelayCtx } from '../../ctx.ts';
-import { addDay, buildSpan, clock, daysBetween, hasTime, lanes, localeFirstDay, minutesOf, moveToDay, moveToTime, sourceColor, spanOf, stepAnchor, viewDays, type SpanInput } from '../../calendarMath.ts';
+import { addDay, buildSpan, clock, daysBetween, hasTime, lanes, localeFirstDay, minutesOf, moveToDay, moveToTime, nudge, sourceColor, spanOf, stepAnchor, viewDays, type SpanInput } from '../../calendarMath.ts';
 import type { CalendarDb, CalendarItem, DateValue } from '../../types.ts';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -12,6 +12,8 @@ const FIRST_DAY = localeFirstDay(typeof navigator === 'undefined' ? 'en-US' : na
 const WEEKDAYS = [...DAYS.slice(FIRST_DAY), ...DAYS.slice(0, FIRST_DAY)];
 const HOUR = 44; // px per hour in the week and day grids
 type View = 'month' | 'week' | 'day';
+// Days an arrow key moves by: one sideways, a week up or down.
+const STEP = new Map([['ArrowLeft', -1], ['ArrowRight', 1], ['ArrowUp', -7], ['ArrowDown', 7]]);
 
 const keyOf = (it: CalendarItem) => `${it.dbId}.${it.rowId}.${it.propId}`;
 const valueOf = (it: CalendarItem): DateValue => (it.end ? { start: it.start, end: it.end } : { start: it.start });
@@ -138,12 +140,14 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
     },
   });
 
-  const chip = (it: CalendarItem, cls = '') => (
+  const chip = (it: CalendarItem, grid: 'month' | 'time') => (
     <button
       key={keyOf(it)}
-      className={`db-cal-item bg-${sourceColor(it.dbId)} ${cls}`}
+      className={`db-cal-item bg-${sourceColor(it.dbId)}`}
       title={`${it.title} · ${it.dbTitle}`}
       onClick={(e) => { e.stopPropagation(); setSelected(it.start.slice(0, 10)); openEdit(it); }}
+      onKeyDown={(e) => eventKey(e, it, grid)}
+      data-focus={`ev:${keyOf(it)}`}
       {...dragProps(it)}
     >
       {hasTime(it.start) && <b>{it.start.slice(11, 16)} </b>}{it.title}
@@ -156,6 +160,46 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
   const go = (dir: 1 | -1) => { const a = stepAnchor(view, anchor, dir); setAnchor(a); if (view === 'day') setSelected(a); };
   const dayItems = byDay.get(selected) ?? [];
 
+  // ---- Keyboard (UI audit C7). One day of the grid is in the tab order: the selected one when it's shown.
+  // Arrows move it by a day or a week (the view follows), N adds an event on it, and Alt+arrows move a focused
+  // event by a day, or up and down by 15 minutes (a week in the month view).
+  const focusDay = days.includes(selected) ? selected : days.includes(today()) ? today() : view === 'month' ? `${month}-01` : days[0];
+  const focusNext = useRef<string | null>(null);
+  useEffect(() => {
+    const want = focusNext.current;
+    focusNext.current = null;
+    if (want) document.querySelector<HTMLElement>(`.cal-app [data-focus="${CSS.escape(want)}"]`)?.focus();
+  });
+  const showDay = (d: string) => { if (view === 'month' ? d.slice(0, 7) !== month : !days.includes(d)) setAnchor(d); };
+  function dayKey(e: KeyboardEvent, day: string) {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const step = STEP.get(e.key);
+    if (step !== undefined) {
+      e.preventDefault();
+      const next = addDay(day, step);
+      setSelected(next);
+      showDay(next);
+      focusNext.current = `day:${next}`;
+    } else if (e.key.toLowerCase() === 'n' && editable.length) {
+      e.preventDefault();
+      openNew(day);
+    }
+  }
+  function eventKey(e: KeyboardEvent, it: CalendarItem, grid: 'month' | 'time') {
+    const step = STEP.get(e.key);
+    if (!e.altKey || !it.canEdit || step === undefined) return;
+    e.preventDefault();
+    const v = valueOf(it);
+    const across = Math.abs(step) === 1;
+    const next = across || grid === 'month' ? nudge(v, step) : nudge(v, 0, Math.sign(step) * 15);
+    if (next.start === v.start) return;
+    move(it, next);
+    setSelected(next.start.slice(0, 10));
+    showDay(next.start.slice(0, 10));
+    focusNext.current = `ev:${keyOf(it)}`;
+  }
+  const dayKeys = (day: string) => ({ tabIndex: day === focusDay ? 0 : -1, 'data-focus': `day:${day}`, onKeyDown: (e: KeyboardEvent) => dayKey(e, day), 'aria-describedby': 'cal-keys' });
+
   // ---- Week and day grid: an all-day band, then 24 hour rows with timed events laid over them.
   function timeGrid() {
     return (
@@ -163,14 +207,14 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
         <div className="cal-time-head" style={{ gridTemplateColumns: `44px repeat(${days.length}, minmax(0, 1fr))` }}>
           <span />
           {days.map((d) => (
-            <button key={d} className={`cal-col-head ${d === today() ? 'today' : ''} ${d === selected ? 'sel' : ''}`} onClick={() => setSelected(d)}>
+            <button key={d} className={`cal-col-head ${d === today() ? 'today' : ''} ${d === selected ? 'sel' : ''}`} onClick={() => setSelected(d)} {...dayKeys(d)}>
               {long(d, { weekday: 'short' })} <b>{Number(d.slice(8))}</b>
             </button>
           ))}
         </div>
         <div className="cal-time-allday" style={{ gridTemplateColumns: `44px repeat(${days.length}, minmax(0, 1fr))` }}>
           <span className="muted">all day</span>
-          {days.map((d) => <div key={d} className="cal-allday-cell" {...dropOn(d)}>{(byDay.get(d) ?? []).filter((it) => !hasTime(it.start)).map((it) => chip(it))}</div>)}
+          {days.map((d) => <div key={d} className="cal-allday-cell" {...dropOn(d)}>{(byDay.get(d) ?? []).filter((it) => !hasTime(it.start)).map((it) => chip(it, 'time'))}</div>)}
         </div>
         <div className="cal-time-scroll" ref={gridRef}>
           <div className="cal-time-body" style={{ gridTemplateColumns: `44px repeat(${days.length}, minmax(0, 1fr))`, height: 24 * HOUR }}>
@@ -196,6 +240,8 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
                       style={{ top: (spans[i].start / 60) * HOUR, height: Math.max(((spans[i].end - spans[i].start) / 60) * HOUR - 2, 18), left: `${(place[i].lane / place[i].of) * 100}%`, width: `calc(${100 / place[i].of}% - 2px)` }}
                       title={`${it.title} · ${it.dbTitle}`}
                       onClick={(e) => { e.stopPropagation(); setSelected(d); openEdit(it); }}
+                      onKeyDown={(e) => eventKey(e, it, 'time')}
+                      data-focus={`ev:${keyOf(it)}`}
                       {...dragProps(it)}
                     >
                       <b>{it.start.slice(11, 16)}</b> {it.title}
@@ -217,10 +263,10 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
         {days.map((day) => {
           const list = byDay.get(day) ?? [];
           return (
-            <div key={day} role="gridcell" className={`db-cal-day ${day.slice(0, 7) !== month ? 'out' : ''} ${day === today() ? 'today' : ''} ${selected === day ? 'sel' : ''}`} onClick={() => setSelected(day)} onDoubleClick={() => openNew(day)} {...dropOn(day)}>
-              <button className="db-cal-num" aria-label={`${day}, ${list.length} item${list.length === 1 ? '' : 's'}`} onClick={() => setSelected(day)}>{Number(day.slice(8))}</button>
+            <div key={day} role="gridcell" aria-selected={selected === day} className={`db-cal-day ${day.slice(0, 7) !== month ? 'out' : ''} ${day === today() ? 'today' : ''} ${selected === day ? 'sel' : ''}`} onClick={() => setSelected(day)} onDoubleClick={() => openNew(day)} {...dropOn(day)}>
+              <button className="db-cal-num" aria-label={`${day}, ${list.length} item${list.length === 1 ? '' : 's'}`} onClick={() => setSelected(day)} {...dayKeys(day)}>{Number(day.slice(8))}</button>
               {editable.length > 0 && <button className="db-cal-add icon-btn" aria-label={`Add an event on ${day}`} onClick={(e) => { e.stopPropagation(); openNew(day); }}>+</button>}
-              {list.slice(0, 3).map((it) => chip(it))}
+              {list.slice(0, 3).map((it) => chip(it, 'month'))}
               {list.length > 3 && <button className="db-cal-more" onClick={(e) => { e.stopPropagation(); setSelected(day); dayRef.current?.focus(); }}>+{list.length - 3} more</button>}
             </div>
           );
@@ -234,7 +280,7 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
     const set = (patch: Partial<SpanInput>) => setDraft({ ...draft, error: '', f: { ...draft.f, ...patch } });
     const timed = !!draft.f.time;
     return (
-      <form className="cal-form" onSubmit={(e) => { e.preventDefault(); save(); }}>
+      <form className="cal-form" onSubmit={(e) => { e.preventDefault(); save(); }} onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); setDraft(null); focusNext.current = `day:${selected}`; } }}>
         <h2>{draft.item ? 'Edit event' : 'New event'}</h2>
         <label>Title<input autoFocus value={draft.title} placeholder="Untitled" maxLength={200} onChange={(e) => setDraft({ ...draft, title: e.target.value })} /></label>
         {!draft.item && (
@@ -303,6 +349,7 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
         </div>
       ) : (
         <div className="cal-layout">
+          <p id="cal-keys" className="sr-only">Arrow keys move between days, N adds an event, Alt and an arrow key move the focused event.</p>
           {view === 'month' ? monthGrid() : timeGrid()}
           <aside className="cal-day" aria-label="Selected day">
             {draft ? form() : (

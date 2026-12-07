@@ -475,8 +475,9 @@ export default function App() {
     const mod = e.metaKey || e.ctrlKey;
     const target = e.target as HTMLElement | null;
     const typingInField = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
-    // Alt+arrows belong to the field (word/line movement) while typing; only claimed when there is a channel to go to.
-    if (e.altKey && !mod && !typingInField && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+    // Alt+arrows belong to the field (word/line movement) while typing, and to a view that already used them (moving
+    // a calendar event or reordering Home's cards); only claimed when there is a channel to go to.
+    if (e.altKey && !mod && !typingInField && !e.defaultPrevented && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
       const to = nextChannel(sidebarOrder, view === 'channel' ? active : '', e.key === 'ArrowDown' ? 1 : -1, e.shiftKey, unreadCounts);
       if (to) { e.preventDefault(); openChannel(to); }
       return;

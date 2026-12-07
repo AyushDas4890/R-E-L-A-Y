@@ -449,7 +449,13 @@ env var. Same routine: each step is tested, pushed to the branch and fast-forwar
       follows it in DM names (sidebar, DM list, channel head, search), the sidebar's people rows, the "Connect
       with …?" prompt and @-mention suggestions; mention suggestions also match handles. Checked with two
       "Sam Space" accounts in one workspace. Connections and the People directory already showed handles.
-- [ ] 2. Calendar keyboard support (C7): arrows between days, Enter, N to create, Alt+arrow moves an event.
+- [x] 2. Calendar keyboard support (C7). One day of the grid is in the tab order (the selected one); arrows
+      move it by a day or a week and the view follows into the next month or week; N opens the new-event form
+      on it and Escape closes the form back onto the day. On a focused event, Alt+Left/Right moves it a day,
+      Alt+Up/Down 15 minutes in the week and day views (a week in the month view), and focus stays on it.
+      Found on the way: the app-wide Alt+Up/Down (next channel) also fired after a view had used the keys, so
+      moving an event jumped to #general; it now leaves keys a view already handled, which also covers
+      Alt+arrow reordering of Home's workspace cards. Not done: the resize handle for timed events.
 - [ ] 3. On a phone, the tab bar hides while scrolling down the messages (S5).
 - [ ] 4. A "Compact frame" preference, on by default on short windows (S3).
 - [ ] 5. The calendar updates live when a dated row changes (audit item 9).
