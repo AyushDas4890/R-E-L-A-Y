@@ -473,5 +473,11 @@ env var. Same routine: each step is tested, pushed to the branch and fast-forwar
       fetch. The 30-second poll stays for what a notice can't cover, like a database moved to the trash. In the
       browser another person's move showed in about half a second, down from up to 30 seconds. Notices rather
       than per-person deltas, so the feed stays the one place that decides who sees what.
-- [ ] 6. Read-only calendar sources for what Relay already knows the date of (audit item 10).
+- [x] 6. Read-only calendar sources (audit item 10): your reminders, your scheduled messages and the due dates
+      of open items in pipelines you can see, each with its own toggle beside the databases. They can't be
+      dragged or moved; opening a reminder or scheduled message goes to its conversation, and a due date opens
+      the item's drawer on its pipeline board. Built from what the app already has, so no server change. Not
+      added: huddles, since Relay only knows the ones happening now. Also fixed: clicking an event chip of a
+      database you can't edit opened the edit form (the server then refused the save); it now opens the row's
+      page, as the day list already did. The filter row's checkboxes and swatches no longer squash or wrap.
 - [ ] 7. Report.

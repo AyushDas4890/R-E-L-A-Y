@@ -134,6 +134,8 @@ export default function App() {
   const [navOpen, setNavOpen] = useState(false);
   // On a phone the tab bar steps aside while someone reads back through a channel (MessageList says when).
   const [readingBack, setReadingBack] = useState(false);
+  // A pipeline item to open when the Pipelines view next shows (the calendar's due dates link there).
+  const [pipelineItem, setPipelineItem] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   // Dragging a channel in the sidebar: which one, and which header or channel it is hovering over.
   const [dragCh, setDragCh] = useState<string | null>(null);
@@ -716,10 +718,10 @@ export default function App() {
           {error && <div className="banner error" onClick={clearError}>{error} (click to dismiss)</div>}
           {view === 'page' && place.page ? <PageView key={place.page} pageId={place.page} onOpen={openPage} onGone={() => go({ view: 'channel' })} />
             : view === 'home' ? <HomeView onOpen={openPage} onNew={(db) => createPage(null, null, db ? { db: true } : {})} onLibrary={() => showView('library')} onCalendar={() => showView('calendar')} />
-            : view === 'calendar' ? <CalendarApp onOpen={openPage} />
+            : view === 'calendar' ? <CalendarApp onOpen={openPage} onPipelineItem={(id) => { setPipelineItem(id); showView('pipelines'); }} />
             : view === 'library' ? <LibraryView onOpen={openPage} />
             : view === 'workflows' ? <WorkflowsView />
-            : view === 'pipelines' ? <PipelinesView spaceFilter={handoffSpace} onClearFilter={() => setHandoffSpace(null)} />
+            : view === 'pipelines' ? <PipelinesView spaceFilter={handoffSpace} onClearFilter={() => setHandoffSpace(null)} openItem={pipelineItem} onOpened={() => setPipelineItem(null)} />
             : view === 'activity' ? <InboxView onOpen={openPage} />
             : view === 'saved' ? <SavedView />
             : view === 'dms' ? <DmsView onNew={() => showView('directory')} />

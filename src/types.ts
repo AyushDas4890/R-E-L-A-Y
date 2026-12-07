@@ -342,6 +342,8 @@ export interface CalendarItem {
   // The date property's id, so the item can be moved; canEdit is whether this person may change the row.
   propId: string;
   canEdit: boolean;
+  // Read-only items from Relay itself (src/calendarSources.ts) say where opening them goes.
+  goTo?: { channel: string } | { pipelineItem: string };
 }
 
 // A database that can hold calendar events: it has a date property. Used to add new events.

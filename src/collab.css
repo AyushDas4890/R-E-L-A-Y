@@ -17,6 +17,9 @@
 .empty-card { padding: 20px; border-radius: 10px; box-shadow: 0 0 0 1px var(--line); max-width: 420px; }
 .cal-head { display: flex; justify-content: space-between; align-items: center; }
 .cal-filters { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 8px; }
+.cal-filters label { white-space: nowrap; }
+.cal-filters :is(input, .cal-swatch) { flex: none; }
+.cal-filters input { width: auto; }
 .cal-layout { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 20px; align-items: start; }
 .cal-app .db-cal-day { cursor: pointer; }
 .cal-app .db-cal-day.sel { box-shadow: inset 0 0 0 2px var(--accent); }

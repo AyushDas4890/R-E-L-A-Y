@@ -5,6 +5,8 @@ import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEven
 import { localDay } from '../../dbquery.ts';
 import { useRelayCtx } from '../../ctx.ts';
 import { addDay, buildSpan, clock, daysBetween, hasTime, lanes, localeFirstDay, minutesOf, moveToDay, moveToTime, nudge, sourceColor, spanOf, stepAnchor, viewDays, type SpanInput } from '../../calendarMath.ts';
+import { SOURCES, sourceItems } from '../../calendarSources.ts';
+import { channelLabel } from '../../format.tsx';
 import type { CalendarDb, CalendarItem, DateValue } from '../../types.ts';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -22,8 +24,8 @@ const today = () => localDay();
 
 interface Draft { item?: CalendarItem; dbId: string; title: string; f: SpanInput; error: string }
 
-export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
-  const { send, listen, snap } = useRelayCtx();
+export function CalendarApp({ onOpen, onPipelineItem }: { onOpen: (id: string) => void; onPipelineItem: (id: string) => void }) {
+  const { send, listen, snap, openChannel } = useRelayCtx();
   const [items, setItems] = useState<CalendarItem[] | null>(null);
   const [dbs, setDbs] = useState<CalendarDb[]>([]);
   const [view, setView] = useState<View>('month');
@@ -67,13 +69,19 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
   useEffect(() => { if (view !== 'month' && gridRef.current) gridRef.current.scrollTop = 7 * HOUR - 8; }, [view]);
 
   const editable = dbs.filter((d) => d.canEdit);
+  // Reminders, scheduled messages and pipeline due dates, read-only, each with its own toggle.
+  const extra = useMemo(
+    () => sourceItems({ scheduled: snap.scheduled, channels: snap.channels, pipelines: snap.pipelines, botId: 'relaybot' }, (c) => (c.kind === 'dm' ? channelLabel(c, snap.users, snap.me) : `#${c.name}`)),
+    [snap.scheduled, snap.channels, snap.pipelines, snap.users, snap.me],
+  );
+  const filters = [...dbs.map((d) => ({ id: d.id, title: d.title })), ...SOURCES.filter((s) => extra.some((i) => i.dbId === s.id))];
   const days = viewDays(view, anchor, FIRST_DAY);
   const month = anchor.slice(0, 7);
 
   // Items per day: an all-day item covers every day of its range; a timed one is cut to the day shown.
   const byDay = useMemo(() => {
     const m = new Map<string, CalendarItem[]>();
-    for (const it of items ?? []) {
+    for (const it of [...(items ?? []), ...extra]) {
       if (hidden[it.dbId]) continue;
       const s = it.start.slice(0, 10);
       const e = (it.end ?? it.start).slice(0, 10);
@@ -81,7 +89,7 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
     }
     for (const list of m.values()) list.sort((a, b) => (minutesOf(a.start) ?? -1) - (minutesOf(b.start) ?? -1));
     return m;
-  }, [items, hidden]);
+  }, [items, extra, hidden]);
 
   // ---- Changes. Each updates the screen at once and asks the server; a refresh sets right any refusal.
   const settle = () => refreshSoon(350);
@@ -125,6 +133,13 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
     setUndo(null);
     setDraft({ dbId: editable[0]?.id ?? '', title: '', error: '', f: { date: day, time: mins === undefined ? '' : clock(mins), endDate: '', endTime: mins === undefined ? '' : clock(mins + 60) } });
   }
+  // What opening an item does: edit it, open the row's page, or go where a Relay item lives.
+  function activate(it: CalendarItem) {
+    if (it.goTo && 'channel' in it.goTo) openChannel(it.goTo.channel);
+    else if (it.goTo) onPipelineItem(it.goTo.pipelineItem);
+    else if (it.canEdit) openEdit(it);
+    else onOpen(`${it.dbId}.${it.rowId}`);
+  }
   function openEdit(it: CalendarItem) {
     setUndo(null);
     setDraft({ item: it, dbId: it.dbId, title: it.title === 'Untitled' ? '' : it.title, error: '', f: spanOf(valueOf(it)) });
@@ -151,7 +166,7 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
       key={keyOf(it)}
       className={`db-cal-item bg-${sourceColor(it.dbId)}`}
       title={`${it.title} · ${it.dbTitle}`}
-      onClick={(e) => { e.stopPropagation(); setSelected(it.start.slice(0, 10)); openEdit(it); }}
+      onClick={(e) => { e.stopPropagation(); setSelected(it.start.slice(0, 10)); activate(it); }}
       onKeyDown={(e) => eventKey(e, it, grid)}
       data-focus={`ev:${keyOf(it)}`}
       {...dragProps(it)}
@@ -245,7 +260,7 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
                       className={`cal-event bg-${sourceColor(it.dbId)}`}
                       style={{ top: (spans[i].start / 60) * HOUR, height: Math.max(((spans[i].end - spans[i].start) / 60) * HOUR - 2, 18), left: `${(place[i].lane / place[i].of) * 100}%`, width: `calc(${100 / place[i].of}% - 2px)` }}
                       title={`${it.title} · ${it.dbTitle}`}
-                      onClick={(e) => { e.stopPropagation(); setSelected(d); openEdit(it); }}
+                      onClick={(e) => { e.stopPropagation(); setSelected(d); activate(it); }}
                       onKeyDown={(e) => eventKey(e, it, 'time')}
                       data-focus={`ev:${keyOf(it)}`}
                       {...dragProps(it)}
@@ -319,7 +334,8 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
     );
   }
 
-  const noPlace = items !== null && dbs.length === 0;
+  const noPlace = items !== null && dbs.length === 0 && extra.length === 0;
+  const createDb = () => { setCreating(true); send({ t: 'dbCreate', parentId: null, title: 'Events', preset: 'tasks', layout: 'calendar', teamspaceId: 'general', shared: true }); settle(); setTimeout(() => setCreating(false), 5000); };
   return (
     <div className="home-view cal-app">
       <header className="cal-head">
@@ -336,9 +352,9 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
           {editable.length > 0 && <button className="primary" onClick={() => openNew(selected)}>+ New event</button>}
         </span>
       </header>
-      {dbs.length > 1 && (
-        <div className="cal-filters" role="group" aria-label="Databases shown">
-          {dbs.map((d) => (
+      {filters.length > 1 && (
+        <div className="cal-filters" role="group" aria-label="Shown on the calendar">
+          {filters.map((d) => (
             <label key={d.id} className="db-check-row"><input type="checkbox" checked={!hidden[d.id]} onChange={(e) => setHidden((h) => ({ ...h, [d.id]: !e.target.checked }))} /> <span className={`cal-swatch bg-${sourceColor(d.id)}`} aria-hidden /> {d.title}</label>
           ))}
         </div>
@@ -350,7 +366,7 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
         <div className="empty-card">
           <p><b>Nothing on the calendar yet.</b></p>
           <p className="muted">Events are rows in a database with a date property.</p>
-          <button className="primary" disabled={creating} onClick={() => { setCreating(true); send({ t: 'dbCreate', parentId: null, title: 'Events', preset: 'tasks', layout: 'calendar', teamspaceId: 'general', shared: true }); settle(); setTimeout(() => setCreating(false), 5000); }}>{creating ? 'Creating…' : 'Create a calendar database'}</button>
+          <button className="primary" disabled={creating} onClick={createDb}>{creating ? 'Creating…' : 'Create a calendar database'}</button>
           {snap.pages.some((n) => n.kind === 'database') && <p className="muted db-note">Or add a date property to a database you already have.</p>}
         </div>
       ) : (
@@ -365,7 +381,7 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
                   <ul className="home-list">
                     {dayItems.map((it) => (
                       <li key={keyOf(it)}>
-                        <button onClick={() => (it.canEdit ? openEdit(it) : onOpen(`${it.dbId}.${it.rowId}`))}>
+                        <button onClick={() => activate(it)}>
                           <b>{it.title}</b>
                           <small>{it.dbTitle} · {it.prop}{hasTime(it.start) ? ` · ${it.start.slice(11, 16)}${it.end && hasTime(it.end) ? `–${it.end.slice(11, 16)}` : ''}` : ''}{it.end && daysBetween(it.start, it.end) > 0 ? ` · until ${long(it.end.slice(0, 10), { month: 'short', day: 'numeric' })}` : ''}</small>
                         </button>
@@ -374,7 +390,13 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
                   </ul>
                 )}
                 {editable.length > 0 && <button className="ghost-btn" onClick={() => openNew(selected)}>+ Add event on this day</button>}
-                {editable.length === 0 && <p className="muted db-note">You can view these events but not change them.</p>}
+                {editable.length === 0 && dbs.length > 0 && <p className="muted db-note">You can view these events but not change them.</p>}
+                {dbs.length === 0 && (
+                  <>
+                    <p className="muted db-note">Your reminders, scheduled messages and due dates show here. Events of your own need a database with a date.</p>
+                    <button className="ghost-btn" disabled={creating} onClick={createDb}>{creating ? 'Creating…' : 'Create a calendar database'}</button>
+                  </>
+                )}
               </>
             )}
           </aside>

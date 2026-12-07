@@ -39,14 +39,16 @@ const readFile = (f: File) => new Promise<string>((ok, fail) => {
   r.readAsDataURL(f);
 });
 
-export function PipelinesView({ spaceFilter, onClearFilter }: { spaceFilter: string | null; onClearFilter: () => void }) {
+export function PipelinesView({ spaceFilter, onClearFilter, openItem, onOpened }: { spaceFilter: string | null; onClearFilter: () => void; openItem?: string | null; onOpened?: () => void }) {
   const { snap, send } = useRelayCtx();
   const state = snap.pipelines;
   const me = useMemo(() => actorFromSnapshot(snap), [snap]);
   const live = state.pipelines.filter((p) => !p.archived);
-  const [picked, setPicked] = useState<string | null>(null);
+  // Opened from elsewhere (a due date on the calendar): show that item's board with its drawer open.
+  const [picked, setPicked] = useState<string | null>(() => state.items.find((i) => i.id === openItem)?.pipelineId ?? null);
   const pipeline = live.find((p) => p.id === picked) ?? live[0];
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(openItem ?? null);
+  useEffect(() => { if (openItem) onOpened?.(); }, [openItem, onOpened]);
   const [setup, setSetup] = useState<Pipeline | 'new' | null>(null);
   const item = state.items.find((i) => i.id === open);
   const itemPipeline = item && state.pipelines.find((p) => p.id === item.pipelineId);
