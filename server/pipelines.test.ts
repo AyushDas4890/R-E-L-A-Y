@@ -179,8 +179,19 @@ test('an item made from a chat message remembers it, and the conversation hears 
   const hidden = (await s.ask({ t: 'send', channelId: secret.id, text: 'private' })).find((e) => e.t === 'message')!.message;
   assert.match(errorIn(await a.ask({ t: 'pipeline', op: 'item', id: pipelineId, title: 'Peek', messageId: hidden.id }))!.message, /message is gone/);
   assert.equal(stateOf(a).items.some((i) => i.title === 'Peek'), false);
-  a.ws.close();
-  s.ws.close();
+  // In a channel only admins may post in, the item is made but the bot doesn't reply for them.
+  const b = await Tab.join('boss');
+  const news = (await a.ask({ t: 'send', channelId: 'random', text: 'Bumper rattles' })).find((e) => e.t === 'message')!.message;
+  await b.ask({ t: 'channelPolicy', channelId: 'random', postingPolicy: 'admins' }, 200);
+  await a.ask({ t: 'pipeline', op: 'item', id: pipelineId, title: 'Bumper', messageId: news.id }, 300);
+  assert.ok(stateOf(a).items.some((i) => i.title === 'Bumper' && i.source?.messageId === news.id));
+  assert.equal(b.ev.some((e) => e.t === 'message' && e.message.threadId === news.id), false);
+  await b.ask({ t: 'channelPolicy', channelId: 'random', postingPolicy: 'everyone' }, 150);
+  // One person can't start hundreds of items (each one a post) in a minute.
+  let refused = '';
+  for (let n = 0; n < 32 && !refused; n += 1) refused = errorIn(await a.ask({ t: 'pipeline', op: 'item', id: pipelineId, title: `Bulk ${n}` }, 20))?.message ?? '';
+  assert.match(refused, /a lot of new items/);
+  for (const t of [a, s, b]) t.ws.close();
 });
 
 test('a due date reminds the assignee once, or the updates channel when nobody is assigned', async () => {

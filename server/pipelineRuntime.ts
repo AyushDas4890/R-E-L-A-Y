@@ -31,7 +31,8 @@ export interface PipelineDeps {
   // Whether this person may pick this channel for a pipeline's updates (a channel they can see, not a DM).
   channelOk?: (channelId: string, userId: string) => boolean;
   // A chat message this person can see, for an item made from it.
-  messageFor?: (messageId: string, userId: string) => { channelId: string; text: string; threadId: string } | null;
+  // mayReply: whether they could post there themselves, so the bot's reply never says what they couldn't.
+  messageFor?: (messageId: string, userId: string) => { channelId: string; text: string; threadId: string; mayReply: boolean } | null;
   now?: () => number;
 }
 
@@ -90,6 +91,8 @@ export function createPipelines(deps: PipelineDeps) {
   // Someone blocking and unblocking over and over can't flood a channel or a person.
   const postOnce = createLimiter(30, 10 * 60_000);
   const dmOnce = createLimiter(10, 10 * 60_000);
+  // Every new item is a post in the updates channel, so one person can't start hundreds in a minute.
+  const createOnce = createLimiter(30, 60_000);
   const nameOf = (id: string) => db.users[id]?.name ?? 'Someone';
 
   function announce(p: Pipeline, item: WorkItem, entry: TimelineEntry, actor: string): void {
@@ -215,6 +218,7 @@ export function createPipelines(deps: PipelineDeps) {
       const p = db.pipelines.find((x) => x.id === id);
       if (!p || !sees(p, a)) return 'That pipeline no longer exists.';
       if (db.workItems.filter((i) => i.pipelineId === p.id).length >= LIMITS.itemsPerPipeline) return `A pipeline can hold up to ${LIMITS.itemsPerPipeline} items.`;
+      if (!createOnce(userId)) return 'That’s a lot of new items at once. Wait a minute and try again.';
       const assignee = typeof ev.assignee === 'string' && sees(p, actorFor(ev.assignee)) ? ev.assignee : undefined;
       const from = typeof ev.messageId === 'string' ? deps.messageFor?.(ev.messageId, userId) ?? null : undefined;
       if (from === null) return 'That message is gone, or you can’t see it.';
@@ -226,7 +230,7 @@ export function createPipelines(deps: PipelineDeps) {
       pushAll();
       announce(p, r.item, r.item.timeline[0], userId);
       // The conversation it came from hears where it went.
-      if (from) deps.post?.(from.channelId, updateText(p, r.item, `${nameOf(userId)} added this to ${p.stages[0].name}`), r.item.id, from.threadId);
+      if (from?.mayReply) deps.post?.(from.channelId, updateText(p, r.item, `${nameOf(userId)} added this to ${p.stages[0].name}`), r.item.id, from.threadId);
       if (r.item.assignee) tellAssignee(p, r.item, r.item.assignee, userId, updateText(p, r.item, `${nameOf(userId)} assigned it to you`));
       return;
     }

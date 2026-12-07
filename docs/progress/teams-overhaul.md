@@ -541,3 +541,10 @@ display: nothing pointed you at the work that needs you, and nothing reached the
       it now, the average stay (arrival until the next team accepts, a move, or finishing), the average wait
       for a handoff to it to be accepted, and how often work was sent back to it; for the pipeline, how many
       finished in the last 30 days, the average time from start to finish, and the stage items stay longest in.
+- [x] 7. Security pass over this work. Fixed: Relay Bot's reply under a message replied for anyone who could see
+      the message, so a member could get text into a channel only admins may post in; it now replies only where
+      the person could post themselves (the item is still made). And since every new item is a post in the
+      updates channel, one person can start at most 30 items a minute. Checked: a client can't put
+      `pipelineItem` on its own messages (the server builds them), quoted text can't mention anyone, an item
+      can't be made from a message the person can't see, and DMs go only to assignees who can still see the
+      pipeline.

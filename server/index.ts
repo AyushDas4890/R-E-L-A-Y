@@ -413,7 +413,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     messageFor: (messageId, userId) => {
       const m = db.messages.find((x) => x.id === messageId);
       const ch = m && Object.hasOwn(db.channels, m.channelId) ? db.channels[m.channelId] : undefined;
-      return m && ch && canSee(ch, userId) ? { channelId: ch.id, text: m.text, threadId: m.threadId ?? m.id } : null;
+      return m && ch && canSee(ch, userId) ? { channelId: ch.id, text: m.text, threadId: m.threadId ?? m.id, mayReply: mayPost(ch, userId) } : null;
     },
     dm: (userId, text, itemId) => {
       if (!db.users[userId] || db.users[userId].inactive) return;
