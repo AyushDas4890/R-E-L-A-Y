@@ -1266,7 +1266,7 @@ input[type='checkbox'].fit { width: auto; }
 
 .discord-settings-tab.active {
   background: var(--hover);
-  color: #fff;
+  color: var(--text);
   font-weight: 600;
 }
 
