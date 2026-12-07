@@ -54,6 +54,21 @@ export function createDbRuntime(core: Core): Handler {
     core.touchBody(o.page.id);
     core.touchIndex();
     core.broadcastToOpen(o.page.id, { t: 'dbDelta', id: o.page.id, delta, by: userId });
+    calendarNotice(o, delta);
+  }
+
+  // Everyone who may see a database with dates hears that its rows or properties changed, and an open calendar
+  // asks for its feed again (UI audit, calendar item 9). Only the database id goes out: the feed checks access.
+  function calendarNotice(o: Open, delta: DbDelta): void {
+    const rowsMoved = !!(delta.rows?.length || delta.rowsRemoved?.length);
+    const propsMoved = !!(delta.props?.length || delta.propsRemoved?.length);
+    if (!propsMoved && !(rowsMoved && o.db.props.some((p) => p.type === 'date'))) return;
+    const told = new Set<string>();
+    for (const [, userId] of core.deps.clients()) {
+      if (told.has(userId)) continue;
+      told.add(userId);
+      if (atLeast(core.levelOf(o.page, userId), 'view')) core.sendUser(userId, { t: 'calendarChanged', dbId: o.page.id });
+    }
   }
 
   // Person ids that exist in this workspace.

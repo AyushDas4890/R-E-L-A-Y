@@ -45,14 +45,20 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
   }, []);
 
   const refresh = () => send({ t: 'calendarFeed' });
+  // One fetch for a burst of changes: our own edits (a moment later, so a refusal is set right) and the server's
+  // notices that a database with dates changed.
+  const soon = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const refreshSoon = (ms: number) => { clearTimeout(soon.current); soon.current = setTimeout(refresh, ms); };
+  useEffect(() => () => clearTimeout(soon.current), []);
   useEffect(() => {
     const off = listen((ev) => {
       if (ev.t === 'calendarFeed') { setItems(ev.items); setDbs(ev.dbs); if (ev.dbs.length) setCreating(false); }
+      if (ev.t === 'calendarChanged') refreshSoon(500);
     });
     refresh();
     return off;
   }, [listen, send]);
-  // Changes made by others show up without a reload.
+  // Changes are announced as they happen; this catches anything a notice can't (a database trashed, say).
   useEffect(() => {
     const t = setInterval(() => { if (!document.hidden) refresh(); }, 30_000);
     return () => clearInterval(t);
@@ -78,7 +84,7 @@ export function CalendarApp({ onOpen }: { onOpen: (id: string) => void }) {
   }, [items, hidden]);
 
   // ---- Changes. Each updates the screen at once and asks the server; a refresh sets right any refusal.
-  const settle = () => { setTimeout(refresh, 350); };
+  const settle = () => refreshSoon(350);
   function move(it: CalendarItem, v: DateValue) {
     setItems((list) => (list ?? []).map((x) => (keyOf(x) === keyOf(it) ? { ...x, start: v.start, end: v.end } : x)));
     send({ t: 'rowUpdate', id: it.dbId, rowId: it.rowId, props: { [it.propId]: v } });

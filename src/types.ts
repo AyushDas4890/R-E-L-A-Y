@@ -850,6 +850,8 @@ export type ServerEvent =
   | { t: 'inbox'; items: InboxItem[] }
   | { t: 'searchResults'; q: string; hits: SearchHit[] }
   | { t: 'calendarFeed'; items: CalendarItem[]; dbs: CalendarDb[] }
+  // A database with dates changed: an open calendar asks for its feed again.
+  | { t: 'calendarChanged'; dbId: string }
   // Lets this tab load pictures from elsewhere through the server (see src/pictures.ts).
   | { t: 'imageKey'; key: string }
   | { t: 'connections'; state: ConnectionsState }

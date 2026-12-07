@@ -467,6 +467,11 @@ env var. Same routine: each step is tested, pushed to the branch and fast-forwar
       first version that changed it failed `server/headers.test.ts` and was pushed by mistake; it was reverted
       minutes later, before any deploy config was touched. At 1440×800 the message list gains 12 px of height and the page 18 px of width. Kept the
       sheets apart rather than removing the gap entirely, so the Notebook look still reads as two sheets.
-- [ ] 5. The calendar updates live when a dated row changes (audit item 9).
+- [x] 5. The calendar updates live (audit item 9). When rows or properties of a database with dates change,
+      everyone who may see it gets a notice carrying only the database id, and an open calendar asks for its
+      feed again (which checks access as before); a burst of changes, the reader's own included, costs one
+      fetch. The 30-second poll stays for what a notice can't cover, like a database moved to the trash. In the
+      browser another person's move showed in about half a second, down from up to 30 seconds. Notices rather
+      than per-person deltas, so the feed stays the one place that decides who sees what.
 - [ ] 6. Read-only calendar sources for what Relay already knows the date of (audit item 10).
 - [ ] 7. Report.

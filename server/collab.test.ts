@@ -556,6 +556,22 @@ test('calendar feed lists dated rows of databases the viewer may open', async ()
   assert.equal(r.last(b, 'calendarFeed')!.dbs.some((d) => d.id === mine), false);
 });
 
+test('people who can see a dated database hear that it changed; others hear nothing', async () => {
+  const r = await room();
+  const a = r.join('ann');
+  const b = r.join('bob');
+  const { id, data } = await makeDb(r, a);
+  const due = data().props.find((p) => p.type === 'date')!;
+  const notices = (tab: Tab) => tab.got.filter((e) => e.t === 'calendarChanged').map((e) => (e as { dbId: string }).dbId);
+  await r.say(a, { t: 'rowCreate', id, props: { [due.id]: { start: '2026-12-08' } } });
+  assert.deepEqual(notices(b), [id], 'bob sees the shared database');
+  await r.say(a, { t: 'dbCreate', parentId: null, shared: false, title: 'Mine', preset: 'tasks' });
+  const mine = r.last(a, 'pageCreated')!.id;
+  await r.say(a, { t: 'rowCreate', id: mine });
+  assert.deepEqual(notices(b), [id], 'nothing about a private database');
+  assert.ok(notices(a).includes(mine));
+});
+
 test('a template makes a page with its blocks; unknown template ids give a plain page', async () => {
   const r = await room();
   const a = r.join('ann');
