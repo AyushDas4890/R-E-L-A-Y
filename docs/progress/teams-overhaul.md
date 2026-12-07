@@ -480,4 +480,26 @@ env var. Same routine: each step is tested, pushed to the branch and fast-forwar
       added: huddles, since Relay only knows the ones happening now. Also fixed: clicking an event chip of a
       database you can't edit opened the edit form (the server then refused the save); it now opens the row's
       page, as the day list already did. The filter row's checkboxes and swatches no longer squash or wrap.
-- [ ] 7. Report.
+- [x] 7. Report (below).
+
+### Round 2 report
+
+All six steps are on `main`. `npm test` (507 tests), `npm run lint` and `npm run build` pass, and each step was
+also checked in a browser. Vercel built every commit of this round; the Render server answers `/healthz`.
+
+By commit:
+- `3963ae9` people with the same name get their @handle after it (DMs, sidebar, connect prompt, mentions).
+- `6e55ac6` calendar keyboard support, and the app-wide Alt+Up/Down no longer runs after a view used the keys.
+- `4148faf` the phone tab bar steps aside while reading back through a channel.
+- `9d57d3c`, `2f01d1f` the Window frame setting (Compact is automatic on short windows). The first commit changed
+  index.html's first-paint script, whose hash `vercel.json` pins; a test caught it but the commit had already
+  been pushed by a check that only looked for the test summary. It was live for a few minutes, during which
+  the browser would have refused that script (the stored theme then shows a moment after load instead of at
+  once). The second commit restores the script. Commits now go out only when the test log says `# fail 0`.
+- `7fdcfa4` the calendar shows other people's changes within about a second.
+- `19ea5d2` reminders, scheduled messages and pipeline due dates on the calendar, read-only with toggles.
+- `9847a48` the selected tab in User Settings was white on light grey; it now uses the theme's text colour.
+
+Still open from the audit: the resize handle for timed events, calendar time zones (a data-format change, the
+owner's call), push reminders, and D4 (which DM entry point stays, the owner's call). Owner items from round 1
+are unchanged: GoDaddy DNS for `mail.flostudio.co`, private buckets, removing `jose`.
