@@ -91,8 +91,8 @@ export type Density = 'comfortable' | 'compact';
 // rule (and the theme rule above) inline before first paint, so keep the two in step.
 export const readDensity = (raw: string | null): Density => (raw === 'compact' ? 'compact' : 'comfortable');
 // The window frame on a wide screen (UI audit S3). Automatic is compact on short windows (900 px or less tall,
-// most laptops) and framed otherwise; the CSS decides that, so only the choice is stored. index.html applies the
-// stored choice before first paint, so keep the two in step.
+// most laptops) and framed otherwise; the CSS decides that, so only the choice is stored. It is applied when the
+// app mounts, not by index.html's first-paint script, whose hash the hosting's security policy pins (vercel.json).
 export type Frame = 'auto' | 'compact' | 'framed';
 export const readFrame = (raw: string | null): Frame => (raw === 'compact' || raw === 'framed' ? raw : 'auto');
 const DARK_QUERY = '(prefers-color-scheme: dark)';

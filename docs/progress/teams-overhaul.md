@@ -462,8 +462,10 @@ env var. Same routine: each step is tested, pushed to the branch and fast-forwar
       channel does. Chosen over "hide on any scroll down": in a chat, reading back is when room matters.
 - [x] 4. A "Window frame" setting under Appearance (S3): Automatic (the default), Compact or Framed. Compact
       shrinks the space around and between the sidebar and the page from 10 to 4 px; Automatic uses it on
-      windows 900 px tall or less, which is most laptops. Stored in this browser like density and applied before
-      first paint. At 1440×800 the message list gains 12 px of height and the page 18 px of width. Kept the
+      windows 900 px tall or less, which is most laptops. Stored in this browser like density, but applied when
+      the app mounts: index.html's first-paint script is pinned by hash in vercel.json's security policy, and a
+      first version that changed it failed `server/headers.test.ts` and was pushed by mistake; it was reverted
+      minutes later, before any deploy config was touched. At 1440×800 the message list gains 12 px of height and the page 18 px of width. Kept the
       sheets apart rather than removing the gap entirely, so the Notebook look still reads as two sheets.
 - [ ] 5. The calendar updates live when a dated row changes (audit item 9).
 - [ ] 6. Read-only calendar sources for what Relay already knows the date of (audit item 10).
