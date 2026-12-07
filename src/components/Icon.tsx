@@ -65,6 +65,11 @@ const FA_CLASS_MAP = {
   copy: 'fa-solid fa-copy',
   route: 'fa-solid fa-route',
   volume: 'fa-solid fa-volume-high',
+  sitemap: 'fa-solid fa-sitemap',
+  shield: 'fa-solid fa-shield-halved',
+  sliders: 'fa-solid fa-sliders',
+  external: 'fa-solid fa-arrow-up-right-from-square',
+  userPlus: 'fa-solid fa-user-plus',
 } as const;
 
 const PATHS = {
@@ -133,6 +138,11 @@ const PATHS = {
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
   route: 'M6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM18 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM6 15V9a4 4 0 0 1 4-4h6M18 9v6a4 4 0 0 1-4 4H8',
   volume: 'M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14',
+  sitemap: 'M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4',
+  shield: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z',
+  sliders: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 4v6M8 14v6',
+  external: 'M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6',
+  userPlus: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM19 8v6M22 11h-6',
 } as const;
 
 export type IconName = keyof typeof PATHS;

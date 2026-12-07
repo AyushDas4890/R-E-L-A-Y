@@ -72,3 +72,101 @@
 [data-theme^='apple'] .shell .topbar .side-toggle-top { display: none; }
 
 @media (prefers-reduced-motion: reduce) { .sb-chev { transition: none; } }
+
+/* ---------- The navigation design (Dec 2026): a white card, dark labels, a soft accent pill for the open row,
+   solid colored space tiles, a Space structure row and a plain user card. Colors stay on theme tokens so
+   Notebook, Apple and Apple dark all take it; the `[data-theme] .sb` prefix outranks each theme's row rules. */
+.sb {
+  --sb-ink: var(--side-text);
+  --sb-soft: var(--side-muted);
+  --sb-pick: var(--accent-2, var(--accent));
+  --sb-pick-bg: color-mix(in srgb, var(--sb-pick) 11%, transparent);
+  --sb-fill: color-mix(in srgb, var(--side-text) 5%, transparent);
+  --sb-edge: color-mix(in srgb, var(--side-text) 10%, transparent);
+  --sb-badge: #e5398d;
+}
+@media (min-width: 769px) {
+  [data-theme='apple'] .shell .sidebar.sb { background: color-mix(in srgb, var(--surface) 88%, transparent); }
+}
+
+[data-theme] .sb .sb-brand { padding: 14px 12px 6px 16px; }
+[data-theme] .sb .sb-logo { font-size: 20px; font-weight: 700; letter-spacing: -.02em; }
+[data-theme] .sb .sb-toggle { width: 28px; height: 28px; border-radius: 8px; color: var(--sb-ink); box-shadow: inset 0 0 0 1px var(--sb-edge); }
+[data-theme] .sb .sb-toggle:hover { background: var(--sb-fill); }
+
+[data-theme] .sb .sb-ws { background: none; margin: 4px 8px 2px; padding: 4px; }
+[data-theme] .sb .sb-ws-btn { gap: 10px; }
+[data-theme] .sb .sb-ws-btn .ws-tile { border-radius: 9px; }
+[data-theme] .sb .sb-ws-text strong { font-size: 14.5px; font-weight: 700; color: var(--sb-ink); }
+[data-theme] .sb .sb-ws-more { color: var(--sb-ink); }
+
+[data-theme] .sb .sb-search { height: 36px; padding: 0 10px; margin: 6px 12px 4px; border-radius: 10px; background: var(--sb-fill); box-shadow: inset 0 0 0 1px var(--sb-edge); color: var(--sb-soft); font-size: 13.5px; }
+[data-theme] .sb .sb-search > .icon { color: var(--sb-ink); }
+[data-theme] .sb .sb-search kbd { box-shadow: inset 0 0 0 1px var(--sb-edge); background: var(--surface, var(--panel)); color: var(--sb-ink); font-weight: 600; }
+
+/* Section headings: "Company", "Spaces" and the channel sections read as plain dark labels. */
+[data-theme] .sb .side-section { text-transform: none; letter-spacing: 0; font-size: 13px; font-weight: 650; color: var(--sb-ink); padding: 14px 6px 6px 10px; margin-top: 4px; min-height: 0; }
+[data-theme] .sb .side-section-label { text-transform: none; letter-spacing: 0; font-size: 13px; font-weight: 650; color: var(--sb-ink); }
+[data-theme] .sb .side-section .section-add-btn, [data-theme] .sb .side-section-actions button { color: var(--sb-ink); }
+
+[data-theme] .sb .side-item { height: 34px; min-height: 34px; padding: 0 10px; gap: 10px; margin: 1px 0; border-radius: 10px; font-size: 14px; font-weight: 500; letter-spacing: -.005em; }
+[data-theme] .sb :is(.sb-company, .sb-rail-spaces) .side-item,
+[data-theme] .sb .sb-space-row, [data-theme] .sb .sb-space-tree .side-item, [data-theme] .sb .sb-structure { color: var(--sb-ink); }
+[data-theme] .sb :is(.sb-company, .sb-space-tree) .side-item .hash { color: var(--sb-ink) !important; }
+[data-theme] .sb .side-item:hover { background: var(--side-hover); }
+[data-theme] .sb .side-item.active {
+  background: var(--sb-pick-bg) !important; color: var(--sb-pick) !important; font-weight: 600; box-shadow: none !important;
+}
+[data-theme] .sb .side-item.active .hash, [data-theme] .sb .side-item.active .label { color: var(--sb-pick) !important; }
+[data-theme] .sb .side-item .count { margin-left: auto; min-width: 20px; height: 18px; padding: 0 6px; display: inline-grid; place-items: center; border-radius: 99px; background: var(--sb-badge); color: #fff; font-size: 11px; font-weight: 700; }
+[data-theme] .sb .side-item .count.live { background: #2fb36a; }
+[data-theme] .sb .side-item.active .count { background: var(--sb-badge); }
+[data-theme] .sb .sb-dot { background: var(--sb-badge); }
+
+/* Spaces: a solid tile with a white glyph; the space you're in is tinted with its own color. */
+[data-theme] .sb .sb-space-icon { background: hsl(var(--sb-hue) 68% 48%); color: #fff; border-radius: 7px; }
+[data-theme='apple-dark'] .sb .sb-space-icon { background: hsl(var(--sb-hue) 58% 44%); color: #fff; }
+[data-theme] .sb .sb-space-row.here { background: hsl(var(--sb-hue) 65% 50% / .14); }
+[data-theme] .sb .sb-space-row.here .label { font-weight: 600; }
+[data-theme] .sb .sb-chev { color: var(--sb-ink); width: 14px; }
+[data-theme] .sb .sb-space-tree { margin-left: 16px; padding-left: 6px; border-left: 1px solid var(--sb-edge); }
+[data-theme] .sb .sb-more { margin: 4px 0; background: var(--sb-fill); color: var(--sb-ink); font-size: 13px; font-weight: 600; }
+[data-theme] .sb .sb-more.fewer .hash { transform: rotate(180deg); }
+[data-theme] .sb .sb-structure { height: 40px; min-height: 40px; margin: 10px 0 6px; box-shadow: inset 0 0 0 1px var(--sb-edge); font-weight: 600; font-size: 13.5px; }
+.sb-structure-go, .sb-user-go, .sb-menu-go { margin-left: auto; display: inline-grid; place-items: center; color: var(--sb-soft); }
+
+[data-theme] .sb .sb-user { padding: 10px 10px 12px; border-top: 1px solid var(--sb-edge); }
+[data-theme] .sb .sb-user-card { gap: 10px; padding: 6px; border-radius: 12px; }
+[data-theme] .sb .sb-user-text strong { font-weight: 700; color: var(--sb-ink); }
+
+/* The two workspace menus: icon + label rows, an accent tint on hover instead of a solid fill. */
+[data-theme] .sb :is(.ws-menu, .sb-ws-menu) { padding: 6px; border-radius: 14px; min-width: 250px; background: var(--menu-bg, var(--surface)); }
+[data-theme] .sb :is(.ws-menu, .sb-ws-menu) button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border-radius: 9px; font-size: 13.5px; font-weight: 500; color: var(--text); }
+[data-theme] .sb :is(.ws-menu, .sb-ws-menu) button > .icon:first-child { color: var(--muted); flex: none; }
+[data-theme] .sb :is(.ws-menu, .sb-ws-menu) button:hover, [data-theme] .sb :is(.ws-menu, .sb-ws-menu) button:focus-visible { background: var(--sb-pick-bg); color: var(--sb-pick); }
+[data-theme] .sb :is(.ws-menu, .sb-ws-menu) button:hover > .icon:first-child { color: var(--sb-pick); }
+[data-theme] .sb :is(.ws-menu, .sb-ws-menu) button.danger { color: var(--danger); }
+[data-theme] .sb :is(.ws-menu, .sb-ws-menu) button.danger:hover { background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); }
+[data-theme] .sb :is(.ws-menu, .sb-ws-menu) button.danger > .icon:first-child { color: currentColor; }
+[data-theme] .sb :is(.ws-menu, .sb-ws-menu) hr { border: 0; border-top: 1px solid var(--sb-edge); margin: 6px 4px; }
+[data-theme] .sb .sb-ws-menu .sb-ws-item { padding: 6px 8px; }
+[data-theme] .sb .sb-ws-menu .sb-ws-item .ws-tile { border-radius: 8px; }
+[data-theme] .sb .sb-ws-menu .sb-ws-item .sb-ws-text strong { font-size: 13.5px; font-weight: 650; }
+[data-theme] .sb .sb-ws-menu .sb-ws-item[aria-checked='true'] { background: var(--sb-fill); }
+
+/* Wide screens: the menus spill over the page (the sidebar's list scrolls by itself, so nothing else needs
+   clipping), and the ⋯ menu opens beside its button, as in the design. */
+@media (min-width: 769px) {
+  .shell .sidebar.sb { overflow: visible; }
+  [data-theme] .sb .ws-menu { left: calc(100% - 4px); top: 0; }
+}
+
+/* The rail: 40 px squares, the open one in the accent tint. */
+[data-theme] .sb.sb-rail .side-item { width: 40px; height: 40px; min-height: 40px; margin: 2px auto; padding: 0; justify-content: center; }
+[data-theme] .sb.sb-rail .sb-rail-spaces { border-top-color: var(--sb-edge); }
+[data-theme] .sb.sb-rail .sb-toggle { width: 26px; height: 26px; }
+
+/* Phones keep finger-sized rows. */
+@media (max-width: 768px) {
+  [data-theme] .sb .side-item { height: 42px; min-height: 42px; font-size: 15px; }
+}

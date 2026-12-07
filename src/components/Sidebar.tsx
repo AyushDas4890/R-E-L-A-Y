@@ -9,19 +9,20 @@ import { LogoMark } from './LogoIntro.tsx';
 import { SpaceIcon } from './pages/PageTree.tsx';
 import { WorkspaceTile } from './Workspaces.tsx';
 
-export function SidebarBrand({ rail, onToggle }: { rail: boolean; onToggle: () => void }) {
+// On a phone the sidebar is a sheet, so its button closes the sheet rather than collapsing to the rail.
+export function SidebarBrand({ rail, phone, onToggle }: { rail: boolean; phone?: boolean; onToggle: () => void }) {
   return (
     <div className="sb-brand">
       <span className="sb-logo"><LogoMark size={24} />{!rail && <b>Relay</b>}</span>
       <button
         type="button"
         className="icon-btn sb-toggle"
-        aria-label={rail ? 'Expand sidebar' : 'Collapse sidebar'}
-        aria-expanded={!rail}
-        title={`${rail ? 'Expand' : 'Collapse'} sidebar (Ctrl+\\)`}
+        aria-label={phone ? 'Close sidebar' : rail ? 'Expand sidebar' : 'Collapse sidebar'}
+        aria-expanded={phone ? undefined : !rail}
+        title={phone ? undefined : `${rail ? 'Expand' : 'Collapse'} sidebar (Ctrl+\\)`}
         onClick={onToggle}
       >
-        <Icon n="panelLeft" size={15} />
+        <Icon n={rail ? 'chevronRight' : 'back'} size={14} />
       </button>
     </div>
   );
@@ -110,7 +111,7 @@ export function CompanyNav({ rows, active, rail, onPick }: { rows: CompanyRowInf
   );
 }
 
-/** The collapsed rail's Spaces: a + and one colored icon per space. Picking one opens the full sidebar. */
+/** The collapsed rail's Spaces: a +, one colored icon per space, and Space structure. Picking a space opens the full sidebar. */
 export function RailSpaces({ spaces, onPick, onNew }: { spaces: Teamspace[]; onPick: (id: string) => void; onNew: () => void }) {
   return (
     <div className="sb-rail-spaces" aria-label="Spaces" role="group">
@@ -120,10 +121,12 @@ export function RailSpaces({ spaces, onPick, onNew }: { spaces: Teamspace[]; onP
           <SpaceIcon space={s} size={24} />
         </button>
       ))}
+      <button type="button" className="side-item sb-row" title="Space structure" aria-label="Space structure" onClick={onNew}><span className="hash"><Icon n="sitemap" size={16} /></span></button>
     </div>
   );
 }
 
+// The card opens your profile and settings; `controls` (mute and deafen) sit beside it, since they also set how you join a call.
 export function SidebarUser({ me, customRole, connected, dndActive, rail, onOpen, controls }: { me: User | undefined; customRole?: string; connected: boolean; dndActive: boolean; rail: boolean; onOpen: () => void; controls: ReactNode }) {
   return (
     <div className="sb-user" role="group" aria-label="Your account">
@@ -138,8 +141,9 @@ export function SidebarUser({ me, customRole, connected, dndActive, rail, onOpen
             <small>{roleLine(me?.role, customRole)}</small>
           </span>
         )}
+        {!rail && !controls && <span className="sb-user-go" aria-hidden><Icon n="chevronRight" size={13} /></span>}
       </button>
-      {!rail && <span className="sb-user-controls">{controls}</span>}
+      {!rail && controls && <span className="sb-user-controls">{controls}</span>}
     </div>
   );
 }

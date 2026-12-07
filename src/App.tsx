@@ -25,6 +25,7 @@ import {
 } from './components/Modals.tsx';
 import { CanvasPanel, DetailsPanel, ThreadPanel } from './components/Panels.tsx';
 import { AdminModal, TermsGate } from './components/Admin.tsx';
+import { seesAdminTab, type AdminTab } from './adminTabs.ts';
 import { ListPanel } from './components/Lists.tsx';
 import { DirectoryView, DmsView, HuddlesView, SavedView } from './components/Views.tsx';
 import { HomeScreen } from './components/HomeScreen.tsx';
@@ -116,6 +117,8 @@ export default function App() {
   const [sideW, setSideW] = useState(() => clampSide(Number(recall('relay.sideW'))));
   const [resizing, setResizing] = useState(false);
   const { muted: micMuted, deafened } = useCallSwitches(calls);
+  // The admin console's first tab, when a sidebar menu item opens it on one.
+  const [adminStart, setAdminStart] = useState<AdminTab | undefined>();
   useEffect(() => remember('relay.sideCollapsed', sideCollapsed ? '1' : '0'), [sideCollapsed]);
   useEffect(() => remember('relay.sideW', String(sideW)), [sideW]);
   const startResize = (e: ReactPointerEvent) => {
@@ -435,7 +438,7 @@ export default function App() {
       case 'theme-dark': return appearance.setTheme('apple-dark');
       case 'theme-light': return appearance.setTheme('apple');
       case 'shortcuts': return setModal('shortcuts');
-      case 'admin-console': return setModal('admin');
+      case 'admin-console': return openAdmin();
       case 'invite-people': return setModal('invite');
     }
   };
@@ -526,29 +529,39 @@ export default function App() {
   const activeRow: CompanyRow | null = (['home', 'activity', 'dms', 'directory', 'huddles', 'saved', 'calendar', 'workflows', 'pipelines'] as const).find((v) => v === view) ?? null;
   const pickRow = (id: CompanyRow) => {
     if (id === 'pipelines') setHandoffSpace(null);
-    return id === 'analytics' ? setModal('admin') : showView(id);
+    return id === 'analytics' ? openAdmin() : showView(id);
   };
   const createWorkspace = async () => {
     setMenu(null);
     const name = await promptDialog({ title: 'Create a workspace', message: 'A private space for your company. Only people you invite can join.', label: 'Workspace name', placeholder: 'Acme Inc', confirmLabel: 'Create', validate: (v) => (v.trim().length > 40 ? 'Use 40 characters or fewer.' : '') });
     if (name?.trim()) send({ t: 'createWorkspace', name: name.trim() });
   };
+  const openAdmin = (tab?: AdminTab) => { setAdminStart(tab); setModal('admin'); setMenu(null); };
+  const pick = (run: () => void) => () => { setMenu(null); run(); };
+  // The ⋯ menu: the design's workspace items first (each opens the real screen for it), then the rest.
   const workspaceMenu = (
     <>
-      <div className="menu-head"><WorkspaceTile ws={snap.workspace} size={36} /><div><strong>{snap.workspace.name}</strong><small className="muted">{snap.settings.inviteOnly ? 'Invite-only' : 'Open to anyone who signs in'}</small></div></div>
-      <button role="menuitem" onClick={() => { setModal('invite'); setMenu(null); }}>Invite people to {snap.workspace.name}</button>
-      {may('manageChannels') && <button role="menuitem" onClick={() => { setModal('new'); setMenu(null); }}>Create a channel</button>}
-      <button role="menuitem" onClick={() => { setModal('scheduled'); setMenu(null); }}>Scheduled messages{snap.scheduled.length ? ` (${snap.scheduled.length})` : ''}</button>
-      <button role="menuitem" onClick={() => { addSection(); setMenu(null); }}>New sidebar section</button>
-      <button role="menuitem" onClick={() => { setModal('profile'); setMenu(null); }}>Preferences</button>
-      <button role="menuitem" onClick={() => { setModal('plan'); setMenu(null); }}>Plan</button>
-      <button role="menuitem" onClick={() => { window.open(landingUrl('/help'), '_blank', 'noopener'); setMenu(null); }}>Help center</button>
-      {looksAfter && <button role="menuitem" onClick={() => { setModal('admin'); setMenu(null); }}>Admin console</button>}
-      {may('manageWorkspace') && <button role="menuitem" onClick={() => { renameWorkspace(); setMenu(null); }}>Rename workspace</button>}
-      <button role="menuitem" onClick={() => { goHome(); setMenu(null); }}>Back to Home</button>
-      <button role="menuitem" className="danger" onClick={async () => { setMenu(null); if (await confirmDialog({ title: `Leave ${snap.workspace.name}?`, message: 'You can rejoin later if it is open or you have an invite.', confirmLabel: 'Leave', danger: true })) send({ t: 'leaveWorkspace' }); }}>Leave workspace</button>
-      <button role="menuitem" className="danger" onClick={async () => { setMenu(null); if (await confirmDialog({ title: `Delete your account in ${snap.workspace.name}?`, message: 'Your messages stay but show "Deleted user", and your saved items, reminders and settings here are erased. This cannot be undone.', confirmLabel: 'Delete account', danger: true })) send({ t: 'deleteMyAccount' }); }}>Delete my account</button>
-      <button role="menuitem" className="danger" onClick={leave}>Sign out</button>
+      {looksAfter && <button role="menuitem" onClick={() => openAdmin()}><Icon n="settings" size={15} /> Workspace settings</button>}
+      <button role="menuitem" onClick={pick(() => setModal('spaces'))}><Icon n="sitemap" size={15} /> Space structure</button>
+      {seesAdminTab(snap.myPermissions, 'members') && <button role="menuitem" onClick={() => openAdmin('members')}><Icon n="users" size={15} /> Manage members</button>}
+      {seesAdminTab(snap.myPermissions, 'roles') && <button role="menuitem" onClick={() => openAdmin('roles')}><Icon n="shield" size={15} /> Permissions &amp; access</button>}
+      <button role="menuitem" onClick={pick(() => setModal('profile'))}><Icon n="sliders" size={15} /> Preferences</button>
+      <hr />
+      <button role="menuitem" aria-haspopup="menu" onClick={() => setMenu('switcher')}><Icon n="external" size={15} /> Switch workspace<span className="sb-menu-go" aria-hidden><Icon n="chevronRight" size={12} /></span></button>
+      <button role="menuitem" onClick={createWorkspace}><Icon n="plus" size={15} /> Create workspace</button>
+      <hr />
+      <button role="menuitem" onClick={pick(() => setModal('invite'))}><Icon n="userPlus" size={15} /> Invite people to {snap.workspace.name}</button>
+      {may('manageChannels') && <button role="menuitem" onClick={pick(() => setModal('new'))}><Icon n="hash" size={15} /> Create a channel</button>}
+      <button role="menuitem" onClick={pick(() => setModal('scheduled'))}><Icon n="clock" size={15} /> Scheduled messages{snap.scheduled.length ? ` (${snap.scheduled.length})` : ''}</button>
+      <button role="menuitem" onClick={pick(addSection)}><Icon n="folder" size={15} /> New sidebar section</button>
+      <button role="menuitem" onClick={pick(() => setModal('plan'))}><Icon n="gem" size={15} /> Plan</button>
+      <button role="menuitem" onClick={pick(() => window.open(landingUrl('/help'), '_blank', 'noopener'))}><Icon n="globe" size={15} /> Help center</button>
+      {may('manageWorkspace') && <button role="menuitem" onClick={pick(renameWorkspace)}><Icon n="pencil" size={15} /> Rename workspace</button>}
+      <button role="menuitem" onClick={pick(goHome)}><Icon n="home" size={15} /> Back to Home</button>
+      <hr />
+      <button role="menuitem" className="danger" onClick={async () => { setMenu(null); if (await confirmDialog({ title: `Leave ${snap.workspace.name}?`, message: 'You can rejoin later if it is open or you have an invite.', confirmLabel: 'Leave', danger: true })) send({ t: 'leaveWorkspace' }); }}><Icon n="logout" size={15} /> Leave workspace</button>
+      <button role="menuitem" className="danger" onClick={async () => { setMenu(null); if (await confirmDialog({ title: `Delete your account in ${snap.workspace.name}?`, message: 'Your messages stay but show "Deleted user", and your saved items, reminders and settings here are erased. This cannot be undone.', confirmLabel: 'Delete account', danger: true })) send({ t: 'deleteMyAccount' }); }}><Icon n="trash" size={15} /> Delete my account</button>
+      <button role="menuitem" className="danger" onClick={leave}><Icon n="logout" size={15} /> Sign out</button>
     </>
   );
 
@@ -616,7 +629,7 @@ export default function App() {
 
       <div className="app">
         <aside className={`sidebar sb ${rail ? 'sb-rail' : ''}`} onClick={(e) => e.stopPropagation()} aria-label="Sidebar">
-          <SidebarBrand rail={rail} onToggle={() => setSideCollapsed((c) => !c)} />
+          <SidebarBrand rail={rail} phone={phone} onToggle={() => (phone ? setNavOpen(false) : setSideCollapsed((c) => !c))} />
           <WorkspaceSwitcher
             snap={snap}
             mine={workspaces.mine}
@@ -699,14 +712,6 @@ export default function App() {
                 onClick={() => calls.setDeafened(!deafened)}
               >
                 <Icon n={deafened ? 'volumeX' : 'headphones'} size={18} />
-              </button>
-              <button
-                className="discord-ctrl-btn"
-                title="User Settings"
-                aria-label="User Settings"
-                onClick={() => setModal('profile')}
-              >
-                <Icon n="settings" size={18} />
               </button>
           </>} />
           <div className={`side-resize apple-only ${resizing ? 'drag' : ''}`} role="separator" aria-orientation="vertical" aria-label="Resize sidebar" onPointerDown={startResize} onDoubleClick={() => setSideW(SIDE_DEFAULT)} />
@@ -901,7 +906,7 @@ export default function App() {
       {modal === 'shortcuts' && <ShortcutsModal onClose={() => setModal(null)} />}
       {modal === 'plan' && <PlanModal onClose={() => setModal(null)} />}
       {modal === 'scheduled' && <ScheduledModal onClose={() => setModal(null)} />}
-      {modal === 'admin' && looksAfter && <AdminModal onClose={() => setModal(null)} />}
+      {modal === 'admin' && looksAfter && <AdminModal start={adminStart} onClose={() => { setModal(null); setAdminStart(undefined); }} />}
       {modal === 'invite' && <InviteModal snap={snap} send={send} onClose={() => setModal(null)} />}
       <TermsGate />
       {typeof modal === 'object' && modal && 'schedule' in modal && ch && (

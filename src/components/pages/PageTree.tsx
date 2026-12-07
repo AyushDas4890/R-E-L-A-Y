@@ -292,7 +292,8 @@ export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOp
               return (
                 <div key={sp.id} className="sb-space">
                   <div
-                    className={`side-item sb-space-row ${isOpen ? 'open' : ''}`}
+                    className={`side-item sb-space-row ${isOpen ? 'open' : ''} ${currentSpace === sp.id ? 'here' : ''}`}
+                    style={{ '--sb-hue': String(spaceHue(sp.id)) } as CSSProperties}
                     onDragOver={(e) => { if (drag) e.preventDefault(); }}
                     onDrop={(e) => { e.preventDefault(); if (drag) send({ t: 'pageMove', id: drag, parentId: null, teamspaceId: sp.id, shared: true, after: null }); setDrag(null); }}
                   >
@@ -321,10 +322,15 @@ export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOp
               </button>
             )}
             {moreSpaces && teamspaces.length > SPACES_SHOWN && (
-              <button type="button" className="side-item sb-more" onClick={() => setMoreSpaces(false)}>
+              <button type="button" className="side-item sb-more fewer" onClick={() => setMoreSpaces(false)}>
                 <span className="hash" aria-hidden><Icon n="chevronDown" size={12} /></span><span className="label">Show fewer</span>
               </button>
             )}
+            <button type="button" className="side-item sb-structure" onClick={onManageSpaces}>
+              <span className="hash" aria-hidden><Icon n="sitemap" size={15} /></span>
+              <span className="label">Space structure</span>
+              <span className="sb-structure-go" aria-hidden><Icon n="chevronRight" size={12} /></span>
+            </button>
           </>
         );
       })()}

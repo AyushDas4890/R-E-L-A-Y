@@ -8,25 +8,17 @@ import { inviteEnds, inviteWorks } from '../premium.ts';
 import { Modal } from './Modals.tsx';
 import { confirmDialog } from '../dialogs.ts';
 import { RolesTab } from './RolesTab.tsx';
+import { ADMIN_TABS as TABS, type AdminTab } from '../adminTabs.ts';
 
-type Tab = 'analytics' | 'members' | 'roles' | 'invites' | 'groups' | 'policies' | 'flags' | 'audit';
-// Each tab shows to whoever holds one of these permissions; the server refuses the rest anyway.
-const TABS: { id: Tab; label: string; needs: Permission[] }[] = [
-  { id: 'analytics', label: 'Analytics', needs: ['viewAnalytics'] },
-  { id: 'members', label: 'Members', needs: ['manageRoles', 'removeMembers', 'manageWorkspace'] },
-  { id: 'roles', label: 'Roles', needs: ['manageRoles', 'manageWorkspace'] },
-  { id: 'invites', label: 'Invites', needs: ['inviteMembers'] },
-  { id: 'groups', label: 'User groups', needs: ['manageWorkspace'] },
-  { id: 'policies', label: 'Policies', needs: ['manageWorkspace'] },
-  { id: 'flags', label: 'Flagged', needs: ['manageWorkspace'] },
-  { id: 'audit', label: 'Audit log', needs: ['manageWorkspace', 'manageRoles'] },
-];
+type Tab = AdminTab;
 
-export function AdminModal({ onClose }: { onClose: () => void }) {
+// `start` opens a given tab (the sidebar's "Manage members" and "Permissions & access"); one the person can't
+// see falls back to their first tab.
+export function AdminModal({ onClose, start }: { onClose: () => void; start?: AdminTab }) {
   const { snap, send } = useRelayCtx();
   const mine = new Set(snap.myPermissions);
   const tabs = TABS.filter((t) => t.needs.some((p) => mine.has(p)));
-  const [picked, setTab] = useState<Tab>(tabs[0]?.id ?? 'members');
+  const [picked, setTab] = useState<Tab>(start ?? tabs[0]?.id ?? 'members');
   const tab = tabs.some((t) => t.id === picked) ? picked : tabs[0]?.id;
   const flagCount = snap.admin?.flags.length ?? 0;
   return (

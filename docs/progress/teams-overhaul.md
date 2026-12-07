@@ -557,3 +557,15 @@ display: nothing pointed you at the work that needs you, and nothing reached the
       never starts moving the event; releasing doesn't open the edit form. From the keyboard, Alt+Shift+Up or
       Down makes the focused event end 15 minutes earlier or later. Never shorter than 15 minutes, never past
       midnight of the day it ends on.
+- [x] 2. Navigation redesign (from the owner's Figma screenshots; the file itself was View-only for Claude). The
+      sidebar keeps Relay's own logo and every real row, restyled in all three themes: dark labels, a soft accent
+      pill for the open row, pink counts, solid colored space tiles with the space you're in tinted its own
+      color, tree lines under an open space, a "Show N more" pill, a Space structure row (and rail icon) that
+      opens the space manager, a "‹" collapse button (it closes the sheet on phones), and a user card that opens
+      your settings. The ⋯ menu leads with the design's items, each opening the real screen: Workspace settings
+      (admin console), Space structure, Manage members and Permissions & access (shown only to people who can
+      open those admin tabs, src/adminTabs.ts), Preferences, Switch workspace, Create workspace; the existing
+      items follow with icons. On wide screens the menus spill over the page, the ⋯ menu beside its button.
+      Left out on purpose: the design's "Workspace usage, 44 GB of 100 GB" bar, because Relay has no storage
+      quota to measure against; the design's sample rows (Goals, Meetings, Company Docs) for the same reason.
+      Mute and deafen stay on the user card, since they also set how you join a call.
