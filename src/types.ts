@@ -80,6 +80,8 @@ export interface Message {
   files?: FileAttachment[];
   preview?: LinkPreview;
   system?: boolean;
+  // A Relay Bot update about a pipeline item: the message offers to open it.
+  pipelineItem?: string;
 }
 
 export interface Workflow {

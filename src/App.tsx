@@ -384,7 +384,8 @@ export default function App() {
   const openThread = (id: string | null) => setPanel(id ? { kind: 'thread', id } : null);
   const togglePanel = (kind: 'canvas' | 'list' | 'details') => setPanel(panel?.kind === kind ? null : { kind });
 
-  const ctx = { snap, send, typing, openThread, openChannel, messagePerson: (userId: string) => void dmWith(userId), analytics, calls, listen, online, epoch, connections };
+  const openPipelineItem = (id: string) => { setHandoffSpace(null); setPipelineItem(id); showView('pipelines'); };
+  const ctx = { snap, send, typing, openThread, openChannel, openPipelineItem, messagePerson: (userId: string) => void dmWith(userId), analytics, calls, listen, online, epoch, connections };
   const admin = isAdmin(me);
   // What this person's role allows here. The server checks every one; this only hides what it would refuse.
   const may = (p: Permission) => snap.myPermissions.includes(p);
@@ -718,7 +719,7 @@ export default function App() {
           {error && <div className="banner error" onClick={clearError}>{error} (click to dismiss)</div>}
           {view === 'page' && place.page ? <PageView key={place.page} pageId={place.page} onOpen={openPage} onGone={() => go({ view: 'channel' })} />
             : view === 'home' ? <HomeView onOpen={openPage} onNew={(db) => createPage(null, null, db ? { db: true } : {})} onLibrary={() => showView('library')} onCalendar={() => showView('calendar')} />
-            : view === 'calendar' ? <CalendarApp onOpen={openPage} onPipelineItem={(id) => { setPipelineItem(id); showView('pipelines'); }} />
+            : view === 'calendar' ? <CalendarApp onOpen={openPage} onPipelineItem={openPipelineItem} />
             : view === 'library' ? <LibraryView onOpen={openPage} />
             : view === 'workflows' ? <WorkflowsView />
             : view === 'pipelines' ? <PipelinesView spaceFilter={handoffSpace} onClearFilter={() => setHandoffSpace(null)} openItem={pipelineItem} onOpened={() => setPipelineItem(null)} />

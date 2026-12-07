@@ -513,6 +513,12 @@ display: nothing pointed you at the work that needs you, and nothing reached the
       stage your team owns), Waiting for my team (handoffs to accept), Blocked, Overdue; and a search over titles
       and notes. Each card says how long the item has been on its stage. The item and pipeline dialogs now have
       accessible names (Astryx warned about them).
-- [ ] 2. Handoffs, returns, finishes and blocks post to a pipeline's updates channel; the assignee gets a DM.
+- [x] 2. A pipeline can have an updates channel (Edit pipeline → Updates channel). Relay Bot posts new items,
+      handoffs, acceptances, returns, blocks, unblocks, moves and finishes there, with how long a finished item
+      took. The assignee gets a Relay Bot DM when someone else assigns, hands off, accepts, returns, blocks,
+      moves, finishes or comments on their item, so they also get the usual email when away. Each of these
+      messages has an "Open in Pipelines" button for people who can see the item. Titles, notes and names are
+      quoted so they can't mention anyone through the bot; posts are capped (30 per item and 10 DMs per person
+      and item every 10 minutes) so blocking and unblocking can't flood anyone.
 - [ ] 3. "Add to pipeline" from a chat message.
 - [ ] 4. Drag a card to the next column to hand it off.

@@ -7,8 +7,9 @@ import { permissionsOf, type RoleDef } from '../src/roles.ts';
 import {
   accept, addFile, addLink, check, cleanStages, comment, create, edit, giveBack, handoff, LIMITS, move, sees, setBlocked, stageOf,
   stagesChange, waitingFor, withdraw,
-  type Actor, type Pipeline, type PipelineEvent, type PipelineNewsKind, type PipelineState, type Stage, type TeamRef, type WorkItem,
+  type Actor, type Pipeline, type PipelineEvent, type PipelineNewsKind, type PipelineState, type Stage, type TeamRef, type TimelineEntry, type WorkItem,
 } from '../src/pipelines.ts';
+import { timelineText } from '../src/pipelineView.ts';
 import { cleanUpload } from './files.ts';
 import { createLimiter } from './guards.ts';
 
@@ -24,6 +25,11 @@ export interface PipelineDeps {
   audit: (actor: string, action: string, detail: string) => void;
   // Emails one person (by their workspace email), when email is set up. Used when nobody on a team is online.
   email?: (userId: string, subject: string, text: string) => void;
+  // Relay Bot's messages about an item: in a pipeline's updates channel, and in a DM with the assignee.
+  post?: (channelId: string, text: string, itemId: string) => void;
+  dm?: (userId: string, text: string, itemId: string) => void;
+  // Whether this person may pick this channel for a pipeline's updates (a channel they can see, not a DM).
+  channelOk?: (channelId: string, userId: string) => boolean;
   now?: () => number;
 }
 
@@ -32,6 +38,23 @@ export interface PipelineDeps {
 // at most this many people per handoff.
 const MAX_EMAILED_PER_HANDOFF = 25;
 const EMAILED: PipelineNewsKind[] = ['handoff', 'returned'];
+
+// What the updates channel hears about, and what the assignee hears about work on their item by someone else.
+const POSTED: TimelineEntry['kind'][] = ['created', 'handoff', 'accepted', 'returned', 'blocked', 'unblocked', 'finished', 'moved'];
+const TOLD_ASSIGNEE: TimelineEntry['kind'][] = ['assigned', 'handoff', 'accepted', 'returned', 'blocked', 'moved', 'finished'];
+const DAY = 86_400_000;
+
+// Relay Bot's words for an update: the item and its pipeline, then what happened, as the timeline says it.
+// Titles, notes and names are other people's text, so nothing in them may turn into a mention (which would
+// notify someone) or break the bold around the title.
+export function updateText(p: Pipeline, item: WorkItem, line: string): string {
+  return `**${item.title.replace(/\*/g, '∗')}** · ${p.name}\n${line}`.replace(/</g, '‹');
+}
+
+export function tookText(item: WorkItem, at: number): string {
+  const days = Math.floor((at - item.createdAt) / DAY);
+  return days <= 0 ? 'Started and finished the same day.' : `${days} ${days === 1 ? 'day' : 'days'} from start to finish.`;
+}
 
 export function createPipelines(deps: PipelineDeps) {
   const { db } = deps;
@@ -62,6 +85,28 @@ export function createPipelines(deps: PipelineDeps) {
   }
 
   const emailOnce = createLimiter(1, 24 * 3600_000);
+  // Someone blocking and unblocking over and over can't flood a channel or a person.
+  const postOnce = createLimiter(30, 10 * 60_000);
+  const dmOnce = createLimiter(10, 10 * 60_000);
+  const nameOf = (id: string) => db.users[id]?.name ?? 'Someone';
+
+  function announce(p: Pipeline, item: WorkItem, entry: TimelineEntry, actor: string): void {
+    let line = timelineText(entry, nameOf, p);
+    if (entry.kind === 'finished') line += `. ${tookText(item, entry.at)}`;
+    const text = updateText(p, item, line);
+    if (p.channelId && POSTED.includes(entry.kind) && postOnce(item.id)) deps.post?.(p.channelId, text, item.id);
+    tellAssignee(p, item, entry.kind === 'assigned' ? entry.to : item.assignee, actor, TOLD_ASSIGNEE.includes(entry.kind) ? text : null);
+  }
+
+  // Only someone who can still see the pipeline hears about it, and never about their own doing.
+  function tellAssignee(p: Pipeline, item: WorkItem, to: string | undefined, actor: string, text: string | null): void {
+    if (!text || !to || to === actor || !sees(p, actorFor(to)) || !dmOnce(`${to} ${item.id}`)) return;
+    deps.dm?.(to, text, item.id);
+  }
+
+  // A channel from a client: left as it is (undefined), none (null), or one this person may pick.
+  const badChannel = (raw: unknown, userId: string): boolean =>
+    raw !== undefined && raw !== null && (typeof raw !== 'string' || !deps.channelOk?.(raw, userId));
 
   // Everyone on a stage's team except whoever just acted hears about it: a toast for those online, or an email
   // when none of them is.
@@ -115,7 +160,8 @@ export function createPipelines(deps: PipelineDeps) {
         if (!name) return 'Give the pipeline a name.';
         const stages = stagesFrom(ev.stages, userId);
         if (typeof stages === 'string') return stages;
-        const p: Pipeline = { id: randomUUID(), name, description: typeof ev.description === 'string' ? ev.description.slice(0, 500) : '', stages, createdBy: userId, createdAt: t };
+        if (badChannel(ev.channelId, userId)) return 'Pick a channel you can see for the updates.';
+        const p: Pipeline = { id: randomUUID(), name, description: typeof ev.description === 'string' ? ev.description.slice(0, 500) : '', stages, createdBy: userId, createdAt: t, channelId: ev.channelId ?? undefined };
         db.pipelines.push(p);
         deps.audit(userId, 'pipeline.create', `${name}: ${stages.map((s) => s.name).join(' → ')}`);
       } else {
@@ -127,6 +173,8 @@ export function createPipelines(deps: PipelineDeps) {
         } else {
           if (typeof ev.name === 'string' && ev.name.trim()) p.name = ev.name.trim().slice(0, 80);
           if (typeof ev.description === 'string') p.description = ev.description.slice(0, 500);
+          if (badChannel(ev.channelId, userId)) return 'Pick a channel you can see for the updates.';
+          if (ev.channelId !== undefined) p.channelId = ev.channelId ?? undefined;
           if (ev.stages !== undefined) {
             const stages = stagesFrom(ev.stages, userId);
             if (typeof stages === 'string') return stages;
@@ -152,6 +200,8 @@ export function createPipelines(deps: PipelineDeps) {
       db.workItems.push(r.item);
       deps.persist();
       pushAll();
+      announce(p, r.item, r.item.timeline[0], userId);
+      if (r.item.assignee) tellAssignee(p, r.item, r.item.assignee, userId, updateText(p, r.item, `${nameOf(userId)} assigned it to you`));
       return;
     }
 
@@ -159,6 +209,7 @@ export function createPipelines(deps: PipelineDeps) {
     const p = item && db.pipelines.find((x) => x.id === item.pipelineId);
     if (!item || !p || !sees(p, a)) return 'That item no longer exists.';
     const note = typeof ev.note === 'string' ? ev.note : '';
+    const lastBefore = item.timeline.at(-1);
     let news: { stageId: string; kind: PipelineNewsKind } | null = null;
     let verdict: { ok: boolean; message?: string };
 
@@ -230,6 +281,9 @@ export function createPipelines(deps: PipelineDeps) {
     deps.persist();
     pushAll();
     if (news) tell(p, news.stageId, userId, news.kind, item);
+    const entry = item.timeline.at(-1);
+    if (entry && entry !== lastBefore) announce(p, item, entry, userId);
+    if (ev.op === 'comment') tellAssignee(p, item, item.assignee, userId, updateText(p, item, `${nameOf(userId)} commented: “${item.comments.at(-1)?.text ?? ''}”`));
   }
 
   return { handle, stateFor, pushAll, actorFor };

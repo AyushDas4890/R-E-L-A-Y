@@ -29,7 +29,7 @@ function useEditWindow(m: Message, mine: boolean): boolean {
 const fullTime = (ts: number) => new Date(ts).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 export function MessageRow({ m, compact, inThread }: { m: Message; compact: boolean; inThread?: boolean }) {
-  const { snap, send, openThread } = useRelayCtx();
+  const { snap, send, openThread, openPipelineItem } = useRelayCtx();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(m.text);
   const [picker, setPicker] = useState(false);
@@ -106,6 +106,12 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
             </div>
             {pictures.src(m.preview.image) && <img src={pictures.src(m.preview.image)} alt="" loading="lazy" decoding="async" />}
           </a>
+        )}
+        {/* Only when you can see the item: an updates channel may have people outside the pipeline's teams. */}
+        {m.pipelineItem && snap.pipelines.items.some((i) => i.id === m.pipelineItem) && (
+          <div className="attach-row">
+            <button className="ghost-btn" onClick={() => openPipelineItem(m.pipelineItem!)}><Icon n="route" /> Open in Pipelines</button>
+          </div>
         )}
         {Object.keys(m.reactions).length > 0 && (
           <div className="reactions">

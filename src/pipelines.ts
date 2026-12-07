@@ -13,6 +13,8 @@ export interface Pipeline {
   createdBy: string;
   createdAt: number;
   archived?: boolean;
+  // Where Relay Bot posts the item's handoffs, returns, blocks and finishes, if anywhere.
+  channelId?: string;
 }
 export interface CheckItem { text: string; done: boolean }
 export type FileVersion = FileAttachment & { by: string; at: number };
@@ -341,7 +343,8 @@ export function cleanPipelines(raw: unknown): Pipeline[] {
   return raw.flatMap((p): Pipeline[] => {
     const stages = cleanStages(p?.stages);
     if (!p || typeof p.id !== 'string' || !ID.test(p.id) || !str(p.name, 80) || !stages) return [];
-    return [{ id: p.id, name: str(p.name, 80), description: str(p.description, 500), stages, createdBy: String(p.createdBy ?? ''), createdAt: Number(p.createdAt) || 0, archived: p.archived === true || undefined }];
+    return [{ id: p.id, name: str(p.name, 80), description: str(p.description, 500), stages, createdBy: String(p.createdBy ?? ''), createdAt: Number(p.createdAt) || 0, archived: p.archived === true || undefined,
+      channelId: typeof p.channelId === 'string' && p.channelId && p.channelId.length <= 128 ? p.channelId : undefined }];
   }).slice(0, LIMITS.pipelines);
 }
 
@@ -404,6 +407,8 @@ export interface PipelineEvent {
   file?: FileAttachment;
   url?: string;
   text?: string;
+  // create/update: the updates channel, or null for none.
+  channelId?: string | null;
 }
 export type PipelineNewsKind = 'handoff' | 'returned' | 'finished';
 export interface PipelineState { pipelines: Pipeline[]; items: WorkItem[]; waiting: number }

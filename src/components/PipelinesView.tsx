@@ -367,6 +367,8 @@ function PipelineDialog({ initial, onClose }: { initial: Pipeline | null; onClos
   const { snap, send } = useRelayCtx();
   const options = teamOptions(snap);
   const [name, setName] = useState(initial?.name ?? '');
+  const [channel, setChannel] = useState<string | null>(initial?.channelId ?? null);
+  const channels = Object.values(snap.channels).filter((c) => c.kind !== 'dm').map((c) => ({ value: c.id, label: `#${c.name}` }));
   const [stages, setStages] = useState<Draft[]>(() => initial
     ? initial.stages.map((s) => ({ id: s.id, name: s.name, team: teamValue(s.team), checklist: s.checklist.join(', ') }))
     : STARTER.map((n) => ({ id: crypto.randomUUID().slice(0, 8), name: n, team: options[0]?.value ?? '', checklist: '' })));
@@ -374,7 +376,7 @@ function PipelineDialog({ initial, onClose }: { initial: Pipeline | null; onClos
   const ready = name.trim() && stages.length >= LIMITS.stagesMin && stages.every((s) => s.name.trim() && teamFromValue(s.team));
   const save = () => {
     const out: Stage[] = stages.map((s) => ({ id: s.id, name: s.name.trim(), team: teamFromValue(s.team)!, checklist: s.checklist.split(',').map((c) => c.trim()).filter(Boolean) }));
-    send(initial ? { t: 'pipeline', op: 'update', id: initial.id, name: name.trim(), stages: out } : { t: 'pipeline', op: 'create', name: name.trim(), stages: out });
+    send(initial ? { t: 'pipeline', op: 'update', id: initial.id, name: name.trim(), stages: out, channelId: channel } : { t: 'pipeline', op: 'create', name: name.trim(), stages: out, channelId: channel });
     onClose();
   };
   return (
@@ -382,6 +384,8 @@ function PipelineDialog({ initial, onClose }: { initial: Pipeline | null; onClos
       <VStack gap={4}>
         <Heading level={2}>{initial ? `Edit ${initial.name}` : 'New pipeline'}</Heading>
         <TextInput label="Name" placeholder="Car line" value={name} onChange={setName} />
+        <Selector label="Updates channel" isOptional hasClear hasSearch placeholder="None" options={channels} value={channel} onChange={(v: string | null) => setChannel(v ?? null)}
+          description="Relay Bot posts new items, handoffs, returns, blocks and finishes there. Everyone in the channel sees them." />
         <VStack gap={2}>
           <Heading level={3}>Stages, in order</Heading>
           <Text type="supporting" size="sm">Each stage belongs to a team: a space or a user group. Checklist items are separated by commas.</Text>

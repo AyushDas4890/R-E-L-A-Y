@@ -404,6 +404,19 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       if (!mail || !address) return;
       mail.send({ to: address, subject, text: `${text}${appUrl ? `\n\nOpen Relay: ${appUrl}/` : ''}` }).catch((err) => console.error('email failed:', err instanceof Error ? err.message : err));
     },
+    // A removed channel just means nowhere to post; the setting stays until someone changes it.
+    post: (channelId, text, itemId) => {
+      const ch = db.channels[channelId];
+      if (ch && ch.kind !== 'dm') postMessage(ch.id, BOT_ID, text, { pipelineItem: itemId });
+    },
+    dm: (userId, text, itemId) => {
+      if (!db.users[userId] || db.users[userId].inactive) return;
+      postMessage(openDM(userId, BOT_ID).id, BOT_ID, text, { pipelineItem: itemId });
+    },
+    channelOk: (channelId, userId) => {
+      const ch = Object.hasOwn(db.channels, channelId) ? db.channels[channelId] : undefined;
+      return !!ch && ch.kind !== 'dm' && canSee(ch, userId);
+    },
   });
 
   function canSee(ch: Channel, userId: string): boolean {

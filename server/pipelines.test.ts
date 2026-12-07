@@ -117,3 +117,46 @@ test('when nobody on the receiving team is online, they get one email per handof
   assert.equal(emailsTo(srv.port, 'ann@relay.test').some((m) => m.subject.includes('Wheel')), false, 'not the sender');
   a.ws.close();
 });
+
+test('a pipeline’s updates channel hears what happens, and the assignee hears about their item', async () => {
+  const b = await Tab.join('boss');
+  const a = await Tab.join('ann');
+  const d = await Tab.join('dan');
+  assert.match(errorIn(await b.ask({ t: 'pipeline', op: 'update', id: pipelineId, channelId: 'nope' }))!.message, /channel/);
+  assert.match(errorIn(await b.ask({ t: 'pipeline', op: 'update', id: pipelineId, channelId: 'dm-ann-boss' }))!.message, /channel/);
+  await b.ask({ t: 'pipeline', op: 'update', id: pipelineId, channelId: 'general' }, 200);
+  assert.equal(stateOf(b).pipelines[0].channelId, 'general');
+
+  // A title can't mention anyone through the bot.
+  await a.ask({ t: 'pipeline', op: 'item', id: pipelineId, title: 'Hood <@boss> **x**', assignee: 'dan' }, 300);
+  const bot = (tab: Tab, channel: (id: string) => boolean) => tab.ev.filter((e) => e.t === 'message' && e.message.userId === 'relaybot' && channel(e.message.channelId)).map((e) => e.message);
+  const hood = stateOf(a).items.find((i) => i.title.startsWith('Hood'))!;
+  const started = bot(d, (c) => c === 'general').at(-1)!;
+  assert.equal(started.pipelineItem, hood.id);
+  assert.match(started.text, /^\*\*Hood ‹@boss> ∗∗x∗∗\*\* · Car\nann started it in Design$/);
+  assert.equal(started.text.includes('<@'), false);
+  const toDan = bot(d, (c) => c.startsWith('dm-')).at(-1)!;
+  assert.equal(toDan.pipelineItem, hood.id);
+  assert.match(toDan.text, /ann assigned it to you$/);
+
+  // Work on Dan's item by someone else reaches him; his own doesn't.
+  const dms = () => bot(d, (c) => c.startsWith('dm-')).length;
+  await a.ask({ t: 'pipeline', op: 'comment', id: hood.id, text: 'Paint <@boss> first' }, 250);
+  assert.match(bot(d, (c) => c.startsWith('dm-')).at(-1)!.text, /ann commented: “Paint ‹@boss> first”$/);
+  const before = dms();
+  await d.ask({ t: 'pipeline', op: 'comment', id: hood.id, text: 'on it' }, 250);
+  assert.equal(dms(), before, 'not about their own comment');
+  await a.ask({ t: 'pipeline', op: 'block', id: hood.id, reason: 'Waiting on paint' }, 250);
+  assert.match(bot(d, (c) => c === 'general').at(-1)!.text, /ann marked it blocked: “Waiting on paint”$/);
+  assert.equal(dms(), before + 1);
+  await a.ask({ t: 'pipeline', op: 'block', id: hood.id, reason: null }, 250);
+  assert.match(bot(d, (c) => c === 'general').at(-1)!.text, /ann unblocked it$/);
+  assert.equal(dms(), before + 1, 'unblocking goes to the channel only');
+
+  // Turned off: nothing more in the channel.
+  await b.ask({ t: 'pipeline', op: 'update', id: pipelineId, channelId: null }, 200);
+  const posts = bot(d, (c) => c === 'general').length;
+  await a.ask({ t: 'pipeline', op: 'block', id: hood.id, reason: 'Again' }, 250);
+  assert.equal(bot(d, (c) => c === 'general').length, posts);
+  for (const t of [a, b, d]) t.ws.close();
+});
