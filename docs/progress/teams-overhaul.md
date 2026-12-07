@@ -503,3 +503,16 @@ By commit:
 Still open from the audit: the resize handle for timed events, calendar time zones (a data-format change, the
 owner's call), push reminders, and D4 (which DM entry point stays, the owner's call). Owner items from round 1
 are unchanged: GoDaddy DNS for `mail.flostudio.co`, private buckets, removing `jose`.
+
+## Pipelines that do something
+
+The owner's note: "pipeline has no function, it's just a show". Every action worked, but the board was a
+display: nothing pointed you at the work that needs you, and nothing reached the rest of Relay. Steps:
+
+- [x] 1. The board shows what needs you. Filters with counts: All, Assigned to me, My teams (active items on a
+      stage your team owns), Waiting for my team (handoffs to accept), Blocked, Overdue; and a search over titles
+      and notes. Each card says how long the item has been on its stage. The item and pipeline dialogs now have
+      accessible names (Astryx warned about them).
+- [ ] 2. Handoffs, returns, finishes and blocks post to a pipeline's updates channel; the assignee gets a DM.
+- [ ] 3. "Add to pipeline" from a chat message.
+- [ ] 4. Drag a card to the next column to hand it off.

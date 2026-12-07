@@ -147,7 +147,9 @@
 }
 
 
-/* Pipelines: on a phone the board moves one stage at a time instead of stopping between columns. */
+/* Pipelines: the filter row is never wider than the page, it scrolls sideways instead. On a phone the board
+   moves one stage at a time instead of stopping between columns. */
+.pipeline-filters { max-width: 100%; min-width: 0; }
 @media (max-width: 768px) {
   .pipeline-board { scroll-snap-type: x mandatory; }
   .pipeline-board .pipeline-column { scroll-snap-align: start; }

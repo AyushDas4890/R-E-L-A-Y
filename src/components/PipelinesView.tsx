@@ -25,10 +25,11 @@ import { List, ListItem } from '@astryxdesign/core/List';
 import { Link } from '@astryxdesign/core/Link';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { ScrollableArea } from '@astryxdesign/core/ScrollableArea';
+import { ToggleButton, ToggleButtonGroup } from '@astryxdesign/core/ToggleButton';
 import { useRelayCtx } from '../ctx.ts';
 import { promptDialog } from '../dialogs.ts';
 import { checksAt, LIMITS, progressOf, sees, stageIndex, stageOf, waitingFor, type Pipeline, type PipelineEvent, type Stage, type WorkItem } from '../pipelines.ts';
-import { actorFromSnapshot, columnsOf, handoffsForSpace, overdue, teamFromValue, teamName, teamOptions, teamValue, timelineText } from '../pipelineView.ts';
+import { actorFromSnapshot, BOARD_FILTERS, columnsOf, daysOnStage, handoffsForSpace, matchesText, overdue, passes, teamFromValue, teamName, teamOptions, teamValue, timelineText, type BoardFilter } from '../pipelineView.ts';
 import { Icon } from './Icon.tsx';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -53,6 +54,11 @@ export function PipelinesView({ spaceFilter, onClearFilter, openItem, onOpened }
   const item = state.items.find((i) => i.id === open);
   const itemPipeline = item && state.pipelines.find((p) => p.id === item.pipelineId);
   const space = spaceFilter ? snap.teamspaces.find((t) => t.id === spaceFilter) : undefined;
+  const [filter, setFilter] = useState<BoardFilter>('all');
+  const [query, setQuery] = useState('');
+  const onBoard = pipeline ? state.items.filter((i) => i.pipelineId === pipeline.id) : [];
+  const counts = new Map(BOARD_FILTERS.map((f) => [f.value, pipeline ? onBoard.filter((i) => passes(f.value, pipeline, i, me, today())).length : 0]));
+  const shown = (i: WorkItem) => !!pipeline && passes(filter, pipeline, i, me, today()) && matchesText(i, query);
 
   const newItem = async () => {
     if (!pipeline) return;
@@ -80,7 +86,18 @@ export function PipelinesView({ spaceFilter, onClearFilter, openItem, onOpened }
       ) : !pipeline ? (
         <EmptyState headingLevel={2} title="No pipelines yet" description={me.manages ? 'Set one up: name the stages, like Design → Development → QA → Release, and give each to a team.' : 'Someone with “Manage pipelines” sets them up. You’ll see the ones your teams are on.'} />
       ) : (
-        <Board pipeline={pipeline} items={state.items} onOpen={setOpen} />
+        <>
+          <HStack gap={2} wrap="wrap" vAlign="center">
+            {/* The filters don't wrap, so on a phone they scroll sideways like the board below them. */}
+            <ScrollableArea axis="inline" label="Filters" className="pipeline-filters">
+              <ToggleButtonGroup label="Show items" size="sm" value={filter} onChange={(v) => setFilter(typeof v === 'string' ? (v as BoardFilter) : 'all')}>
+                {BOARD_FILTERS.map((f) => <ToggleButton key={f.value} value={f.value} label={`${f.label} ${counts.get(f.value) ?? 0}`} />)}
+              </ToggleButtonGroup>
+            </ScrollableArea>
+            <TextInput label="Find an item" isLabelHidden size="sm" placeholder="Find an item" hasClear value={query} onChange={setQuery} />
+          </HStack>
+          <Board pipeline={pipeline} items={onBoard.filter(shown)} onOpen={setOpen} />
+        </>
       )}
 
       {item && itemPipeline && <ItemDrawer key={item.id} item={item} pipeline={itemPipeline} onClose={() => setOpen(null)} />}
@@ -147,6 +164,7 @@ function Column({ title, subtitle, count, children }: { title: string; subtitle:
 function ItemCard({ item, pipeline, onOpen }: { item: WorkItem; pipeline: Pipeline; onOpen: (id: string) => void }) {
   const { snap } = useRelayCtx();
   const stage = stageOf(pipeline, item.stageId);
+  const days = daysOnStage(item, Date.now());
   return (
     <ClickableCard label={`Open ${item.title}`} padding={3} onClick={() => onOpen(item.id)}>
       <VStack gap={2}>
@@ -158,8 +176,9 @@ function ItemCard({ item, pipeline, onOpen }: { item: WorkItem; pipeline: Pipeli
           {overdue(item, today()) && <Token size="sm" color="orange" label="Overdue" />}
         </HStack>
         <ProgressBar label={`${Math.round(progressOf(pipeline, item) * 100)}% through ${pipeline.name}`} isLabelHidden value={progressOf(pipeline, item) * 100} variant={item.blocked ? 'error' : item.state === 'done' ? 'success' : 'accent'} />
-        <HStack gap={2} hAlign="between">
+        <HStack gap={2} hAlign="between" wrap="wrap">
           <Text type="supporting" size="sm">{item.assignee ? snap.users[item.assignee]?.name ?? 'Someone' : 'Unassigned'}</Text>
+          {item.state === 'active' && <Text type="supporting" size="sm">{days === 0 ? 'Arrived today' : `${days} ${days === 1 ? 'day' : 'days'} on this stage`}</Text>}
           {item.due && <Text type="supporting" size="sm">Due {item.due}</Text>}
           {item.files.length > 0 && <Text type="supporting" size="sm">{item.files.length} {item.files.length === 1 ? 'file' : 'files'}</Text>}
         </HStack>
@@ -327,7 +346,7 @@ function AskDialog({ ask, onClose }: { ask: Ask; onClose: () => void }) {
     onClose();
   };
   return (
-    <Dialog isOpen onOpenChange={(o) => { if (!o) onClose(); }} width={480} purpose="form" padding={6}>
+    <Dialog isOpen onOpenChange={(o) => { if (!o) onClose(); }} width={480} purpose="form" padding={6} aria-label={ask.title}>
       <VStack gap={4}>
         <Heading level={2}>{ask.title}</Heading>
         {ask.message && <Text type="supporting">{ask.message}</Text>}
@@ -359,7 +378,7 @@ function PipelineDialog({ initial, onClose }: { initial: Pipeline | null; onClos
     onClose();
   };
   return (
-    <Dialog isOpen onOpenChange={(o) => { if (!o) onClose(); }} width={720} purpose="form" padding={6}>
+    <Dialog isOpen onOpenChange={(o) => { if (!o) onClose(); }} width={720} purpose="form" padding={6} aria-label={initial ? `Edit ${initial.name}` : 'New pipeline'}>
       <VStack gap={4}>
         <Heading level={2}>{initial ? `Edit ${initial.name}` : 'New pipeline'}</Heading>
         <TextInput label="Name" placeholder="Car line" value={name} onChange={setName} />

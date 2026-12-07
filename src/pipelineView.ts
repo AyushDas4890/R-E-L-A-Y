@@ -2,7 +2,7 @@
 // only the buttons the server would allow), the board's columns, the handoffs waiting for a space, and the
 // timeline in words. The server decides everything (server/pipelineRuntime.ts).
 import type { Snapshot } from './types.ts';
-import { stageOf, type Actor, type Pipeline, type PipelineState, type TeamRef, type TimelineEntry, type WorkItem } from './pipelines.ts';
+import { stageOf, waitingFor, type Actor, type Pipeline, type PipelineState, type TeamRef, type TimelineEntry, type WorkItem } from './pipelines.ts';
 
 type Ctx = Pick<Snapshot, 'me' | 'users' | 'groups' | 'teamspaces' | 'myPermissions'>;
 
@@ -79,3 +79,46 @@ export function timelineText(e: TimelineEntry, nameOf: (userId: string) => strin
 
 // A due date that has passed shows as overdue until the item is done.
 export const overdue = (item: WorkItem, today: string): boolean => item.state === 'active' && !!item.due && item.due < today;
+
+// The board's filters: what needs you, what is stuck, what is late.
+export type BoardFilter = 'all' | 'mine' | 'teams' | 'waiting' | 'blocked' | 'overdue';
+export const BOARD_FILTERS: { value: BoardFilter; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'mine', label: 'Assigned to me' },
+  { value: 'teams', label: 'My teams' },
+  { value: 'waiting', label: 'Waiting for my team' },
+  { value: 'blocked', label: 'Blocked' },
+  { value: 'overdue', label: 'Overdue' },
+];
+
+export function passes(filter: BoardFilter, p: Pipeline, item: WorkItem, a: Actor, today: string): boolean {
+  const active = item.state === 'active';
+  switch (filter) {
+    case 'all': return true;
+    case 'mine': return item.assignee === a.id;
+    case 'teams': {
+      const stage = stageOf(p, item.stageId);
+      return active && !!stage && a.on(stage.team);
+    }
+    case 'waiting': return waitingFor(p, item, a);
+    case 'blocked': return active && !!item.blocked;
+    case 'overdue': return overdue(item, today);
+  }
+}
+
+export const matchesText = (item: WorkItem, query: string): boolean => {
+  const q = query.trim().toLowerCase();
+  return !q || item.title.toLowerCase().includes(q) || item.notes.toLowerCase().includes(q);
+};
+
+// When the item arrived on the stage it is on: the last time it was started, accepted or moved there. The
+// timeline keeps only the latest entries, so an item older than that counts from when it was made.
+export function enteredStageAt(item: WorkItem): number {
+  for (let i = item.timeline.length - 1; i >= 0; i -= 1) {
+    const e = item.timeline[i];
+    if ((e.kind === 'created' || e.kind === 'accepted' || e.kind === 'moved') && e.stageId === item.stageId) return e.at;
+  }
+  return item.createdAt;
+}
+
+export const daysOnStage = (item: WorkItem, now: number): number => Math.max(0, Math.floor((now - enteredStageAt(item)) / 86_400_000));
