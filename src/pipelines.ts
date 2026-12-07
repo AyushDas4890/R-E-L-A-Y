@@ -45,6 +45,8 @@ export interface WorkItem {
   handoff?: { from: string; to: string; by: string; note: string; at: number };
   assignee?: string;
   due?: string;
+  // The due date someone was last reminded about, so each date is reminded once.
+  remindedFor?: string;
   checks: Record<string, CheckItem[]>;
   files: ItemFile[];
   links: ItemLink[];
@@ -363,7 +365,7 @@ export function cleanItems(raw: unknown, pipelines: Pipeline[]): WorkItem[] {
     return [{
       id: i.id, pipelineId: p.id, title: str(i.title, LIMITS.text), notes: typeof i.notes === 'string' ? i.notes.slice(0, LIMITS.notes) : '',
       stageId, state: i.state === 'done' ? 'done' : 'active', blocked: i.blocked?.reason ? i.blocked : undefined, handoff,
-      assignee: typeof i.assignee === 'string' ? i.assignee : undefined, due: cleanDue(i.due),
+      assignee: typeof i.assignee === 'string' ? i.assignee : undefined, due: cleanDue(i.due), remindedFor: cleanDue(i.remindedFor),
       checks: Object.fromEntries(p.stages.flatMap((s) => {
         const list = i.checks && typeof i.checks === 'object' && Object.hasOwn(i.checks, s.id) ? i.checks[s.id] : undefined;
         return Array.isArray(list) ? [[s.id, list.filter((c: CheckItem) => c && typeof c.text === 'string').map((c: CheckItem) => ({ text: c.text, done: c.done === true }))]] : [];

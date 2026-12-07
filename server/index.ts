@@ -1857,6 +1857,9 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
 
   timers.push(setInterval(applyRetention, 60 * 60_000));
   timers.push(setInterval(sendDueEmails, 30_000));
+  // A sleeping host may not stay up for a whole interval, so the first check is soon after start.
+  const remindPipelines = () => { if (pipelines.remindDue(new Date().toISOString().slice(0, 10))) persist(); };
+  timers.push(setTimeout(remindPipelines, 30_000), setInterval(remindPipelines, 10 * 60_000));
 
   function leave(ws: WebSocket): void {
     if (!clients.has(ws)) return;

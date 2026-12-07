@@ -3,7 +3,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { emailsTo, serve, tabsOf, type Ev, type Served } from './testKit.ts';
-import type { PipelineState } from '../src/pipelines.ts';
+import type { PipelineState, WorkItem } from '../src/pipelines.ts';
 
 let srv: Served;
 const Tab = tabsOf(() => srv.port);
@@ -181,4 +181,41 @@ test('an item made from a chat message remembers it, and the conversation hears 
   assert.equal(stateOf(a).items.some((i) => i.title === 'Peek'), false);
   a.ws.close();
   s.ws.close();
+});
+
+test('a due date reminds the assignee once, or the updates channel when nobody is assigned', async () => {
+  const { createPipelines } = await import('./pipelineRuntime.ts');
+  const stages = [
+    { id: 'a', name: 'Build', team: { kind: 'group' as const, id: 'g' }, checklist: [] },
+    { id: 'b', name: 'Ship', team: { kind: 'group' as const, id: 'g' }, checklist: [] },
+  ];
+  const item = (id: string, over: Partial<WorkItem>): WorkItem => ({ id, pipelineId: 'p', title: id, notes: '', stageId: 'a', state: 'active', checks: {}, files: [], links: [], comments: [], timeline: [], createdBy: 'ann', createdAt: 0, updatedAt: 0, ...over });
+  const db = {
+    pipelines: [{ id: 'p', name: 'Line', description: '', stages, createdBy: 'ann', createdAt: 0, channelId: 'ops' }],
+    workItems: [
+      item('today', { due: '2026-12-08', assignee: 'dan' }),
+      item('late', { due: '2026-12-01' }),
+      item('later', { due: '2026-12-20', assignee: 'dan' }),
+      item('finished', { due: '2026-12-01', assignee: 'dan', state: 'done' }),
+      item('outsider', { due: '2026-12-08', assignee: 'sam' }),
+    ],
+    groups: [{ id: 'g', handle: 'g', name: 'Team', members: ['ann', 'dan'] }],
+    users: Object.fromEntries(['ann', 'dan', 'sam'].map((id) => [id, { id, name: id, role: 'member' }])),
+    roles: [],
+  };
+  const sent: string[] = [];
+  const rt = createPipelines({
+    db: db as never, onSpace: () => false, spacesFor: () => [], online: () => [], sendToUser: () => undefined, offload: async (f) => f, persist: () => undefined, audit: () => undefined,
+    dm: (to, text) => sent.push(`dm ${to}: ${text.split('\n')[1]}`), post: (ch, text, itemId) => sent.push(`post ${ch} ${itemId}: ${text.split('\n')[1]}`),
+  });
+  assert.equal(rt.remindDue('2026-12-08'), true);
+  assert.deepEqual(sent, [
+    'dm dan: It’s due today (2026-12-08).',
+    'post ops late: It was due on 2026-12-01 and isn’t finished.',
+    'post ops outsider: It’s due today (2026-12-08).',
+  ], 'not the finished item, not one due later, and not an assignee who can no longer see the pipeline');
+  assert.equal(rt.remindDue('2026-12-09'), false, 'once per due date');
+  db.workItems[0].due = '2026-12-10';
+  rt.remindDue('2026-12-10');
+  assert.equal(sent.at(-1), 'dm dan: It’s due today (2026-12-10).', 'a new due date is reminded again');
 });

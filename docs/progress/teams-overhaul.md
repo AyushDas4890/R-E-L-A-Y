@@ -532,4 +532,9 @@ display: nothing pointed you at the work that needs you, and nothing reached the
       board. The columns a card can go to are outlined while it is dragged. The drawer's buttons remain the
       way to do it with a keyboard or on a phone.
 
-Not done: time-in-stage analytics across a pipeline, and due-date reminders.
+- [x] 5. Due dates remind. On the day an active item is due (a UTC day, like the calendar), or at the first
+      check after, Relay Bot DMs its assignee; with nobody assigned, the updates channel hears instead. Each
+      due date is reminded once, kept on the item so a restart doesn't repeat it; changing the date arms it
+      again. The server checks 30 seconds after it starts and every 10 minutes.
+
+Not done: time-in-stage analytics across a pipeline.

@@ -164,10 +164,13 @@ test('stored pipelines and items are cleaned on load', () => {
   const items = cleanItems([
     { id: 'i1', pipelineId: 'car', title: 'Kept', stageId: 'gone', handoff: { from: 'design', to: 'gone' }, due: 'nope', files: [{ name: 'a', versions: [] }] },
     { id: 'i2', pipelineId: 'missing', title: 'Dropped' },
-    { id: 'i3', pipelineId: 'car', title: 'Odd checks', stageId: 'design', checks: { design: [{ text: 'Sketch', done: 'yes' }, null], nowhere: [{ text: 'x' }] } },
+    { id: 'i3', pipelineId: 'car', title: 'Odd checks', stageId: 'design', checks: { design: [{ text: 'Sketch', done: 'yes' }, null], nowhere: [{ text: 'x' }] }, remindedFor: '2026-12-08', source: { channelId: 'general', messageId: 'm1', threadId: 'm1' } },
     'junk',
   ], ps);
   assert.equal(items.length, 2);
+  assert.equal(items[1].remindedFor, '2026-12-08', 'a reminder sent before a restart isn’t sent again');
+  assert.deepEqual(items[1].source, { channelId: 'general', messageId: 'm1', threadId: 'm1' });
+  assert.equal(cleanItems([{ id: 'i4', pipelineId: 'car', title: 'x', source: { channelId: 'general' } }], ps)[0].source, undefined, 'a partial source is dropped');
   assert.deepEqual(items[1].checks, { design: [{ text: 'Sketch', done: false }] }, 'checks only for real stages, cleaned');
   assert.equal(items[0].stageId, 'design', 'an unknown stage falls back to the first');
   assert.equal(items[0].handoff, undefined);

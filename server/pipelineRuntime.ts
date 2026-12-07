@@ -135,6 +135,25 @@ export function createPipelines(deps: PipelineDeps) {
     for (const userId of team) if (emailOnce(`${userId} ${item.id} ${stageId} ${kind}`)) deps.email(userId, subject, text);
   }
 
+  // Due dates (UTC days, like the calendar): on the day an active item is due, or the first check after, its
+  // assignee gets a Relay Bot DM; with nobody assigned, the updates channel hears instead. Once per due date.
+  // Returns whether anything changed, so the caller saves.
+  function remindDue(today: string): boolean {
+    let changed = false;
+    for (const item of db.workItems) {
+      if (item.state !== 'active' || !item.due || item.due > today || item.remindedFor === item.due) continue;
+      const p = db.pipelines.find((x) => x.id === item.pipelineId);
+      if (!p || p.archived) continue;
+      item.remindedFor = item.due;
+      changed = true;
+      const text = updateText(p, item, item.due === today ? `It’s due today (${item.due}).` : `It was due on ${item.due} and isn’t finished.`);
+      if (item.assignee && db.users[item.assignee] && sees(p, actorFor(item.assignee))) deps.dm?.(item.assignee, text, item.id);
+      else if (p.channelId) deps.post?.(p.channelId, text, item.id);
+    }
+    if (changed) pushAll();
+    return changed;
+  }
+
   function teamExists(team: TeamRef, userId: string): boolean {
     return team.kind === 'space' ? deps.spacesFor(userId).includes(team.id) : db.groups.some((g) => g.id === team.id);
   }
@@ -293,5 +312,5 @@ export function createPipelines(deps: PipelineDeps) {
     if (ev.op === 'comment') tellAssignee(p, item, item.assignee, userId, updateText(p, item, `${nameOf(userId)} commented: “${item.comments.at(-1)?.text ?? ''}”`));
   }
 
-  return { handle, stateFor, pushAll, actorFor };
+  return { handle, stateFor, pushAll, actorFor, remindDue };
 }
