@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actorFromSnapshot, columnsOf, daysOnStage, enteredStageAt, handoffsForSpace, itemFromMessage, matchesText, overdue, passes, teamFromValue, teamName, teamValue, timelineText } from './pipelineView.ts';
+import { actorFromSnapshot, columnsOf, daysOnStage, dropOn, enteredStageAt, handoffsForSpace, itemFromMessage, matchesText, overdue, passes, teamFromValue, teamName, teamValue, timelineText } from './pipelineView.ts';
 import type { Pipeline, WorkItem } from './pipelines.ts';
 import type { Snapshot, Teamspace, User } from './types.ts';
 
@@ -109,4 +109,26 @@ test('a chat message becomes an item: names for mentions, the first line for a t
   const long = itemFromMessage(`${'word '.repeat(30)}end`, {}, []);
   assert.ok(long.title.length <= 81 && long.title.endsWith('word…'), long.title);
   assert.equal(itemFromMessage('', {}, []).title, '');
+});
+
+test('dropping a card hands it on, accepts it, or moves it, by the same rules as the buttons', () => {
+  const three: Pipeline = { ...p, stages: [...p.stages, { id: 's3', name: 'QA', team: { kind: 'group', id: 'g1' }, checklist: [] }] };
+  const ann = actorFromSnapshot(snap('ann'));
+  const dan = actorFromSnapshot(snap('dan'));
+  const boss = actorFromSnapshot(snap('boss', 'member', ['managePipelines']));
+  const fresh = item('x');
+  assert.deepEqual(dropOn(three, fresh, 's2', ann), { ok: true, action: 'handoff' });
+  assert.equal(dropOn(three, fresh, 's1', ann), null, 'dropped where it is');
+  assert.match((dropOn(three, fresh, 's3', ann) as { message: string }).message, /one stage at a time: drag it to Development/);
+  assert.match((dropOn(three, fresh, 's2', dan) as { message: string }).message, /Only the team on Design/);
+  assert.match((dropOn(three, item('c', { checks: { s1: [{ text: 'Sketch', done: false }] } }), 's2', ann) as { message: string }).message, /checklist first \(1 left\)/);
+  assert.deepEqual(dropOn(three, fresh, 's3', boss), { ok: true, action: 'move', stageId: 's3' }, 'a manager can move it anywhere');
+  assert.deepEqual(dropOn(three, item('q', { stageId: 's3', timeline: [] }), 'done', ann), { ok: true, action: 'handoff' }, 'the last stage finishes it on Done');
+  const waiting = item('w', { handoff: { from: 's1', to: 's2', by: 'ann', note: '', at: 1 } });
+  assert.deepEqual(dropOn(three, waiting, 's2', dan), { ok: true, action: 'accept' });
+  assert.match((dropOn(three, waiting, 's2', ann) as { message: string }).message, /Only the team on Development can accept/);
+  assert.equal(dropOn(three, waiting, 's1', ann), null);
+  assert.deepEqual(dropOn(three, item('d', { state: 'done', stageId: 's3' }), 's1', boss), { ok: true, action: 'move', stageId: 's1' });
+  assert.match((dropOn(three, item('d', { state: 'done' }), 's1', ann) as { message: string }).message, /finished/);
+  assert.match((dropOn({ ...three, archived: true }, fresh, 's2', ann) as { message: string }).message, /archived/);
 });

@@ -525,4 +525,11 @@ display: nothing pointed you at the work that needs you, and nothing reached the
       becomes the notes. The item remembers the message, Relay Bot replies under it with "Open in Pipelines",
       and the item's drawer has "Open the conversation", which opens the channel with that thread. The server
       refuses a message the person can't see.
-- [ ] 4. Drag a card to the next column to hand it off.
+- [x] 4. Cards can be dragged. On the next column (or Done from the last stage) it asks for the handoff note; a
+      waiting card dropped on its stage is accepted; someone who manages pipelines can drop it anywhere and is
+      asked why, as with Move. The rules are the server's own handoff rules tried on a copy, so a drop that
+      wouldn't work says why (an open checklist, the wrong team, one stage at a time) in a banner above the
+      board. The columns a card can go to are outlined while it is dragged. The drawer's buttons remain the
+      way to do it with a keyboard or on a phone.
+
+Not done: time-in-stage analytics across a pipeline, and due-date reminders.

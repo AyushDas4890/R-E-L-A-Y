@@ -1,7 +1,7 @@
 // Pipelines: a board per pipeline (a column per stage), an item drawer with the handoff buttons the rules allow
 // for you, and a dialog to set up a pipeline. Built on Astryx. The server applies every rule
 // (server/pipelineRuntime.ts); this only shows what it would accept. Spec: docs/specs/2026-12-pipelines.md.
-import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ComponentProps, type DragEvent, type ReactNode } from 'react';
 import { VStack } from '@astryxdesign/core/VStack';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
@@ -29,7 +29,7 @@ import { ToggleButton, ToggleButtonGroup } from '@astryxdesign/core/ToggleButton
 import { useRelayCtx } from '../ctx.ts';
 import { promptDialog } from '../dialogs.ts';
 import { checksAt, LIMITS, progressOf, sees, stageIndex, stageOf, waitingFor, type Pipeline, type PipelineEvent, type Stage, type WorkItem } from '../pipelines.ts';
-import { actorFromSnapshot, BOARD_FILTERS, columnsOf, daysOnStage, handoffsForSpace, matchesText, overdue, passes, teamFromValue, teamName, teamOptions, teamValue, timelineText, type BoardFilter } from '../pipelineView.ts';
+import { actorFromSnapshot, BOARD_FILTERS, columnsOf, daysOnStage, dropOn, handoffsForSpace, matchesText, overdue, passes, teamFromValue, teamName, teamOptions, teamValue, timelineText, type BoardFilter, type DropTarget } from '../pipelineView.ts';
 import { Icon } from './Icon.tsx';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -59,6 +59,21 @@ export function PipelinesView({ spaceFilter, onClearFilter, openItem, onOpened }
   const onBoard = pipeline ? state.items.filter((i) => i.pipelineId === pipeline.id) : [];
   const counts = new Map(BOARD_FILTERS.map((f) => [f.value, pipeline ? onBoard.filter((i) => passes(f.value, pipeline, i, me, today())).length : 0]));
   const shown = (i: WorkItem) => !!pipeline && passes(filter, pipeline, i, me, today()) && matchesText(i, query);
+  const [ask, setAsk] = useState<Ask | null>(null);
+  const [refused, setRefused] = useState('');
+
+  // A card dropped on a column: the same handoff, accept and move the drawer offers, with the same questions.
+  const dropped = (dragged: WorkItem, target: DropTarget) => {
+    if (!pipeline) return;
+    const d = dropOn(pipeline, dragged, target, me);
+    if (!d) return;
+    if (!d.ok) return setRefused(d.message);
+    setRefused('');
+    const op = (ev: Omit<PipelineEvent, 't' | 'id'>) => send({ t: 'pipeline', id: dragged.id, ...ev });
+    if (d.action === 'accept') op({ op: 'accept' });
+    else if (d.action === 'handoff') setAsk(handOnAsk(pipeline, dragged, snap, (note) => op({ op: 'handoff', note })));
+    else setAsk(moveAsk(pipeline, d.stageId, (note) => op({ op: 'move', stageId: d.stageId, note })));
+  };
 
   const newItem = async () => {
     if (!pipeline) return;
@@ -71,7 +86,7 @@ export function PipelinesView({ spaceFilter, onClearFilter, openItem, onOpened }
       <HStack gap={2} hAlign="between" vAlign="center" wrap="wrap">
         <VStack gap={1}>
           <Heading level={1}>Pipelines</Heading>
-          <Text type="supporting" as="p">Work moves from team to team. A stage hands an item on when its checklist is done, and the next team accepts it.</Text>
+          <Text type="supporting" as="p">Work moves from team to team. A stage hands an item on when its checklist is done, and the next team accepts it. Drag a card to the next stage to hand it on, or onto your stage to accept it.</Text>
         </VStack>
         <HStack gap={2} wrap="wrap">
           {live.length > 1 && !space && <Selector label="Pipeline" isLabelHidden options={live.map((p) => ({ value: p.id, label: p.name }))} value={pipeline?.id} onChange={setPicked} />}
@@ -96,12 +111,14 @@ export function PipelinesView({ spaceFilter, onClearFilter, openItem, onOpened }
             </ScrollableArea>
             <TextInput label="Find an item" isLabelHidden size="sm" placeholder="Find an item" hasClear value={query} onChange={setQuery} />
           </HStack>
-          <Board pipeline={pipeline} items={onBoard.filter(shown)} onOpen={setOpen} />
+          {refused && <Banner status="warning" title={refused} endContent={<Button size="sm" label="Dismiss" onClick={() => setRefused('')} />} />}
+          <Board pipeline={pipeline} items={onBoard.filter(shown)} onOpen={setOpen} onDrop={dropped} />
         </>
       )}
 
       {item && itemPipeline && <ItemDrawer key={item.id} item={item} pipeline={itemPipeline} onClose={() => setOpen(null)} />}
       {setup && <PipelineDialog initial={setup === 'new' ? null : setup} onClose={() => setSetup(null)} />}
+      {ask && <AskDialog ask={ask} onClose={() => setAsk(null)} />}
     </VStack>
   );
 }
@@ -124,29 +141,48 @@ function HandoffList({ title, rows, onOpen, onBack }: { title: string; rows: { p
   );
 }
 
-function Board({ pipeline, items, onOpen }: { pipeline: Pipeline; items: WorkItem[]; onOpen: (id: string) => void }) {
+function Board({ pipeline, items, onOpen, onDrop }: { pipeline: Pipeline; items: WorkItem[]; onOpen: (id: string) => void; onDrop: (item: WorkItem, target: DropTarget) => void }) {
   const { snap } = useRelayCtx();
+  const me = actorFromSnapshot(snap);
   const { columns, done } = columnsOf(pipeline, items);
+  const [dragging, setDragging] = useState<WorkItem | null>(null);
+  const [over, setOver] = useState<DropTarget | null>(null);
+  // Every column takes the drop, so one that can't explains why; the ones that can are outlined while you drag.
+  const dropProps = (target: DropTarget) => ({
+    isTarget: !!dragging && over === target,
+    isOk: !!dragging && dropOn(pipeline, dragging, target, me)?.ok === true,
+    onDragOver: (e: DragEvent) => { if (!dragging) return; e.preventDefault(); if (over !== target) setOver(target); },
+    onDragLeave: () => { if (over === target) setOver(null); },
+    onDrop: (e: DragEvent) => { if (!dragging) return; e.preventDefault(); onDrop(dragging, target); setDragging(null); setOver(null); },
+  });
+  const drag = (i: WorkItem) => ({
+    onDragStart: (e: DragEvent) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', i.title); setDragging(i); },
+    onDragEnd: () => { setDragging(null); setOver(null); },
+  });
   return (
     // The stages sit side by side and scroll sideways on a narrow screen, like the line they stand for.
     <ScrollableArea axis="inline" label={`${pipeline.name} board`} className="pipeline-board">
       <HStack gap={3} vAlign="start">
         {columns.map(({ stage, items: here }) => (
-          <Column key={stage.id} title={stage.name} subtitle={teamName(stage.team, snap)} count={here.length}>
-            {here.map((i) => <ItemCard key={i.id} item={i} pipeline={pipeline} onOpen={onOpen} />)}
+          <Column key={stage.id} title={stage.name} subtitle={teamName(stage.team, snap)} count={here.length} drop={dropProps(stage.id)}>
+            {here.map((i) => <ItemCard key={i.id} item={i} pipeline={pipeline} onOpen={onOpen} drag={drag(i)} />)}
           </Column>
         ))}
-        <Column title="Done" subtitle="Finished on the last stage" count={done.length}>
-          {done.slice(0, 20).map((i) => <ItemCard key={i.id} item={i} pipeline={pipeline} onOpen={onOpen} />)}
+        <Column title="Done" subtitle="Finished on the last stage" count={done.length} drop={dropProps('done')}>
+          {done.slice(0, 20).map((i) => <ItemCard key={i.id} item={i} pipeline={pipeline} onOpen={onOpen} drag={drag(i)} />)}
         </Column>
       </HStack>
     </ScrollableArea>
   );
 }
 
-function Column({ title, subtitle, count, children }: { title: string; subtitle: string; count: number; children: ReactNode }) {
+type DropProps = { isTarget: boolean; isOk: boolean; onDragOver: (e: DragEvent) => void; onDragLeave: () => void; onDrop: (e: DragEvent) => void };
+type DragProps = { onDragStart: (e: DragEvent) => void; onDragEnd: () => void };
+
+function Column({ title, subtitle, count, children, drop }: { title: string; subtitle: string; count: number; children: ReactNode; drop: DropProps }) {
+  const { isTarget, isOk, ...handlers } = drop;
   return (
-    <Card padding={3} variant="muted" width={272} className="pipeline-column">
+    <Card padding={3} variant="muted" width={272} className={`pipeline-column${isOk ? ' drop-ok' : ''}${isTarget ? ' drop-over' : ''}`} {...handlers}>
       <VStack gap={2}>
         <HStack gap={2} hAlign="between" vAlign="center">
           <VStack gap={0.5}>
@@ -161,12 +197,12 @@ function Column({ title, subtitle, count, children }: { title: string; subtitle:
   );
 }
 
-function ItemCard({ item, pipeline, onOpen }: { item: WorkItem; pipeline: Pipeline; onOpen: (id: string) => void }) {
+function ItemCard({ item, pipeline, onOpen, drag }: { item: WorkItem; pipeline: Pipeline; onOpen: (id: string) => void; drag: DragProps }) {
   const { snap } = useRelayCtx();
   const stage = stageOf(pipeline, item.stageId);
   const days = daysOnStage(item, Date.now());
   return (
-    <ClickableCard label={`Open ${item.title}`} padding={3} onClick={() => onOpen(item.id)}>
+    <ClickableCard label={`Open ${item.title}`} padding={3} onClick={() => onOpen(item.id)} draggable {...drag}>
       <VStack gap={2}>
         <Text weight="semibold">{item.title}</Text>
         <HStack gap={1} wrap="wrap">
@@ -221,12 +257,10 @@ function ItemDrawer({ item, pipeline, onClose }: { item: WorkItem; pipeline: Pip
   // Questions open inside the drawer: it is a native modal <dialog>, so anything outside it (the app's
   // promptDialog included) is inert while it is open.
   const [ask, setAsk] = useState<Ask | null>(null);
-  const handOn = () => setAsk(next
-    ? { title: `Hand off to ${next.name}`, message: `${teamName(next.team, snap)} will be asked to accept it.`, label: 'Note for the next team', placeholder: 'What they need to know', confirmLabel: `Hand off to ${next.name}`, onOk: (note) => op({ op: 'handoff', note }) }
-    : { title: `Finish ${item.title}`, message: `${stage.name} is the last stage.`, label: 'Note', placeholder: 'Optional', confirmLabel: 'Finish', onOk: (note) => op({ op: 'handoff', note }) });
+  const handOn = () => setAsk(handOnAsk(pipeline, item, snap, (note) => op({ op: 'handoff', note })));
   const giveBack = () => setAsk({ title: 'Return to the sender', label: 'What’s missing', confirmLabel: 'Return', required: 'Say why you’re returning it.', onOk: (note) => op({ op: 'return', note }) });
   const block = () => setAsk({ title: 'Mark as blocked', label: 'What is it waiting on?', confirmLabel: 'Mark blocked', required: 'Say what it’s waiting on.', onOk: (reason) => op({ op: 'block', reason }) });
-  const moveTo = (stageId: string) => setAsk({ title: `Move to ${stageOf(pipeline, stageId)?.name}`, message: 'Moving skips the handoff. It’s noted on the timeline and in the audit log.', label: 'Why', confirmLabel: 'Move', required: 'Say why you’re moving it.', onOk: (note) => op({ op: 'move', stageId, note }) });
+  const moveTo = (stageId: string) => setAsk(moveAsk(pipeline, stageId, (note) => op({ op: 'move', stageId, note })));
   const upload = async (f: File | null) => {
     setPicked(f);
     if (!f) return;
@@ -350,6 +384,18 @@ function ItemDrawer({ item, pipeline, onClose }: { item: WorkItem; pipeline: Pip
 }
 
 type Ask = { title: string; message?: string; label: string; placeholder?: string; confirmLabel: string; required?: string; onOk: (text: string) => void };
+
+// The questions before handing on (or finishing on the last stage) and before a manager's move.
+function handOnAsk(pipeline: Pipeline, item: WorkItem, snap: Parameters<typeof teamName>[1], onOk: (note: string) => void): Ask {
+  const at = stageIndex(pipeline, item.stageId);
+  const next = pipeline.stages[at + 1];
+  return next
+    ? { title: `Hand off to ${next.name}`, message: `${teamName(next.team, snap)} will be asked to accept “${item.title}”.`, label: 'Note for the next team', placeholder: 'What they need to know', confirmLabel: `Hand off to ${next.name}`, onOk }
+    : { title: `Finish ${item.title}`, message: `${pipeline.stages[at]?.name ?? 'This'} is the last stage.`, label: 'Note', placeholder: 'Optional', confirmLabel: 'Finish', onOk };
+}
+const moveAsk = (pipeline: Pipeline, stageId: string, onOk: (note: string) => void): Ask => ({
+  title: `Move to ${stageOf(pipeline, stageId)?.name}`, message: 'Moving skips the handoff. It’s noted on the timeline and in the audit log.', label: 'Why', confirmLabel: 'Move', required: 'Say why you’re moving it.', onOk,
+});
 
 function AskDialog({ ask, onClose }: { ask: Ask; onClose: () => void }) {
   const [text, setText] = useState('');

@@ -2,7 +2,7 @@
 // only the buttons the server would allow), the board's columns, the handoffs waiting for a space, and the
 // timeline in words. The server decides everything (server/pipelineRuntime.ts).
 import type { Snapshot } from './types.ts';
-import { LIMITS, stageOf, waitingFor, type Actor, type Pipeline, type PipelineState, type TeamRef, type TimelineEntry, type WorkItem } from './pipelines.ts';
+import { handoff, LIMITS, stageIndex, stageOf, waitingFor, type Actor, type Pipeline, type PipelineState, type TeamRef, type TimelineEntry, type WorkItem } from './pipelines.ts';
 
 type Ctx = Pick<Snapshot, 'me' | 'users' | 'groups' | 'teamspaces' | 'myPermissions'>;
 
@@ -134,4 +134,28 @@ export function itemFromMessage(text: string, users: Record<string, { name: stri
   const max = 80;
   const title = first.length <= max ? first : `${first.slice(0, first.lastIndexOf(' ', max) > 40 ? first.lastIndexOf(' ', max) : max).trimEnd()}…`;
   return { title, notes };
+}
+
+// What dropping a card on a column does: hand it on (to the next stage, or Done from the last), accept a
+// handoff (on the stage it waits for), or move it (people who manage pipelines, anywhere else). null when it
+// was dropped where it already is. The handoff rules are the server's own, tried on a copy of the item.
+export type DropTarget = string | 'done';
+export type Drop = { ok: true; action: 'handoff' } | { ok: true; action: 'accept' } | { ok: true; action: 'move'; stageId: string } | { ok: false; message: string };
+export function dropOn(p: Pipeline, item: WorkItem, target: DropTarget, a: Actor): Drop | null {
+  const refuse = (message: string): Drop => ({ ok: false, message });
+  const moveTo = (): Drop => (target !== 'done' && stageOf(p, target) ? { ok: true, action: 'move', stageId: target } : refuse('Only the last stage can finish an item.'));
+  if (p.archived) return refuse('This pipeline is archived.');
+  if (item.state === 'done') return target === 'done' ? null : a.manages ? moveTo() : refuse('This item is finished.');
+  if (item.handoff) {
+    if (target === item.handoff.to) return a.manages || waitingFor(p, item, a) ? { ok: true, action: 'accept' } : refuse(`Only the team on ${stageOf(p, target)?.name ?? 'that stage'} can accept it.`);
+    if (target === item.stageId) return null;
+    return a.manages && target !== 'done' ? moveTo() : refuse('A handoff is waiting to be accepted.');
+  }
+  if (target === item.stageId) return null;
+  const next = p.stages[stageIndex(p, item.stageId) + 1];
+  if (target === (next ? next.id : 'done')) {
+    const v = handoff(p, structuredClone(item), a, '', 0);
+    return v.ok ? { ok: true, action: 'handoff' } : refuse(v.message);
+  }
+  return a.manages ? moveTo() : refuse(`Items go one stage at a time: drag it to ${next ? next.name : 'Done'} to hand it on.`);
 }
