@@ -905,6 +905,7 @@ input[type='checkbox'].fit { width: auto; }
 @keyframes fade { from { opacity: 0; } }
 
 .nav-scrim, .tabbar { display: none; }
+@media (prefers-reduced-motion: reduce) { .shell .tabbar { transition: none; } }
 
 /* Phone: the channel list is a sheet that slides over, with a bottom tab bar. */
 @media (max-width: 768px) {
@@ -925,6 +926,9 @@ input[type='checkbox'].fit { width: auto; }
   .tabbar button.on::before { content: ''; position: absolute; top: 0; width: 28px; height: 3px; border-radius: 0 0 3px 3px; background: var(--signal); }
   .tabbar button:active { transform: scale(.88); }
   .tabbar .rail-badge { top: 6px; right: calc(50% - 22px); }
+  /* While someone reads back through a channel the tab bar steps aside, and returns at the newest message (UI audit S5). */
+  .shell .tabbar { transition: height .25s ease, padding-bottom .25s ease; overflow: hidden; }
+  [data-theme] .shell.reading-back .tabbar { height: 0; padding-bottom: 0; border-top: 0; box-shadow: none; }
   .shell .panel { position: fixed; inset: var(--topbar) 0 60px 0; width: 100%; z-index: 30; }
   .channel-head { padding: 8px 12px 0; }
   .huddle-btn span { display: none; }

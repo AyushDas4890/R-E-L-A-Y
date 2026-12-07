@@ -456,7 +456,10 @@ env var. Same routine: each step is tested, pushed to the branch and fast-forwar
       Found on the way: the app-wide Alt+Up/Down (next channel) also fired after a view had used the keys, so
       moving an event jumped to #general; it now leaves keys a view already handled, which also covers
       Alt+arrow reordering of Home's workspace cards. Not done: the resize handle for timed events.
-- [ ] 3. On a phone, the tab bar hides while scrolling down the messages (S5).
+- [x] 3. On a phone, the tab bar steps aside while someone scrolls back through a channel's older messages and
+      returns at the newest message (the list gains 60 px at 375×812). It hides only on the reader's own scroll
+      upwards, so the list resizing can't make it flicker; it comes back when the channel list opens or another
+      channel does. Chosen over "hide on any scroll down": in a chat, reading back is when room matters.
 - [ ] 4. A "Compact frame" preference, on by default on short windows (S3).
 - [ ] 5. The calendar updates live when a dated row changes (audit item 9).
 - [ ] 6. Read-only calendar sources for what Relay already knows the date of (audit item 10).

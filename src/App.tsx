@@ -132,6 +132,8 @@ export default function App() {
   };
   // Phone layout: the channel list is its own screen, opened from the header or tab bar.
   const [navOpen, setNavOpen] = useState(false);
+  // On a phone the tab bar steps aside while someone reads back through a channel (MessageList says when).
+  const [readingBack, setReadingBack] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   // Dragging a channel in the sidebar: which one, and which header or channel it is hovering over.
   const [dragCh, setDragCh] = useState<string | null>(null);
@@ -218,6 +220,7 @@ export default function App() {
     let newest = 0;
     for (const m of snap?.messages ?? []) if (m.channelId === active && !m.threadId && m.ts > newest) newest = m.ts;
     setUnreadAtOpen({ lastRead: lastRead[active] ?? 0, newest });
+    setReadingBack(false);
   }, [active, view, snap?.workspace.id]);
   useEffect(() => {
     if (snap && view === 'channel' && snap.channels[active]) markRead(active);
@@ -586,7 +589,7 @@ export default function App() {
     <Ctx.Provider value={ctx}>
       <CallOverlay />
       <div
-        className={`shell ${navOpen ? 'nav-open' : ''} ${panel ? 'has-panel' : ''} ${sideCollapsed ? 'side-collapsed' : ''} ${channelShown ? 'in-channel' : ''}`}
+        className={`shell ${navOpen ? 'nav-open' : ''} ${panel ? 'has-panel' : ''} ${sideCollapsed ? 'side-collapsed' : ''} ${channelShown ? 'in-channel' : ''} ${readingBack && !navOpen && view === 'channel' ? 'reading-back' : ''}`}
         style={{ '--side': rail ? 'var(--sb-rail-w)' : `${sideW}px` } as CSSProperties}
         onClick={() => menu && setMenu(null)}
       >
@@ -816,7 +819,7 @@ export default function App() {
                   <p className="muted">Say hi, share a file, or try <code>/remind me stretch in 10m</code>.</p>
                 </div>
               ) : (
-                <MessageList messages={channelMessages} lastReadAtOpen={unreadAtOpen.lastRead} newestAtOpen={unreadAtOpen.newest} onOlder={snap.history[active] ? () => loadOlder(active) : undefined} />
+                <MessageList messages={channelMessages} lastReadAtOpen={unreadAtOpen.lastRead} newestAtOpen={unreadAtOpen.newest} onOlder={snap.history[active] ? () => loadOlder(active) : undefined} onReadingBack={setReadingBack} />
               )}
               <div className="typing">
                 {typingNow.length > 0 && (

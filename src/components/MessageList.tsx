@@ -161,10 +161,12 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
   );
 }
 
-export function MessageList({ messages, inThread, onOlder, lastReadAtOpen, newestAtOpen }: {
+export function MessageList({ messages, inThread, onOlder, lastReadAtOpen, newestAtOpen, onReadingBack }: {
   messages: Message[];
   inThread?: boolean;
   onOlder?: () => void;
+  // Told when the reader starts scrolling back through older messages (true) and when they're at the newest again.
+  onReadingBack?: (back: boolean) => void;
   // What was unread when the channel opened; threads pass neither (no divider).
   lastReadAtOpen?: number;
   newestAtOpen?: number;
@@ -176,7 +178,7 @@ export function MessageList({ messages, inThread, onOlder, lastReadAtOpen, newes
   );
   // A thread is short and scrolls with its panel, so it is drawn whole.
   if (inThread) return <ThreadList rows={rows} last={messages[messages.length - 1]?.id} />;
-  return <VirtualList rows={rows} messages={messages} onOlder={onOlder} />;
+  return <VirtualList rows={rows} messages={messages} onOlder={onOlder} onReadingBack={onReadingBack} />;
 }
 
 // Opens at the newest reply and brings each new reply into view, popping it in.
@@ -213,13 +215,16 @@ const NEAR_BOTTOM = 120;
 const JUMP_AFTER = 400;
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-function VirtualList({ rows, messages, onOlder }: { rows: Row[]; messages: Message[]; onOlder?: () => void }) {
+function VirtualList({ rows, messages, onOlder, onReadingBack }: { rows: Row[]; messages: Message[]; onOlder?: () => void; onReadingBack?: (back: boolean) => void }) {
   const { snap } = useRelayCtx();
   const listRef = useRef<HTMLDivElement>(null);
   // Our own scroll-to-end passes through the top of the list; only the reader's scrolling should load more.
   const autoScrollUntil = useRef(0);
   const nearBottom = useRef(true);
   const [jump, setJump] = useState(false);
+  // Reading back starts with the reader's own scroll upwards and ends near the newest message, so the list growing
+  // or shrinking (as the tab bar steps aside or returns) can't flip it back and forth.
+  const lastTop = useRef(0);
   // Keyed by message id, so measured heights survive older pages arriving above. A stable function,
   // since the virtualiser recomputes every row's position whenever it changes.
   const getItemKey = useCallback((i: number) => rows[i].key, [rows]);
@@ -289,6 +294,10 @@ function VirtualList({ rows, messages, onOlder }: { rows: Row[]; messages: Messa
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     nearBottom.current = distance < NEAR_BOTTOM;
     if (nearBottom.current && jump) setJump(false);
+    const up = el.scrollTop < lastTop.current;
+    lastTop.current = el.scrollTop;
+    if (nearBottom.current) onReadingBack?.(false);
+    else if (up && Date.now() > autoScrollUntil.current) onReadingBack?.(true);
     if (onOlder && el.scrollTop < 120 && Date.now() > autoScrollUntil.current) onOlder();
   };
 
