@@ -73,6 +73,11 @@ test('only its recorder, its owner or an admin changes it; dropping needs a reas
   await boss.ask({ t: 'decision', op: 'status', id: decisionId, status: 'open' }, 250);
   assert.equal(decisionsOf(ann)[0].status, 'open', 'an admin can reopen it');
   assert.deepEqual(decisionsOf(ann)[0].history.map((h) => h.kind), ['made', 'status', 'status']);
+  // A refused change leaves everything as it was, the valid parts included: the next change that is sent shows it.
+  assert.match(errorIn(await dan.ask({ t: 'decision', op: 'update', id: decisionId, title: 'Renamed', owner: 'sam', due: 'soon' }))!.message, /date/);
+  await dan.ask({ t: 'decision', op: 'update', id: decisionId, due: '2027-01-11' }, 250);
+  const after = decisionsOf(sam)[0];
+  assert.deepEqual({ title: after.title, owner: after.owner, due: after.due }, { title: 'Ship the door on Friday', owner: 'dan', due: '2027-01-11' });
 });
 
 test('when the pipeline item tracking it finishes, the decision is done', async () => {

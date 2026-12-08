@@ -90,27 +90,24 @@ export function createDecisions(deps: DecisionDeps) {
     if (!mayChange(d, userId, deps.isAdmin(userId))) return 'Only whoever recorded it, its owner or an admin can change it.';
 
     if (ev.op === 'update') {
-      let changed = false;
-      if (typeof ev.title === 'string') {
-        const title = ev.title.trim().slice(0, DECISION_LIMITS.title);
-        if (!title) return 'Say what was decided.';
-        if (title !== d.title) { d.title = title; changed = true; }
-      }
-      if (typeof ev.detail === 'string' && ev.detail !== d.detail) { d.detail = ev.detail.slice(0, DECISION_LIMITS.detail); changed = true; }
-      if (changed) addEntry(d, { kind: 'edited', at: t, by: userId });
+      // Everything is checked before anything changes, so a refusal leaves the decision as it was.
+      const title = typeof ev.title === 'string' ? ev.title.trim().slice(0, DECISION_LIMITS.title) : undefined;
+      if (title === '') return 'Say what was decided.';
+      if (ev.owner != null && !ownerOk(ev.owner, d.channelId)) return 'The owner has to be someone who can see this conversation.';
+      const due = ev.due == null ? undefined : cleanDay(ev.due);
+      if (ev.due != null && !due) return 'That isn’t a date.';
+      let edited = false;
+      if (title !== undefined && title !== d.title) { d.title = title; edited = true; }
+      if (typeof ev.detail === 'string' && ev.detail !== d.detail) { d.detail = ev.detail.slice(0, DECISION_LIMITS.detail); edited = true; }
+      if (edited) addEntry(d, { kind: 'edited', at: t, by: userId });
       if (ev.owner !== undefined && (ev.owner ?? undefined) !== d.owner) {
-        if (ev.owner !== null && !ownerOk(ev.owner, d.channelId)) return 'The owner has to be someone who can see this conversation.';
         d.owner = ev.owner ?? undefined;
         addEntry(d, { kind: 'owner', to: d.owner, at: t, by: userId });
         tellOwner(d, userId, `${nameOf(userId)} made you the owner of this decision${d.due ? `, due ${d.due}` : ''}.`);
       }
-      if (ev.due !== undefined) {
-        const due = ev.due === null ? undefined : cleanDay(ev.due);
-        if (ev.due !== null && !due) return 'That isn’t a date.';
-        if (due !== d.due) {
-          d.due = due;
-          addEntry(d, { kind: 'due', due, at: t, by: userId });
-        }
+      if (ev.due !== undefined && due !== d.due) {
+        d.due = due;
+        addEntry(d, { kind: 'due', due, at: t, by: userId });
       }
     } else if (ev.op === 'status') {
       const status = ev.status;

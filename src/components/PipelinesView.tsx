@@ -489,7 +489,8 @@ function DependsOn({ item, working, onOpenItem, onChange }: { item: WorkItem; wo
   const openHere = openDeps(item, all).length;
   const hidden = Math.max(0, (item.openDeps ?? 0) - openHere);
   const blocking = all.filter((i) => i.state === 'active' && i.waitsOn?.includes(item.id));
-  const candidates = all.filter((i) => i.id !== item.id && i.state === 'active' && !item.waitsOn?.includes(i.id));
+  const live = new Set(snap.pipelines.pipelines.filter((p) => !p.archived).map((p) => p.id));
+  const candidates = all.filter((i) => i.id !== item.id && i.state === 'active' && live.has(i.pipelineId) && !item.waitsOn?.includes(i.id));
   const ids = visible.map((i) => i.id);
   if (!working && !visible.length && !hidden && !blocking.length) return null;
   const statusOf = (i: WorkItem) => {

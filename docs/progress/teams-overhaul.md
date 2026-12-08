@@ -569,3 +569,42 @@ display: nothing pointed you at the work that needs you, and nothing reached the
       Left out on purpose: the design's "Workspace usage, 44 GB of 100 GB" bar, because Relay has no storage
       quota to measure against; the design's sample rows (Goals, Meetings, Company Docs) for the same reason.
       Mute and deafen stay on the user card, since they also set how you join a call.
+
+## The six collaboration problems (owner: "are we covering this in relay … if not plan the things and build")
+
+The owner listed six problems teams have. Relay covered part of each; these steps close the gaps. Each was tested,
+checked in a browser, pushed to the branch and fast-forwarded to `main`.
+
+- [x] 1. Handoffs between teams (problem 02). An item can wait on others in any pipeline its team can see (the
+      drawer's **Waits on**; loops and items you can't see are refused; ones you can't see are only counted). When
+      the last one finishes, the waiting item's stage team, assignee and updates channel hear it is ready (email
+      when the team is away). Stuck work escalates once: a handoff unaccepted for 2 days, an item 2 days overdue
+      or blocked for 3 days goes to the updates channel and, by DM, the people who manage pipelines (creator
+      first, at most 5), saying how many items wait on it. `src/pipelines.ts` (`setWaitsOn`, `escalations`),
+      `server/pipelineRuntime.ts` (`readyDependents`, `escalate`).
+- [x] 2. Managers can't see the real state of work (04). Pipelines → **Health**: across every pipeline you can see,
+      what is blocked, overdue, stuck in a handoff, at risk (waits on something blocked or late, or due soon while
+      still waiting), owned by nobody, or due within 3 days; worst first, with counts per pipeline. Each row
+      opens the item. `src/workHealth.ts`.
+- [x] 3. Decisions don't become execution (03). **Record decision** on any message (or **Record a decision** on the
+      new Decisions page): what was decided, an owner, a due date. Relay Bot replies under the message, the owner
+      gets a DM and a reminder when it is due, and the sidebar's Decisions row counts yours that are due. A
+      decision can be tracked by a pipeline item; when the item finishes, the decision is done. Only people who
+      can see the conversation see it; its recorder, its owner and admins change it. Stored in the workspace
+      document like pipelines (no schema change). `src/decisions.ts`, `server/decisionRuntime.ts`,
+      `src/components/DecisionsView.tsx`.
+- [x] 4. Notification overload (05). Updates opens on **Needs you**: handoffs your team has to accept, your overdue,
+      blocked or due-today work, decisions you own that are due, items that just became ready, then unread
+      mentions, DMs and page mentions. Everything else stays in Page updates and Messages. `src/needsYou.ts`.
+- [x] 5. Information is hard to find (01). Search (Ctrl K) lists decisions, pipeline items and files by name (on
+      messages and items), and asks the server for messages, so ones older than a tab has loaded are found too
+      (text and attachment names, only in conversations you can see). `src/findWork.ts`.
+- [x] 6. Tools too complicated to set up (06). **New pipeline** starts from a template (Product delivery, Content,
+      Sales to onboarding, Hiring) with stages and checklists; each stage goes to the team named like it, and
+      the board then shows the new pipeline. `src/pipelineTemplates.ts`.
+
+Review of the round: a refused decision update (say, a bad date) had already applied its valid parts in memory,
+to be saved by the next change; everything is now checked first. The Waits on picker no longer offers items in
+archived pipelines. Known limits: an item that waits on one in an archived pipeline keeps waiting until someone
+removes it from the list; someone added to a private channel sees its decisions after their next reconnect or
+the next decision change.
