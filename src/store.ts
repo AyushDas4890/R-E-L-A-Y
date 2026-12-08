@@ -120,6 +120,8 @@ function reduce(state: State, action: Action): State {
       return { ...state, snap: { ...snap, roles: ev.roles, myPermissions: ev.myPermissions } };
     case 'pipelines':
       return { ...state, snap: { ...snap, pipelines: { pipelines: ev.pipelines, items: ev.items, waiting: ev.waiting } } };
+    case 'decisions':
+      return { ...state, snap: { ...snap, decisions: ev.decisions } };
     case 'pageNodes': {
       const byId = new Map(snap.pages.map((n) => [n.id, n]));
       for (const id of ev.gone) byId.delete(id);

@@ -30,6 +30,7 @@ import { ListPanel } from './components/Lists.tsx';
 import { DirectoryView, DmsView, HuddlesView, SavedView } from './components/Views.tsx';
 import { HomeScreen } from './components/HomeScreen.tsx';
 import { PipelinesView } from './components/PipelinesView.tsx';
+import { DecisionsView } from './components/DecisionsView.tsx';
 import { handoffsForSpace } from './pipelineView.ts';
 import { InviteModal, WorkspaceTile } from './components/Workspaces.tsx';
 import { canPost, isAdmin } from './premium.ts';
@@ -58,7 +59,7 @@ import { useMediaQuery } from '@astryxdesign/core/hooks';
 
 type Modal = null | 'spaces' | 'search' | 'new' | 'profile' | 'plan' | 'scheduled' | 'admin' | 'invite' | 'shortcuts' | { schedule: string; done: () => void };
 type Panel = null | { kind: 'thread'; id: string } | { kind: 'canvas' } | { kind: 'list' } | { kind: 'details' };
-type View = 'channel' | 'activity' | 'dms' | 'saved' | 'directory' | 'huddles' | 'page' | 'home' | 'calendar' | 'library' | 'workflows' | 'pipelines';
+type View = 'channel' | 'activity' | 'dms' | 'saved' | 'directory' | 'huddles' | 'page' | 'home' | 'calendar' | 'library' | 'workflows' | 'pipelines' | 'decisions';
 type Menu = null | 'workspace' | 'switcher' | 'dnd' | 'bell' | 'addTab' | 'addChannel';
 interface Place { view: View; channel: string; page?: string }
 
@@ -71,7 +72,7 @@ try { keepWorkspaceLink({ href: window.location.href, storage: sessionStorage, r
 // Back would drop the visitor mid-page, on a section they didn't ask for.
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 const LEVEL_LABEL: Record<ChannelLevel, string> = { all: 'All new posts', mentions: 'Just mentions', mute: 'Mute' };
-const VIEW_LABEL: Record<Exclude<View, 'channel' | 'page'>, string> = { activity: 'Inbox', dms: 'Direct messages', saved: 'Later', directory: 'People', huddles: 'Huddles', home: 'Home', calendar: 'Calendar', library: 'Templates', workflows: 'Workflows', pipelines: 'Pipelines' };
+const VIEW_LABEL: Record<Exclude<View, 'channel' | 'page'>, string> = { activity: 'Inbox', dms: 'Direct messages', saved: 'Later', directory: 'People', huddles: 'Huddles', home: 'Home', calendar: 'Calendar', library: 'Templates', workflows: 'Workflows', pipelines: 'Pipelines', decisions: 'Decisions' };
 const remember = (key: string, value: string) => {
   try { localStorage.setItem(key, value); } catch { /* storage blocked: the setting just won't persist */ }
 };
@@ -139,6 +140,7 @@ export default function App() {
   const [readingBack, setReadingBack] = useState(false);
   // A pipeline item to open when the Pipelines view next shows (the calendar's due dates link there).
   const [pipelineItem, setPipelineItem] = useState<string | null>(null);
+  const [decisionShown, setDecisionShown] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   // Dragging a channel in the sidebar: which one, and which header or channel it is hovering over.
   const [dragCh, setDragCh] = useState<string | null>(null);
@@ -388,7 +390,8 @@ export default function App() {
   const togglePanel = (kind: 'canvas' | 'list' | 'details') => setPanel(panel?.kind === kind ? null : { kind });
 
   const openPipelineItem = (id: string) => { setHandoffSpace(null); setPipelineItem(id); showView('pipelines'); };
-  const ctx = { snap, send, typing, openThread, openChannel, openPipelineItem, messagePerson: (userId: string) => void dmWith(userId), analytics, calls, listen, online, epoch, connections };
+  const openDecision = (id: string) => { setDecisionShown(id); showView('decisions'); };
+  const ctx = { snap, send, typing, openThread, openChannel, openPipelineItem, openDecision, messagePerson: (userId: string) => void dmWith(userId), analytics, calls, listen, online, epoch, connections };
   const admin = isAdmin(me);
   // What this person's role allows here. The server checks every one; this only hides what it would refuse.
   const may = (p: Permission) => snap.myPermissions.includes(p);
@@ -525,8 +528,9 @@ export default function App() {
     liveHuddles: snap.huddles.length,
     flagged: snap.admin?.flags.length ?? 0,
     handoffs: snap.pipelines.waiting,
+    decisionsDue: (snap.decisions ?? []).filter((d) => d.status === 'open' && d.owner === snap.me && !!d.due && d.due <= new Date().toISOString().slice(0, 10)).length,
   });
-  const activeRow: CompanyRow | null = (['home', 'activity', 'dms', 'directory', 'huddles', 'saved', 'calendar', 'workflows', 'pipelines'] as const).find((v) => v === view) ?? null;
+  const activeRow: CompanyRow | null = (['home', 'activity', 'dms', 'directory', 'huddles', 'saved', 'calendar', 'workflows', 'pipelines', 'decisions'] as const).find((v) => v === view) ?? null;
   const pickRow = (id: CompanyRow) => {
     if (id === 'pipelines') setHandoffSpace(null);
     return id === 'analytics' ? openAdmin() : showView(id);
@@ -727,6 +731,7 @@ export default function App() {
             : view === 'calendar' ? <CalendarApp onOpen={openPage} onPipelineItem={openPipelineItem} />
             : view === 'library' ? <LibraryView onOpen={openPage} />
             : view === 'workflows' ? <WorkflowsView />
+            : view === 'decisions' ? <DecisionsView openDecision={decisionShown} onOpened={() => setDecisionShown(null)} />
             : view === 'pipelines' ? <PipelinesView spaceFilter={handoffSpace} onClearFilter={() => setHandoffSpace(null)} openItem={pipelineItem} onOpened={() => setPipelineItem(null)} />
             : view === 'activity' ? <InboxView onOpen={openPage} />
             : view === 'saved' ? <SavedView />

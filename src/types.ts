@@ -1,5 +1,6 @@
 import type { Permission, RoleDef } from './roles.ts';
 import type { PipelineEvent, PipelineNewsKind, PipelineState } from './pipelines.ts';
+import type { Decision, DecisionEvent } from './decisions.ts';
 export interface UserStatus {
   emoji: string;
   text: string;
@@ -82,6 +83,8 @@ export interface Message {
   system?: boolean;
   // A Relay Bot update about a pipeline item: the message offers to open it.
   pipelineItem?: string;
+  // A Relay Bot update about a decision: the message offers to open it.
+  decision?: string;
 }
 
 export interface Workflow {
@@ -298,6 +301,8 @@ export interface Snapshot {
   myPermissions: Permission[];
   // Pipelines this person can see (src/pipelines.ts), with how many handoffs wait for their teams.
   pipelines: PipelineState;
+  // Decisions in conversations this person can see (src/decisions.ts).
+  decisions: Decision[];
 }
 
 export type PersonState = 'connected' | 'outgoing' | 'incoming' | 'none';
@@ -671,6 +676,7 @@ export type PageMeta = Omit<Page, 'access'>;
 
 export type ClientEvent =
   | PipelineEvent
+  | DecisionEvent
   // `tab` names this page load. Changes it sends carry a number (see src/outbox.ts) and are confirmed with `ack`.
   | { t: 'auth'; token: string; invite?: string; workspace?: string; tab?: string }
   // The sign-in was renewed: the connection stays as it is and may live on.
@@ -864,6 +870,7 @@ export type ServerEvent =
   | { t: 'connectionNews'; kind: 'request' | 'accepted'; person: PersonHit }
   | { t: 'roles'; roles: RoleDef[]; myPermissions: Permission[] }
   | ({ t: 'pipelines' } & PipelineState)
+  | { t: 'decisions'; decisions: Decision[] }
   | { t: 'pipelineNews'; kind: PipelineNewsKind; itemId: string; title: string; stage: string }
   | { t: 'error'; message: string; code?: 'auth-required' | 'invite-required' | 'no-workspace' | 'removed' | 'left' | 'domain' | 'unverified' | 'owner-pending' };
 

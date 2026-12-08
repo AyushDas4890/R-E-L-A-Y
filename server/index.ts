@@ -59,6 +59,8 @@ import { decideSignup, normalizeDomains, type SignupVerdict } from './signup.ts'
 import { cleanUpload, createFiles } from './files.ts';
 import { createPipelines } from './pipelineRuntime.ts';
 import { cleanItems, cleanPipelines, type Pipeline, type WorkItem } from '../src/pipelines.ts';
+import { cleanDecisions, type Decision } from '../src/decisions.ts';
+import { createDecisions } from './decisionRuntime.ts';
 import { firstUrl, openOutside, unfurl } from './unfurl.ts';
 import { createLinks } from './links.ts';
 import { servePicture } from './pictures.ts';
@@ -131,6 +133,8 @@ interface DB {
   // Pipelines and the work moving through them (docs/specs/2026-12-pipelines.md). Filled by normalize().
   pipelines: Pipeline[];
   workItems: WorkItem[];
+  // What conversations agreed on, with owners and due dates (src/decisions.ts). Filled by normalize().
+  decisions: Decision[];
   // closedAt: when Relay HQ stopped letting anyone in (docs/specs/2026-12-teams-connections-roles.md, section 1).
   meta: { name: string; color: string; createdAt: number; createdBy?: string; closedAt?: number };
 }
@@ -208,6 +212,7 @@ function seed(name = 'Relay HQ', createdBy?: string, inviteOnly = false): DB {
     roles: cleanRoles(undefined),
     pipelines: [],
     workItems: [],
+    decisions: [],
     meta: { name, color: WORKSPACE_COLORS[Math.floor(Math.random() * WORKSPACE_COLORS.length)], createdAt: now, createdBy },
   };
   db.messages.push({
@@ -274,6 +279,7 @@ function normalize(stored: Partial<DB> & Pick<DB, 'users' | 'channels' | 'messag
     roles: cleanRoles(stored.roles),
     pipelines: cleanPipelines(stored.pipelines),
     workItems: [],
+    decisions: cleanDecisions(stored.decisions),
   };
   db.workItems = cleanItems(stored.workItems, db.pipelines);
   // A workspace that still has the old default welcome gets the named one; edited welcomes stay as written.
@@ -423,6 +429,39 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       const ch = Object.hasOwn(db.channels, channelId) ? db.channels[channelId] : undefined;
       return !!ch && ch.kind !== 'dm' && canSee(ch, userId);
     },
+  });
+
+  const decisions = createDecisions({
+    db,
+    canSeeChannel: (channelId, userId) => {
+      const ch = Object.hasOwn(db.channels, channelId) ? db.channels[channelId] : undefined;
+      return !!ch && canSee(ch, userId);
+    },
+    mayPost: (channelId, userId) => {
+      const ch = Object.hasOwn(db.channels, channelId) ? db.channels[channelId] : undefined;
+      return !!ch && canSee(ch, userId) && mayPost(ch, userId);
+    },
+    messageFor: (messageId, userId) => {
+      const m = db.messages.find((x) => x.id === messageId);
+      const ch = m && Object.hasOwn(db.channels, m.channelId) ? db.channels[m.channelId] : undefined;
+      return m && ch && canSee(ch, userId) ? { channelId: ch.id, text: m.text, threadId: m.threadId ?? m.id } : null;
+    },
+    itemFor: (itemId, userId) => {
+      const item = pipelines.stateFor(userId).items.find((i) => i.id === itemId);
+      return item ? { title: item.title, done: item.state === 'done' } : null;
+    },
+    isAdmin: (userId) => isAdmin(db.users[userId]),
+    online: () => onlineIds(),
+    sendToUser: (userId, ev) => sendToUser(userId, ev),
+    post: (channelId, text, decisionId, threadId) => {
+      const ch = Object.hasOwn(db.channels, channelId) ? db.channels[channelId] : undefined;
+      if (ch) postMessage(ch.id, BOT_ID, text, { decision: decisionId, ...(threadId ? { threadId } : {}) });
+    },
+    dm: (userId, text, decisionId) => {
+      if (!db.users[userId] || db.users[userId].inactive) return;
+      postMessage(openDM(userId, BOT_ID).id, BOT_ID, text, { decision: decisionId });
+    },
+    persist: () => persist(),
   });
 
   function canSee(ch: Channel, userId: string): boolean {
@@ -582,6 +621,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       roles: db.roles,
       myPermissions: [...permissionsOf(db.users[userId], db.roles)],
       pipelines: pipelines.stateFor(userId),
+      decisions: decisions.stateFor(userId),
     };
   }
 
@@ -946,6 +986,13 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     if (ev.t === 'pipeline') {
       const problem = await pipelines.handle(userId, ev);
       if (problem) send(ws, { t: 'error', message: problem });
+      // A decision tracked by an item that just finished is done too.
+      else if (decisions.syncItems((id) => db.workItems.some((i) => i.id === id && i.state === 'done'), userId)) persist();
+      return;
+    }
+    if (ev.t === 'decision') {
+      const problem = decisions.handle(userId, ev);
+      if (problem) send(ws, { t: 'error', message: problem });
       return;
     }
 
@@ -1153,6 +1200,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         if (!ch || ch.kind !== 'public' || !canSee(ch, userId)) return;
         if (!ensureMember(ch, userId)) return;
         broadcastChannel(ch, { t: 'channel', channel: ch });
+        decisions.pushAll();
         postMessage(ch.id, BOT_ID, `<@${userId}> joined the channel.`, { system: true });
         runJoinWorkflows(ch.id, userId);
         persist();
@@ -1863,7 +1911,8 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     // Both run every time: `||` would skip escalating whenever a reminder went out.
     const reminded = pipelines.remindDue(today);
     const escalated = pipelines.escalate(today);
-    if (reminded || escalated) persist();
+    const decided = decisions.remindDue(today);
+    if (reminded || escalated || decided) persist();
   };
   timers.push(setTimeout(remindPipelines, 30_000), setInterval(remindPipelines, 10 * 60_000));
 

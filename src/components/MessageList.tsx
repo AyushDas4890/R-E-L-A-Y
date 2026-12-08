@@ -13,6 +13,7 @@ import { confirmDialog, promptDialog } from '../dialogs.ts';
 import { canStillEdit, editClosesAt, editedTitle } from '../editWindow.ts';
 import { actorFromSnapshot } from '../pipelineView.ts';
 import { AddToPipeline } from './AddToPipeline.tsx';
+import { RecordDecision } from './DecisionsView.tsx';
 
 // Re-renders once when the editing window of the viewer's own message closes, so Edit disappears on time.
 function useEditWindow(m: Message, mine: boolean): boolean {
@@ -31,11 +32,12 @@ function useEditWindow(m: Message, mine: boolean): boolean {
 const fullTime = (ts: number) => new Date(ts).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 export function MessageRow({ m, compact, inThread }: { m: Message; compact: boolean; inThread?: boolean }) {
-  const { snap, send, openThread, openPipelineItem } = useRelayCtx();
+  const { snap, send, openThread, openPipelineItem, openDecision } = useRelayCtx();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(m.text);
   const [picker, setPicker] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [deciding, setDeciding] = useState(false);
   const user = snap.users[m.userId];
   const mine = m.userId === snap.me;
   const canModerate = isAdmin(snap.users[snap.me]);
@@ -121,6 +123,11 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
             <button className="ghost-btn" onClick={() => openPipelineItem(m.pipelineItem!)}><Icon n="route" /> Open in Pipelines</button>
           </div>
         )}
+        {m.decision && (snap.decisions ?? []).some((d) => d.id === m.decision) && (
+          <div className="attach-row">
+            <button className="ghost-btn" onClick={() => openDecision(m.decision!)}><Icon n="gavel" /> Open in Decisions</button>
+          </div>
+        )}
         {Object.keys(m.reactions).length > 0 && (
           <div className="reactions">
             {Object.entries(m.reactions).map(([emoji, ids]) => (
@@ -151,6 +158,7 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
         <button title={m.pinned ? 'Unpin' : 'Pin'} onClick={() => send({ t: 'pin', id: m.id })}><Icon n="pin" /></button>
         <button title={saved ? 'Unsave' : 'Save for later'} onClick={() => send({ t: 'save', id: m.id })}><Icon n="star" fill={saved} /></button>
         {!m.system && !m.pipelineItem && startable().length > 0 && <button title="Add to a pipeline" onClick={() => setAdding(true)}><Icon n="route" /></button>}
+        {!m.system && !m.decision && !m.pipelineItem && <button title="Record decision" onClick={() => setDeciding(true)}><Icon n="gavel" /></button>}
         {mine && editOpen && <button title="Edit" onClick={() => { setDraft(m.text); setEditing(true); }}><Icon n="pencil" /></button>}
         {(mine || canModerate) && <button title="Delete" onClick={async () => { if (await confirmDialog({ title: 'Delete message?', message: 'This removes the message for everyone. It cannot be undone.', confirmLabel: 'Delete', danger: true })) send({ t: 'delete', id: m.id }); }}><Icon n="trash" /></button>}
         {!mine && (
@@ -173,6 +181,7 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
         )}
       </div>
       {adding && <AddToPipeline message={m} pipelines={startable()} onClose={() => setAdding(false)} />}
+      {deciding && <RecordDecision message={m} onClose={() => setDeciding(false)} />}
     </div>
   );
 }
