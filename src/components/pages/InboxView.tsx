@@ -1,9 +1,15 @@
 // The inbox: what happened on pages you can open (mentions, comments, replies, shares, assignments),
 // next to the existing messages activity.
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useRelayCtx } from '../../ctx.ts';
 import type { InboxItem } from '../../types.ts';
+import { needsYou, type Need, type NeedKind } from '../../needsYou.ts';
+import { actorFromSnapshot } from '../../pipelineView.ts';
 import { ActivityView } from '../Views.tsx';
+
+const NEED_LABEL: Record<NeedKind, string> = {
+  handoff: 'Waiting on you', overdue: 'Overdue', blocked: 'Blocked', dueToday: 'Due today', ready: 'Ready', mention: 'Mention', dm: 'Message', page: 'Page',
+};
 
 const VERB: Record<InboxItem['kind'], string> = {
   mention: 'mentioned you in',
@@ -25,8 +31,23 @@ const ago = (t: number): string => {
 };
 
 export function InboxView({ onOpen }: { onOpen: (id: string) => void }) {
-  const { snap, send } = useRelayCtx();
-  const [tab, setTab] = useState<'updates' | 'messages'>('updates');
+  const { snap, send, openChannel, openThread, openPipelineItem, openDecision } = useRelayCtx();
+  const [tab, setTab] = useState<'needs' | 'updates' | 'messages'>('needs');
+  const needs = useMemo(() => needsYou({
+    me: snap.me, today: new Date().toISOString().slice(0, 10), now: Date.now(), actor: actorFromSnapshot(snap), pipelines: snap.pipelines,
+    decisions: snap.decisions ?? [], messages: snap.messages, channels: snap.channels, groups: snap.groups, lastRead: snap.prefs.lastRead, inbox: snap.inbox,
+    nameOf: (id) => snap.users[id]?.name ?? 'Someone',
+  }), [snap]);
+  const openNeed = (n: Need) => {
+    const t = n.target;
+    if (t.kind === 'item') openPipelineItem(t.id);
+    else if (t.kind === 'decision') openDecision(t.id);
+    else if (t.kind === 'page') { send({ t: 'inboxRead', id: t.inboxId }); onOpen(t.id); }
+    else {
+      openChannel(t.id);
+      if (t.threadId && snap.messages.some((m) => m.id === t.threadId)) openThread(t.threadId);
+    }
+  };
   const items = [...snap.inbox].reverse();
   const unread = items.filter((i) => !i.read).length;
   const title = (pageId: string): string => {
@@ -39,11 +60,25 @@ export function InboxView({ onOpen }: { onOpen: (id: string) => void }) {
       <header className="channel-head">
         <div className="channel-title"><h2>Inbox</h2></div>
         <nav className="channel-tabs" aria-label="Inbox">
+          <button className={tab === 'needs' ? 'on' : ''} onClick={() => setTab('needs')}>Needs you{needs.length > 0 ? ` (${needs.length})` : ''}</button>
           <button className={tab === 'updates' ? 'on' : ''} onClick={() => setTab('updates')}>Page updates{unread > 0 ? ` (${unread})` : ''}</button>
           <button className={tab === 'messages' ? 'on' : ''} onClick={() => setTab('messages')}>Messages</button>
         </nav>
       </header>
-      {tab === 'messages' ? <ActivityView embedded /> : (
+      {tab === 'needs' ? (
+        <div className="feed inbox-list needs-list">
+          {needs.length === 0 && <div className="empty-card"><p><b>Nothing needs you right now</b></p><p className="muted">Handoffs your team has to accept, your late or blocked work, decisions you own that are due, and unread mentions and messages show up here, most urgent first.</p></div>}
+          {needs.map((n) => (
+            <div key={n.key} className="inbox-item unread">
+              <button className="inbox-main" onClick={() => openNeed(n)}>
+                <span className={`need-kind need-${n.kind}`}>{NEED_LABEL[n.kind]}</span>
+                <span><b>{n.title}</b><small className="inbox-text">{n.detail}</small></span>
+                <time className="muted">{ago(n.at)}</time>
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : tab === 'messages' ? <ActivityView embedded /> : (
         <div className="feed inbox-list">
           {items.length > 0 && (
             <div className="inbox-tools">

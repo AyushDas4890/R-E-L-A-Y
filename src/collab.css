@@ -83,6 +83,12 @@
 .inbox-main:disabled { cursor: default; }
 .inbox-dot { width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: transparent; }
 .inbox-item.unread .inbox-dot { background: var(--accent); }
+/* Needs you: a label for what kind of thing it is, colored by how urgent that kind is. */
+.needs-list .inbox-main { grid-template-columns: 108px 1fr auto; }
+.need-kind { justify-self: start; margin-top: 1px; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.need-kind.need-handoff, .need-kind.need-overdue, .need-kind.need-blocked { color: var(--danger, #c62828); background: color-mix(in srgb, var(--danger, #c62828) 12%, transparent); }
+.need-kind.need-dueToday, .need-kind.need-ready { color: #b45309; background: color-mix(in srgb, #f59e0b 16%, transparent); }
+@media (max-width: 520px) { .needs-list .inbox-main { grid-template-columns: 1fr auto; } .needs-list .need-kind { grid-column: 1 / -1; } }
 .inbox-text { display: block; color: var(--muted); margin-top: 2px; }
 .share-menu .db-tabs { margin-bottom: 8px; }
 .share-add { display: flex; gap: 6px; margin-bottom: 8px; }
