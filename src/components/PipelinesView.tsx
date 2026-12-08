@@ -31,6 +31,7 @@ import { useRelayCtx } from '../ctx.ts';
 import { promptDialog } from '../dialogs.ts';
 import { checksAt, LIMITS, openDeps, progressOf, sees, stageIndex, stageOf, waitingFor, type Pipeline, type PipelineEvent, type Stage, type WorkItem } from '../pipelines.ts';
 import { actorFromSnapshot, BOARD_FILTERS, columnsOf, daysOnStage, dropOn, durationText, flowOf, handoffsForSpace, matchesText, overdue, passes, teamFromValue, teamName, teamOptions, teamValue, timelineText, type BoardFilter, type DropTarget, type StageFlow } from '../pipelineView.ts';
+import { healthOf, HEALTH_KINDS, type HealthKind } from '../workHealth.ts';
 import { Icon } from './Icon.tsx';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -63,6 +64,8 @@ export function PipelinesView({ spaceFilter, onClearFilter, openItem, onOpened }
   const [ask, setAsk] = useState<Ask | null>(null);
   const [refused, setRefused] = useState('');
   const [insights, setInsights] = useState(false);
+  // Health looks across every pipeline, so it replaces the board instead of sitting above it.
+  const [health, setHealth] = useState(false);
 
   // A card dropped on a column: the same handoff, accept and move the drawer offers, with the same questions.
   const dropped = (dragged: WorkItem, target: DropTarget) => {
@@ -91,16 +94,19 @@ export function PipelinesView({ spaceFilter, onClearFilter, openItem, onOpened }
           <Text type="supporting" as="p">Work moves from team to team. When a stage’s checklist is done, drag the card on to the next stage; that team accepts it.</Text>
         </VStack>
         <HStack gap={2} wrap="wrap">
-          {live.length > 1 && !space && <Selector label="Pipeline" isLabelHidden options={live.map((p) => ({ value: p.id, label: p.name }))} value={pipeline?.id} onChange={setPicked} />}
-          {pipeline && !space && (me.manages || me.on(pipeline.stages[0].team)) && <Button variant="primary" label="New item" icon={<Icon n="plus" />} onClick={() => void newItem()} />}
-          {pipeline && !space && <ToggleButton label="Insights" isPressed={insights} onPressedChange={setInsights} />}
-          {pipeline && !space && me.manages && <Button label="Edit pipeline" onClick={() => setSetup(pipeline)} />}
+          {live.length > 0 && !space && <ToggleButton label="Health" isPressed={health} onPressedChange={setHealth} />}
+          {live.length > 1 && !space && !health && <Selector label="Pipeline" isLabelHidden options={live.map((p) => ({ value: p.id, label: p.name }))} value={pipeline?.id} onChange={setPicked} />}
+          {pipeline && !space && !health && (me.manages || me.on(pipeline.stages[0].team)) && <Button variant="primary" label="New item" icon={<Icon n="plus" />} onClick={() => void newItem()} />}
+          {pipeline && !space && !health && <ToggleButton label="Insights" isPressed={insights} onPressedChange={setInsights} />}
+          {pipeline && !space && !health && me.manages && <Button label="Edit pipeline" onClick={() => setSetup(pipeline)} />}
           {me.manages && !space && <Button label="New pipeline" onClick={() => setSetup('new')} />}
         </HStack>
       </HStack>
 
       {space ? (
         <HandoffList title={`Handoffs waiting for ${space.name}`} rows={handoffsForSpace(state, space.id)} onOpen={setOpen} onBack={onClearFilter} />
+      ) : health && pipeline ? (
+        <HealthPanel onOpen={setOpen} />
       ) : !pipeline ? (
         <EmptyState headingLevel={2} title="No pipelines yet" description={me.manages ? 'Set one up: name the stages, like Design → Development → QA → Release, and give each to a team.' : 'Someone with “Manage pipelines” sets them up. You’ll see the ones your teams are on.'} />
       ) : (
@@ -152,6 +158,53 @@ function FlowCard({ pipeline, items }: { pipeline: Pipeline; items: WorkItem[] }
         <Table data={rows} columns={columns} idKey="key" density="compact" dividers="rows" />
       </VStack>
     </Card>
+  );
+}
+
+// Work health across every pipeline this person can see: counts per kind of trouble, per pipeline, and a list
+// of what needs someone, worst first (src/workHealth.ts).
+function HealthPanel({ onOpen }: { onOpen: (id: string) => void }) {
+  const { snap } = useRelayCtx();
+  const h = healthOf(snap.pipelines, Date.now(), today());
+  const [kind, setKind] = useState<HealthKind | 'all'>('all');
+  const rows = h.rows.filter((r) => kind === 'all' || r.kind === kind);
+  const flagged = new Set(h.rows.map((r) => r.item.id)).size;
+  const cell = (n: number) => <Text weight={n ? 'semibold' : undefined} type={n ? undefined : 'supporting'}>{n}</Text>;
+  const data = h.pipelines.map((x) => ({ ...x, key: x.pipeline.id }));
+  type Row = (typeof data)[number];
+  const columns: TableColumn<Row>[] = [
+    { key: 'pipeline', header: 'Pipeline', width: proportional(1.6, { minWidth: 120 }), renderCell: (r) => <Text weight="semibold">{r.pipeline.name}</Text> },
+    { key: 'active', header: 'Active', width: proportional(0.8, { minWidth: 64 }), renderCell: (r) => <Text>{r.active}</Text> },
+    ...HEALTH_KINDS.filter((k) => k.kind !== 'dueSoon').map((k): TableColumn<Row> => ({ key: k.kind, header: k.label, width: proportional(1, { minWidth: 80 }), renderCell: (r) => cell(r.counts[k.kind]) })),
+  ];
+  return (
+    <VStack gap={4}>
+      <Card padding={4}>
+        <VStack gap={3}>
+          <Heading level={2}>Work health</Heading>
+          <Text type="supporting" as="p">
+            {h.active} active {h.active === 1 ? 'item' : 'items'} across {h.pipelines.length} {h.pipelines.length === 1 ? 'pipeline' : 'pipelines'}.
+            {flagged ? ` ${flagged} ${flagged === 1 ? 'needs' : 'need'} attention.` : ' Nothing needs attention.'}
+          </Text>
+          <Table data={data} columns={columns} idKey="key" density="compact" dividers="rows" />
+        </VStack>
+      </Card>
+      <ScrollableArea axis="inline" label="Kinds of trouble" className="pipeline-filters">
+        <ToggleButtonGroup label="Show" size="sm" value={kind} onChange={(v) => setKind(typeof v === 'string' ? (v as HealthKind | 'all') : 'all')}>
+          <ToggleButton value="all" label={`All ${h.rows.length}`} />
+          {HEALTH_KINDS.map((k) => <ToggleButton key={k.kind} value={k.kind} label={`${k.label} ${h.counts[k.kind]}`} />)}
+        </ToggleButtonGroup>
+      </ScrollableArea>
+      {rows.length ? (
+        <List hasDividers>
+          {rows.map((r) => (
+            <ListItem key={`${r.kind}-${r.item.id}`} label={r.item.title} onClick={() => onOpen(r.item.id)}
+              description={`${r.pipeline.name} · ${r.detail}${r.item.assignee ? ` · ${snap.users[r.item.assignee]?.name ?? 'Someone'}` : ''}`}
+              endContent={<Token size="sm" color={r.kind === 'blocked' || r.kind === 'overdue' ? 'red' : r.kind === 'stuck' || r.kind === 'atRisk' ? 'orange' : 'gray'} label={HEALTH_KINDS.find((k) => k.kind === r.kind)!.label} />} />
+          ))}
+        </List>
+      ) : <EmptyState isCompact headingLevel={3} title="Nothing here" description="Blocked, late and stuck work, and work nobody owns, shows here." />}
+    </VStack>
   );
 }
 

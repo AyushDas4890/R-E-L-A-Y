@@ -1,0 +1,58 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Pipeline, WorkItem } from './pipelines.ts';
+import { healthOf } from './workHealth.ts';
+
+const DAY = 86_400_000;
+const p = (id: string, archived = false): Pipeline => ({
+  id, name: id, description: '', createdBy: 'boss', createdAt: 0, archived,
+  stages: [
+    { id: 's1', name: 'Design', team: { kind: 'group', id: 'g' }, checklist: [] },
+    { id: 's2', name: 'Build', team: { kind: 'group', id: 'g' }, checklist: [] },
+  ],
+});
+const item = (id: string, over: Partial<WorkItem> = {}): WorkItem => ({
+  id, pipelineId: 'car', title: id, notes: '', stageId: 's1', state: 'active', assignee: 'ann',
+  checks: {}, files: [], links: [], comments: [], timeline: [], createdBy: 'ann', createdAt: 0, updatedAt: 0, ...over,
+});
+
+test('health lists what is blocked, late, stuck, at risk, unowned and due soon, worst first', () => {
+  const now = 10 * DAY;
+  const today = '1970-01-11';
+  const items = [
+    item('fine'),
+    item('blocked', { blocked: { by: 'ann', reason: 'No steel', at: 8 * DAY } }),
+    item('late', { due: '1970-01-08' }),
+    item('stuck', { handoff: { from: 's1', to: 's2', by: 'ann', note: '', at: 7 * DAY } }),
+    item('fresh handoff', { handoff: { from: 's1', to: 's2', by: 'ann', note: '', at: 9.5 * DAY } }),
+    item('after blocked', { waitsOn: ['blocked'] }),
+    item('tight', { waitsOn: ['fine'], due: '1970-01-12' }),
+    item('nobody', { assignee: undefined }),
+    item('done', { state: 'done', due: '1970-01-01', assignee: undefined }),
+    item('elsewhere', { pipelineId: 'old', due: '1970-01-01' }),
+  ];
+  const h = healthOf({ pipelines: [p('car'), p('old', true)], items, waiting: 0 }, now, today);
+  assert.deepEqual(h.rows.map((r) => `${r.kind} ${r.item.id}`), [
+    'blocked blocked',
+    'overdue late',
+    'stuck stuck',
+    'atRisk after blocked',
+    'atRisk tight',
+    'unowned nobody',
+    'dueSoon tight',
+  ]);
+  assert.equal(h.rows[0].detail, 'Blocked for 2 days on Design: “No steel”');
+  assert.equal(h.rows[1].detail, '3 days overdue (due 1970-01-08)');
+  assert.equal(h.rows[2].detail, 'Waiting 3 days for Build to accept');
+  assert.equal(h.rows[3].detail, 'Waits on “blocked”, which is blocked');
+  assert.equal(h.rows[4].detail, 'Due 1970-01-12 and still waits on 1 item');
+  assert.equal(h.active, 8, 'archived pipelines and finished items don’t count');
+  assert.equal(h.pipelines.length, 1);
+  assert.deepEqual(h.counts, { blocked: 1, overdue: 1, stuck: 1, atRisk: 2, unowned: 1, dueSoon: 1 });
+});
+
+test('an item waiting on something the reader can’t see is still at risk when due soon', () => {
+  const h = healthOf({ pipelines: [p('car')], items: [item('x', { waitsOn: ['hidden'], openDeps: 1, due: '1970-01-11' })], waiting: 0 }, 10 * DAY, '1970-01-11');
+  assert.deepEqual(h.rows.map((r) => r.kind), ['atRisk', 'dueSoon']);
+  assert.equal(h.rows[1].detail, 'Due today');
+});
