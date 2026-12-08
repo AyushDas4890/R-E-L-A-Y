@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { accept, addFile, addLink, check, cleanItems, cleanPipelines, cleanStages, comment, create, edit, giveBack, handoff, LIMITS, move, progressOf, sees, setBlocked, stagesChange, waitingFor, withdraw, type Actor, type Pipeline, type TeamRef, type WorkItem } from './pipelines.ts';
+import { accept, addFile, addLink, check, cleanItems, cleanPipelines, cleanStages, comment, create, edit, escalations, giveBack, handoff, LIMITS, move, openDeps, progressOf, sees, setBlocked, setWaitsOn, stagesChange, waitingFor, withdraw, type Actor, type Pipeline, type TeamRef, type WorkItem } from './pipelines.ts';
 
 const design: TeamRef = { kind: 'group', id: 'design' };
 const dev: TeamRef = { kind: 'space', id: 'dev' };
@@ -178,4 +178,55 @@ test('stored pipelines and items are cleaned on load', () => {
   assert.deepEqual(items[0].files, []);
   assert.deepEqual(cleanPipelines(undefined), []);
   assert.deepEqual(cleanItems(undefined, ps), []);
+});
+
+test('an item can wait on others it can see; no self, no loops, hidden ones are kept', () => {
+  const p = line();
+  const mk = (id: string, title: string) => { const r = create(p, ann, { id, title }, 1); assert.ok(r.ok); return r.item; };
+  const a = mk('a', 'Spec'), b = mk('b', 'Build'), c = mk('c', 'Ship'), secret = mk('s', 'Secret');
+  const all = [a, b, c, secret];
+  const see = (i: WorkItem) => i.id !== 's';
+  refused(setWaitsOn(p, b, dan, ['a'], all, see, 2), /Design/);
+  refused(setWaitsOn(p, b, ann, ['b'], all, see, 2), /itself/);
+  refused(setWaitsOn(p, b, ann, ['s'], all, see, 2), /can’t see/);
+  refused(setWaitsOn(p, b, ann, ['gone'], all, see, 2), /no longer exists/);
+  ok(setWaitsOn(p, b, ann, ['a'], all, see, 2));
+  ok(setWaitsOn(p, c, ann, ['b'], all, see, 2));
+  refused(setWaitsOn(p, a, ann, ['c'], all, see, 3), /Ship.*each other/);
+  assert.deepEqual(openDeps(b, all).map((i) => i.id), ['a']);
+  assert.deepEqual(b.timeline.at(-1), { kind: 'waits', count: 1, at: 2, by: 'ann' });
+  // Someone who can see "Secret" adds it; someone who can't then edits the list and it stays.
+  ok(setWaitsOn(p, b, ann, ['a', 's'], all, () => true, 4));
+  ok(setWaitsOn(p, b, ann, [], all, see, 5));
+  assert.deepEqual(b.waitsOn, ['s']);
+  refused(setWaitsOn(p, b, ann, Array.from({ length: LIMITS.waitsOn + 1 }, (_, i) => `x${i}`), all, () => true, 6), /up to/);
+  // A finished item holds nothing up.
+  a.state = 'done';
+  ok(setWaitsOn(p, b, ann, ['a'], all, see, 7));
+  assert.deepEqual(openDeps(b, all).map((i) => i.id), ['s']);
+  const cleaned = cleanItems([{ ...b, waitsOn: ['s', 's', 'b', '__proto__', 7] }], [p]);
+  assert.deepEqual(cleaned[0].waitsOn, ['s']);
+});
+
+test('stuck work is escalated once per handoff, due date and block', () => {
+  const { p, item } = started();
+  const day = 86_400_000;
+  assert.deepEqual(escalations(p, item, 10 * day, '2027-01-10'), []);
+  item.due = '2027-01-09';
+  assert.deepEqual(escalations(p, item, 10 * day, '2027-01-10'), [], 'one day late is not yet escalated');
+  item.due = '2027-01-07';
+  item.handoff = { from: 'design', to: 'dev', by: 'ann', note: '', at: 7 * day };
+  item.blocked = { by: 'ann', reason: 'No steel', at: 6 * day };
+  const out = escalations(p, item, 10 * day, '2027-01-10');
+  assert.deepEqual(out.map((e) => e.key), [`handoff:${7 * day}`, 'due:2027-01-07', `blocked:${6 * day}`]);
+  assert.match(out[0].line, /Development has waited 3 days/);
+  assert.match(out[1].line, /3 days overdue/);
+  assert.match(out[2].line, /blocked for 4 days: “No steel”/);
+  item.escalated = out.map((e) => e.key);
+  assert.deepEqual(escalations(p, item, 11 * day, '2027-01-11'), []);
+  item.due = '2027-01-08';
+  assert.deepEqual(escalations(p, item, 11 * day, '2027-01-11').map((e) => e.key), ['due:2027-01-08'], 'a new due date is escalated again');
+  assert.deepEqual(escalations({ ...p, archived: true }, item, 11 * day, '2027-01-11'), []);
+  item.state = 'done';
+  assert.deepEqual(escalations(p, item, 11 * day, '2027-01-11'), []);
 });

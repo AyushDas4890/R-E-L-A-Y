@@ -313,7 +313,9 @@ export function useRelay(session: Session | null) {
         else if (ev.t === 'connectionNews') {
           toast(ev.kind === 'request' ? `${ev.person.name} (@${ev.person.handle}) wants to connect. See Connections on Home.` : `${ev.person.name} accepted your request. You can message each other now.`);
         } else if (ev.t === 'pipelineNews') {
-          toast(ev.kind === 'handoff' ? `“${ev.title}” is waiting for ${ev.stage} to accept it. See Pipelines.` : ev.kind === 'returned' ? `“${ev.title}” was returned to ${ev.stage}.` : `“${ev.title}” is finished.`);
+          toast(ev.kind === 'handoff' ? `“${ev.title}” is waiting for ${ev.stage} to accept it. See Pipelines.`
+            : ev.kind === 'returned' ? `“${ev.title}” was returned to ${ev.stage}.`
+              : ev.kind === 'ready' ? `“${ev.title}” is ready: everything it waited on is finished.` : `“${ev.title}” is finished.`);
         } else if (ev.t === 'error' && ev.code === 'no-workspace') {
           // Not in any workspace (yet): Home, where they can start a company workspace or join one.
           target.current = 'home';

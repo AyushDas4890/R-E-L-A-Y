@@ -161,10 +161,61 @@ test('a pipeline’s updates channel hears what happens, and the assignee hears 
   for (const t of [a, b, d]) t.ws.close();
 });
 
+test('an item can wait on another; when that one finishes, its team hears it is ready', async () => {
+  const a = await Tab.join('ann');
+  const d = await Tab.join('dan');
+  const b = await Tab.join('boss');
+  await a.ask({ t: 'pipeline', op: 'item', id: pipelineId, title: 'Frame' }, 200);
+  await a.ask({ t: 'pipeline', op: 'item', id: pipelineId, title: 'Paint' }, 200);
+  const find = (tab: Tab, title: string) => stateOf(tab).items.find((i) => i.title === title)!;
+  const frame = find(a, 'Frame').id;
+  const paint = find(a, 'Paint').id;
+  assert.match(errorIn(await d.ask({ t: 'pipeline', op: 'depends', id: paint, ids: [frame] }))!.message, /Design/);
+  await a.ask({ t: 'pipeline', op: 'depends', id: paint, ids: [frame] }, 200);
+  assert.deepEqual(find(d, 'Paint').waitsOn, [frame]);
+  assert.equal(find(d, 'Paint').openDeps, 1);
+  assert.match(errorIn(await a.ask({ t: 'pipeline', op: 'depends', id: frame, ids: [paint] }))!.message, /each other/);
+
+  // A pipeline Ann can't see: Boss makes Paint wait on an item there too. Ann sees only that one more is open.
+  const stages = [
+    { id: 'x1', name: 'Plan', team: { kind: 'group', id: 'dev' }, checklist: [] },
+    { id: 'x2', name: 'Do', team: { kind: 'group', id: 'dev' }, checklist: [] },
+  ];
+  await b.ask({ t: 'pipeline', op: 'create', name: 'Back office', stages }, 200);
+  const office = stateOf(b).pipelines.find((p) => p.name === 'Back office')!.id;
+  await d.ask({ t: 'pipeline', op: 'item', id: office, title: 'Steel order' }, 200);
+  const steel = find(d, 'Steel order').id;
+  assert.match(errorIn(await a.ask({ t: 'pipeline', op: 'depends', id: paint, ids: [frame, steel] }))!.message, /can’t see/);
+  await b.ask({ t: 'pipeline', op: 'depends', id: paint, ids: [frame, steel] }, 200);
+  assert.equal(find(a, 'Paint').openDeps, 2);
+  assert.equal(stateOf(a).items.some((i) => i.id === steel), false);
+  // Ann edits the list without the item she can't see: it stays.
+  await a.ask({ t: 'pipeline', op: 'depends', id: paint, ids: [frame] }, 200);
+  assert.deepEqual(find(b, 'Paint').waitsOn?.sort(), [frame, steel].sort());
+
+  // Frame goes through Design and finishes in Development; Paint still waits on the steel.
+  await a.ask({ t: 'pipeline', op: 'check', id: frame, index: 0, done: true });
+  await a.ask({ t: 'pipeline', op: 'handoff', id: frame, note: '' }, 200);
+  await d.ask({ t: 'pipeline', op: 'accept', id: frame }, 200);
+  await d.ask({ t: 'pipeline', op: 'handoff', id: frame, note: '' }, 250);
+  assert.equal(find(a, 'Paint').openDeps, 1);
+  assert.equal(find(a, 'Paint').timeline.some((t) => t.kind === 'ready'), false);
+  // The steel finishes too: now Paint is ready, and Design (Ann) hears it, without the steel's name.
+  await d.ask({ t: 'pipeline', op: 'handoff', id: steel, note: '' }, 200);
+  await d.ask({ t: 'pipeline', op: 'accept', id: steel }, 200);
+  await d.ask({ t: 'pipeline', op: 'handoff', id: steel, note: '' }, 300);
+  assert.equal(find(a, 'Paint').openDeps, 0);
+  assert.equal(find(a, 'Paint').timeline.at(-1)!.kind, 'ready');
+  const news = a.ev.filter((e) => e.t === 'pipelineNews').at(-1)!;
+  assert.deepEqual({ kind: news.kind, title: news.title, stage: news.stage }, { kind: 'ready', title: 'Paint', stage: 'Design' });
+  assert.equal(JSON.stringify(a.ev.filter((e) => e.t === 'message' && e.message.userId === 'relaybot')).includes('Steel'), false);
+  for (const t of [a, d, b]) t.ws.close();
+});
+
 test('an item made from a chat message remembers it, and the conversation hears where it went', async () => {
   const a = await Tab.join('ann');
   const s = await Tab.join('sam');
-  const said = (await a.ask({ t: 'send', channelId: 'general', text: 'The hinge squeaks' })).find((e) => e.t === 'message')!.message;
+  const said = (await a.ask({ t: 'send', channelId: 'general', text: 'The hinge squeaks' }, 250)).find((e) => e.t === 'message')!.message;
   assert.match(errorIn(await a.ask({ t: 'pipeline', op: 'item', id: pipelineId, title: 'Hinge', messageId: 'nope' }))!.message, /message is gone/);
   await a.ask({ t: 'pipeline', op: 'item', id: pipelineId, title: 'Hinge', messageId: said.id }, 300);
   const hinge = stateOf(a).items.find((i) => i.title === 'Hinge')!;
@@ -176,12 +227,12 @@ test('an item made from a chat message remembers it, and the conversation hears 
   assert.match(reply.text, /ann added this to Design$/);
   // A message in a channel you can't see can't be turned into an item.
   const secret = (await s.ask({ t: 'createChannel', name: 'secret-hinges', topic: '', kind: 'private' }, 200)).find((e) => e.t === 'channel')!.channel;
-  const hidden = (await s.ask({ t: 'send', channelId: secret.id, text: 'private' })).find((e) => e.t === 'message')!.message;
+  const hidden = (await s.ask({ t: 'send', channelId: secret.id, text: 'private' }, 250)).find((e) => e.t === 'message')!.message;
   assert.match(errorIn(await a.ask({ t: 'pipeline', op: 'item', id: pipelineId, title: 'Peek', messageId: hidden.id }))!.message, /message is gone/);
   assert.equal(stateOf(a).items.some((i) => i.title === 'Peek'), false);
   // In a channel only admins may post in, the item is made but the bot doesn't reply for them.
   const b = await Tab.join('boss');
-  const news = (await a.ask({ t: 'send', channelId: 'random', text: 'Bumper rattles' })).find((e) => e.t === 'message')!.message;
+  const news = (await a.ask({ t: 'send', channelId: 'random', text: 'Bumper rattles' }, 250)).find((e) => e.t === 'message')!.message;
   await b.ask({ t: 'channelPolicy', channelId: 'random', postingPolicy: 'admins' }, 200);
   await a.ask({ t: 'pipeline', op: 'item', id: pipelineId, title: 'Bumper', messageId: news.id }, 300);
   assert.ok(stateOf(a).items.some((i) => i.title === 'Bumper' && i.source?.messageId === news.id));
@@ -229,4 +280,36 @@ test('a due date reminds the assignee once, or the updates channel when nobody i
   db.workItems[0].due = '2026-12-10';
   rt.remindDue('2026-12-10');
   assert.equal(sent.at(-1), 'dm dan: It’s due today (2026-12-10).', 'a new due date is reminded again');
+});
+
+test('stuck work goes up once: the updates channel and the people who manage pipelines hear', async () => {
+  const { createPipelines } = await import('./pipelineRuntime.ts');
+  const stages = [
+    { id: 'a', name: 'Build', team: { kind: 'group' as const, id: 'g' }, checklist: [] },
+    { id: 'b', name: 'Ship', team: { kind: 'group' as const, id: 'g' }, checklist: [] },
+  ];
+  const day = 86_400_000;
+  const item = (id: string, over: Partial<WorkItem>): WorkItem => ({ id, pipelineId: 'p', title: id, notes: '', stageId: 'a', state: 'active', checks: {}, files: [], links: [], comments: [], timeline: [], createdBy: 'ann', createdAt: 0, updatedAt: 0, ...over });
+  const db = {
+    pipelines: [{ id: 'p', name: 'Line', description: '', stages, createdBy: 'ann', createdAt: 0, channelId: 'ops' }],
+    workItems: [
+      item('stuck', { handoff: { from: 'a', to: 'b', by: 'ann', note: '', at: 7 * day } }),
+      item('fresh', { handoff: { from: 'a', to: 'b', by: 'ann', note: '', at: 9.5 * day } }),
+      item('after', { waitsOn: ['stuck'] }),
+    ],
+    groups: [{ id: 'g', handle: 'g', name: 'Team', members: ['ann', 'dan'] }],
+    users: { ann: { id: 'ann', name: 'ann', role: 'member' }, dan: { id: 'dan', name: 'dan', role: 'member' }, boss: { id: 'boss', name: 'boss', role: 'owner' } },
+    roles: [],
+  };
+  const sent: string[] = [];
+  const rt = createPipelines({
+    db: db as never, onSpace: () => false, spacesFor: () => [], online: () => [], sendToUser: () => undefined, offload: async (f) => f, persist: () => undefined, audit: () => undefined,
+    dm: (to, text) => sent.push(`dm ${to}: ${text.split('\n')[1]}`), post: (ch, text, itemId) => sent.push(`post ${ch} ${itemId}: ${text.split('\n')[1]}`),
+    now: () => 10 * day,
+  });
+  assert.equal(rt.escalate('1970-01-11'), true);
+  const line = 'Escalated: The handoff to Ship has waited 3 days to be accepted. Another item waits on it.';
+  assert.deepEqual(sent, [`post ops stuck: ${line}`, `dm boss: ${line}`], 'the creator no longer manages pipelines, so only the owner is told');
+  assert.equal(rt.escalate('1970-01-11'), false, 'once');
+  assert.deepEqual(db.workItems[0].escalated, [`handoff:${7 * day}`]);
 });

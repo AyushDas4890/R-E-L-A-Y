@@ -5,8 +5,8 @@ import { randomUUID } from 'node:crypto';
 import type { FileAttachment, ServerEvent, User, UserGroup } from '../src/types.ts';
 import { permissionsOf, type RoleDef } from '../src/roles.ts';
 import {
-  accept, addFile, addLink, check, cleanStages, comment, create, edit, giveBack, handoff, LIMITS, move, sees, setBlocked, stageOf,
-  stagesChange, waitingFor, withdraw,
+  accept, addFile, addLink, check, cleanStages, comment, create, edit, escalations, giveBack, handoff, LIMITS, move, openDeps, sees,
+  setBlocked, setWaitsOn, stageOf, stagesChange, waitingFor, withdraw,
   type Actor, type Pipeline, type PipelineEvent, type PipelineNewsKind, type PipelineState, type Stage, type TeamRef, type TimelineEntry, type WorkItem,
 } from '../src/pipelines.ts';
 import { timelineText } from '../src/pipelineView.ts';
@@ -40,11 +40,13 @@ export interface PipelineDeps {
 // once per person, item, stage and kind a day (an item handed back and forth doesn't flood anyone), and to
 // at most this many people per handoff.
 const MAX_EMAILED_PER_HANDOFF = 25;
-const EMAILED: PipelineNewsKind[] = ['handoff', 'returned'];
+const EMAILED: PipelineNewsKind[] = ['handoff', 'returned', 'ready'];
+// Escalations go to this many of the people who manage pipelines, the pipeline's creator first.
+const MAX_ESCALATED_TO = 5;
 
 // What the updates channel hears about, and what the assignee hears about work on their item by someone else.
-const POSTED: TimelineEntry['kind'][] = ['created', 'handoff', 'accepted', 'returned', 'blocked', 'unblocked', 'finished', 'moved'];
-const TOLD_ASSIGNEE: TimelineEntry['kind'][] = ['assigned', 'handoff', 'accepted', 'returned', 'blocked', 'moved', 'finished'];
+const POSTED: TimelineEntry['kind'][] = ['created', 'handoff', 'accepted', 'returned', 'blocked', 'unblocked', 'finished', 'moved', 'ready'];
+const TOLD_ASSIGNEE: TimelineEntry['kind'][] = ['assigned', 'handoff', 'accepted', 'returned', 'blocked', 'moved', 'finished', 'ready'];
 const DAY = 86_400_000;
 
 // Relay Bot's words for an update: the item and its pipeline, then what happened, as the timeline says it.
@@ -79,7 +81,8 @@ export function createPipelines(deps: PipelineDeps) {
     const a = actorFor(userId);
     const pipelines = db.pipelines.filter((p) => sees(p, a));
     const byId = new Map(pipelines.map((p) => [p.id, p]));
-    const items = db.workItems.filter((i) => byId.has(i.pipelineId));
+    // openDeps counts what an item waits on in pipelines this person can't see too, without naming it.
+    const items = db.workItems.filter((i) => byId.has(i.pipelineId)).map((i) => (i.waitsOn?.length ? { ...i, openDeps: openDeps(i, db.workItems).length } : i));
     return { pipelines, items, waiting: items.filter((i) => waitingFor(byId.get(i.pipelineId)!, i, a)).length };
   }
 
@@ -129,10 +132,12 @@ export function createPipelines(deps: PipelineDeps) {
     if (told || !deps.email || !EMAILED.includes(kind)) return;
     const by = db.users[except]?.name ?? 'Someone';
     const note = kind === 'handoff' ? item.handoff?.note : [...item.timeline].reverse().find((e) => e.kind === 'returned')?.note;
-    const subject = kind === 'handoff' ? `“${item.title}” is waiting for ${stage.name}` : `“${item.title}” came back to ${stage.name}`;
+    const subject = kind === 'handoff' ? `“${item.title}” is waiting for ${stage.name}` : kind === 'ready' ? `“${item.title}” is ready to go ahead` : `“${item.title}” came back to ${stage.name}`;
     const what = kind === 'handoff'
       ? `${by} handed “${item.title}” to ${stage.name} in ${p.name}. Someone on the team needs to accept it.`
-      : `${by} returned “${item.title}” to ${stage.name} in ${p.name}.`;
+      : kind === 'ready'
+        ? `Everything “${item.title}” in ${p.name} waited on is finished, so ${stage.name} can go ahead with it.`
+        : `${by} returned “${item.title}” to ${stage.name} in ${p.name}.`;
     const text = note?.trim() ? `${what}\n\nTheir note: ${note.trim()}` : what;
     const team = Object.keys(db.users).filter((id) => id !== except && actorFor(id).on(stage.team)).slice(0, MAX_EMAILED_PER_HANDOFF);
     for (const userId of team) if (emailOnce(`${userId} ${item.id} ${stageId} ${kind}`)) deps.email(userId, subject, text);
@@ -152,6 +157,46 @@ export function createPipelines(deps: PipelineDeps) {
       const text = updateText(p, item, item.due === today ? `It’s due today (${item.due}).` : `It was due on ${item.due} and isn’t finished.`);
       if (item.assignee && db.users[item.assignee] && sees(p, actorFor(item.assignee))) deps.dm?.(item.assignee, text, item.id);
       else if (p.channelId) deps.post?.(p.channelId, text, item.id);
+    }
+    if (changed) pushAll();
+    return changed;
+  }
+
+  // When an item finishes, the items that waited only on it (or on it last) are ready: their stage's team, their
+  // assignee and their updates channel hear so. Nothing names the finished item, which they may not be able to see.
+  function readyDependents(done: WorkItem, actor: string): void {
+    const t = now();
+    for (const d of db.workItems) {
+      if (d.state !== 'active' || !d.waitsOn?.includes(done.id) || openDeps(d, db.workItems).length) continue;
+      const dp = db.pipelines.find((x) => x.id === d.pipelineId);
+      if (!dp || dp.archived) continue;
+      const entry: TimelineEntry = { kind: 'ready', at: t, by: actor };
+      d.timeline = [...d.timeline, entry].slice(-LIMITS.timeline);
+      d.updatedAt = t;
+      announce(dp, d, entry, actor);
+      tell(dp, d.stageId, actor, 'ready', d);
+    }
+  }
+
+  // Work stuck for days goes up: once per handoff, due date or block, Relay Bot posts in the updates channel and
+  // DMs the people who manage pipelines (the creator first). Returns whether anything changed, so the caller saves.
+  function escalate(today: string): boolean {
+    const t = now();
+    let changed = false;
+    const managers = Object.keys(db.users).filter((id) => !db.users[id].inactive && !db.users[id].bot && actorFor(id).manages);
+    for (const item of db.workItems) {
+      const p = db.pipelines.find((x) => x.id === item.pipelineId);
+      if (!p) continue;
+      const due = escalations(p, item, t, today);
+      if (!due.length) continue;
+      item.escalated = [...(item.escalated ?? []), ...due.map((e) => e.key)].slice(-20);
+      changed = true;
+      const waiting = db.workItems.filter((d) => d.state === 'active' && d.waitsOn?.includes(item.id)).length;
+      const chain = waiting ? ` ${waiting === 1 ? 'Another item waits' : `${waiting} other items wait`} on it.` : '';
+      const text = updateText(p, item, `Escalated: ${due.map((e) => e.line).join(' ')}${chain}`);
+      if (p.channelId) deps.post?.(p.channelId, text, item.id);
+      const to = [p.createdBy, ...managers.filter((id) => id !== p.createdBy)].filter((id) => managers.includes(id)).slice(0, MAX_ESCALATED_TO);
+      for (const userId of to) if (dmOnce(`${userId} ${item.id}`)) deps.dm?.(userId, text, item.id);
     }
     if (changed) pushAll();
     return changed;
@@ -240,6 +285,7 @@ export function createPipelines(deps: PipelineDeps) {
     if (!item || !p || !sees(p, a)) return 'That item no longer exists.';
     const note = typeof ev.note === 'string' ? ev.note : '';
     const lastBefore = item.timeline.at(-1);
+    const wasDone = item.state === 'done';
     let news: { stageId: string; kind: PipelineNewsKind } | null = null;
     let verdict: { ok: boolean; message?: string };
 
@@ -264,6 +310,14 @@ export function createPipelines(deps: PipelineDeps) {
       case 'block':
         verdict = setBlocked(p, item, a, typeof ev.reason === 'string' ? ev.reason : null, t);
         break;
+      case 'depends': {
+        const ids = Array.isArray(ev.ids) ? ev.ids.filter((x): x is string => typeof x === 'string') : [];
+        verdict = setWaitsOn(p, item, a, ids, db.workItems, (other) => {
+          const op = db.pipelines.find((x) => x.id === other.pipelineId);
+          return !!op && sees(op, a);
+        }, t);
+        break;
+      }
       case 'move':
         verdict = move(p, item, a, typeof ev.stageId === 'string' ? ev.stageId : '', note, t);
         if (verdict.ok) deps.audit(userId, 'item.move', `${item.title} → ${stageOf(p, item.stageId)?.name ?? ''}: ${note.trim().slice(0, 100)}`);
@@ -313,8 +367,13 @@ export function createPipelines(deps: PipelineDeps) {
     if (news) tell(p, news.stageId, userId, news.kind, item);
     const entry = item.timeline.at(-1);
     if (entry && entry !== lastBefore) announce(p, item, entry, userId);
+    if (!wasDone && item.state === 'done') {
+      readyDependents(item, userId);
+      deps.persist();
+      pushAll();
+    }
     if (ev.op === 'comment') tellAssignee(p, item, item.assignee, userId, updateText(p, item, `${nameOf(userId)} commented: “${item.comments.at(-1)?.text ?? ''}”`));
   }
 
-  return { handle, stateFor, pushAll, actorFor, remindDue };
+  return { handle, stateFor, pushAll, actorFor, remindDue, escalate };
 }

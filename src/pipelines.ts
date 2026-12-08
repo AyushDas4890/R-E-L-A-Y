@@ -33,6 +33,10 @@ export type TimelineEntry = { at: number; by: string } & (
   | { kind: 'file'; name: string; version: number }
   | { kind: 'assigned'; to?: string }
   | { kind: 'moved'; stageId: string; note: string }
+  // What it waits on changed (only how many: the other items may be in pipelines some readers can't see).
+  | { kind: 'waits'; count: number }
+  // Everything it waited on is finished; `by` finished the last of them.
+  | { kind: 'ready' }
 );
 export interface WorkItem {
   id: string;
@@ -47,6 +51,13 @@ export interface WorkItem {
   due?: string;
   // The due date someone was last reminded about, so each date is reminded once.
   remindedFor?: string;
+  // Other items (in any pipeline) that have to finish before this one can go ahead.
+  waitsOn?: string[];
+  // What has been escalated already (src/pipelines.ts `escalations`), so a restart doesn't repeat it.
+  escalated?: string[];
+  // Sent to clients only, never stored: how many items it waits on aren't finished, including ones the reader
+  // can't see.
+  openDeps?: number;
   checks: Record<string, CheckItem[]>;
   files: ItemFile[];
   links: ItemLink[];
@@ -75,7 +86,12 @@ export const LIMITS = {
   timeline: 500,
   text: 200,
   notes: 5000,
+  waitsOn: 10,
 } as const;
+
+const DAY = 86_400_000;
+// When something stuck goes up to the people who manage pipelines (src/pipelines.ts `escalations`).
+export const ESCALATE = { handoffDays: 2, overdueDays: 2, blockedDays: 3 } as const;
 
 // The person acting: which teams they're on, and what their role lets them do here.
 export interface Actor {
@@ -235,6 +251,70 @@ export function check(p: Pipeline, item: WorkItem, a: Actor, index: number, done
   return yes;
 }
 
+// The items this one waits on that aren't finished. An id that no longer exists holds nothing up.
+export function openDeps(item: WorkItem, all: readonly WorkItem[]): WorkItem[] {
+  if (!item.waitsOn?.length) return [];
+  const want = new Set(item.waitsOn);
+  return all.filter((i) => want.has(i.id) && i.state !== 'done');
+}
+
+// Whether `from` already waits, directly or through others, on `target`.
+function reaches(from: string, target: string, byId: Map<string, WorkItem>): boolean {
+  const seen = new Set<string>();
+  const stack = [from];
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (id === target) return true;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    stack.push(...(byId.get(id)?.waitsOn ?? []));
+  }
+  return false;
+}
+
+// Says which other items have to finish first. `mayLink` is whether the person can see that item.
+export function setWaitsOn(p: Pipeline, item: WorkItem, a: Actor, ids: string[], all: readonly WorkItem[], mayLink: (other: WorkItem) => boolean, now: number): Verdict {
+  const w = workable(p, item, a);
+  if (!w.ok) return w;
+  const next = [...new Set(ids.filter((x) => typeof x === 'string'))];
+  if (next.length > LIMITS.waitsOn) return no(`An item can wait on up to ${LIMITS.waitsOn} others.`);
+  const byId = new Map(all.map((i) => [i.id, i]));
+  for (const id of next) {
+    const other = byId.get(id);
+    if (id === item.id) return no('An item can’t wait on itself.');
+    if (!other || !mayLink(other)) return no('That item no longer exists, or you can’t see it.');
+    if (reaches(id, item.id, byId)) return no(`“${other.title}” already waits on this one, so they would wait on each other.`);
+  }
+  // Items it already waited on that this person can't see stay: they can't take away what they can't see.
+  const hidden = (item.waitsOn ?? []).filter((id) => { const o = byId.get(id); return o && !mayLink(o); });
+  const merged = [...new Set([...hidden, ...next])].slice(0, LIMITS.waitsOn);
+  const before = item.waitsOn ?? [];
+  if (merged.length === before.length && merged.every((id) => before.includes(id))) return yes;
+  item.waitsOn = merged.length ? merged : undefined;
+  touch(item, now, { kind: 'waits', count: merged.length, at: now, by: a.id });
+  return yes;
+}
+
+// What has been stuck long enough to escalate, each with a key so it is escalated once: a handoff nobody has
+// accepted, an item well past its due date (a UTC day), an item blocked for days.
+export function escalations(p: Pipeline, item: WorkItem, now: number, today: string): { key: string; line: string }[] {
+  if (p.archived || item.state !== 'active') return [];
+  const out: { key: string; line: string }[] = [];
+  const days = (ms: number) => Math.floor(ms / DAY);
+  if (item.handoff && now - item.handoff.at >= ESCALATE.handoffDays * DAY) {
+    const n = days(now - item.handoff.at);
+    out.push({ key: `handoff:${item.handoff.at}`, line: `The handoff to ${stageOf(p, item.handoff.to)?.name ?? 'the next stage'} has waited ${n} days to be accepted.` });
+  }
+  if (item.due && item.due < today) {
+    const late = days(Date.parse(today) - Date.parse(item.due));
+    if (late >= ESCALATE.overdueDays) out.push({ key: `due:${item.due}`, line: `It is ${late} days overdue (it was due on ${item.due}).` });
+  }
+  if (item.blocked && now - item.blocked.at >= ESCALATE.blockedDays * DAY) {
+    out.push({ key: `blocked:${item.blocked.at}`, line: `It has been blocked for ${days(now - item.blocked.at)} days: “${item.blocked.reason}”.` });
+  }
+  return out.filter((e) => !item.escalated?.includes(e.key));
+}
+
 export function cleanDue(due: unknown): string | undefined {
   return typeof due === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(due) && !Number.isNaN(Date.parse(due)) ? due : undefined;
 }
@@ -352,6 +432,12 @@ export function cleanPipelines(raw: unknown): Pipeline[] {
   }).slice(0, LIMITS.pipelines);
 }
 
+function idList(raw: unknown, max: number, self: string): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const ids = [...new Set(raw.filter((x): x is string => typeof x === 'string' && ID.test(x) && x !== self))].slice(0, max);
+  return ids.length ? ids : undefined;
+}
+
 // Items whose pipeline is gone are dropped; an item on a stage that no longer exists goes back to the first.
 export function cleanItems(raw: unknown, pipelines: Pipeline[]): WorkItem[] {
   if (!Array.isArray(raw)) return [];
@@ -366,6 +452,7 @@ export function cleanItems(raw: unknown, pipelines: Pipeline[]): WorkItem[] {
       id: i.id, pipelineId: p.id, title: str(i.title, LIMITS.text), notes: typeof i.notes === 'string' ? i.notes.slice(0, LIMITS.notes) : '',
       stageId, state: i.state === 'done' ? 'done' : 'active', blocked: i.blocked?.reason ? i.blocked : undefined, handoff,
       assignee: typeof i.assignee === 'string' ? i.assignee : undefined, due: cleanDue(i.due), remindedFor: cleanDue(i.remindedFor),
+      waitsOn: idList(i.waitsOn, LIMITS.waitsOn, i.id), escalated: Array.isArray(i.escalated) ? i.escalated.filter((k: unknown) => typeof k === 'string' && k.length <= 80).slice(-20) : undefined,
       checks: Object.fromEntries(p.stages.flatMap((s) => {
         const list = i.checks && typeof i.checks === 'object' && Object.hasOwn(i.checks, s.id) ? i.checks[s.id] : undefined;
         return Array.isArray(list) ? [[s.id, list.filter((c: CheckItem) => c && typeof c.text === 'string').map((c: CheckItem) => ({ text: c.text, done: c.done === true }))]] : [];
@@ -390,7 +477,7 @@ export function stagesChange(p: Pipeline, next: Stage[], items: WorkItem[]): Ver
 }
 
 // The one client event for pipelines and their items (docs/specs/2026-12-pipelines.md, section 4).
-export type PipelineOp = 'create' | 'update' | 'archive' | 'item' | 'itemUpdate' | 'handoff' | 'accept' | 'return' | 'withdraw' | 'block' | 'move' | 'check' | 'file' | 'link' | 'comment';
+export type PipelineOp = 'create' | 'update' | 'archive' | 'item' | 'itemUpdate' | 'handoff' | 'accept' | 'return' | 'withdraw' | 'block' | 'move' | 'check' | 'file' | 'link' | 'comment' | 'depends';
 export interface PipelineEvent {
   t: 'pipeline';
   op: PipelineOp;
@@ -417,6 +504,8 @@ export interface PipelineEvent {
   channelId?: string | null;
   // item: the chat message it is made from.
   messageId?: string;
+  // depends: the items it waits on (the whole list).
+  ids?: string[];
 }
-export type PipelineNewsKind = 'handoff' | 'returned' | 'finished';
+export type PipelineNewsKind = 'handoff' | 'returned' | 'finished' | 'ready';
 export interface PipelineState { pipelines: Pipeline[]; items: WorkItem[]; waiting: number }

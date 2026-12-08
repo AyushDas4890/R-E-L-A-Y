@@ -29,7 +29,7 @@ import { ToggleButton, ToggleButtonGroup } from '@astryxdesign/core/ToggleButton
 import { Table, proportional, type TableColumn } from '@astryxdesign/core/Table';
 import { useRelayCtx } from '../ctx.ts';
 import { promptDialog } from '../dialogs.ts';
-import { checksAt, LIMITS, progressOf, sees, stageIndex, stageOf, waitingFor, type Pipeline, type PipelineEvent, type Stage, type WorkItem } from '../pipelines.ts';
+import { checksAt, LIMITS, openDeps, progressOf, sees, stageIndex, stageOf, waitingFor, type Pipeline, type PipelineEvent, type Stage, type WorkItem } from '../pipelines.ts';
 import { actorFromSnapshot, BOARD_FILTERS, columnsOf, daysOnStage, dropOn, durationText, flowOf, handoffsForSpace, matchesText, overdue, passes, teamFromValue, teamName, teamOptions, teamValue, timelineText, type BoardFilter, type DropTarget, type StageFlow } from '../pipelineView.ts';
 import { Icon } from './Icon.tsx';
 
@@ -120,7 +120,7 @@ export function PipelinesView({ spaceFilter, onClearFilter, openItem, onOpened }
         </>
       )}
 
-      {item && itemPipeline && <ItemDrawer key={item.id} item={item} pipeline={itemPipeline} onClose={() => setOpen(null)} />}
+      {item && itemPipeline && <ItemDrawer key={item.id} item={item} pipeline={itemPipeline} onOpenItem={setOpen} onClose={() => setOpen(null)} />}
       {setup && <PipelineDialog initial={setup === 'new' ? null : setup} onClose={() => setSetup(null)} />}
       {ask && <AskDialog ask={ask} onClose={() => setAsk(null)} />}
     </VStack>
@@ -242,6 +242,7 @@ function ItemCard({ item, pipeline, onOpen, drag }: { item: WorkItem; pipeline: 
           {item.blocked && <Token size="sm" color="red" label="Blocked" />}
           {item.handoff && <Token size="sm" color="yellow" label={`Waiting for ${stageOf(pipeline, item.handoff.to)?.name}`} />}
           {overdue(item, today()) && <Token size="sm" color="orange" label="Overdue" />}
+          {item.state === 'active' && (item.openDeps ?? 0) > 0 && <Token size="sm" color="purple" label={`Waits on ${item.openDeps}`} />}
         </HStack>
         <ProgressBar label={`${Math.round(progressOf(pipeline, item) * 100)}% through ${pipeline.name}`} isLabelHidden value={progressOf(pipeline, item) * 100} variant={item.blocked ? 'error' : item.state === 'done' ? 'success' : 'accent'} />
         <HStack gap={2} hAlign="between" wrap="wrap">
@@ -255,7 +256,7 @@ function ItemCard({ item, pipeline, onOpen, drag }: { item: WorkItem; pipeline: 
   );
 }
 
-function ItemDrawer({ item, pipeline, onClose }: { item: WorkItem; pipeline: Pipeline; onClose: () => void }) {
+function ItemDrawer({ item, pipeline, onOpenItem, onClose }: { item: WorkItem; pipeline: Pipeline; onOpenItem: (id: string) => void; onClose: () => void }) {
   const { snap, send, listen, openChannel, openThread } = useRelayCtx();
   const sourceChannel = item.source && Object.hasOwn(snap.channels, item.source.channelId) ? snap.channels[item.source.channelId] : undefined;
   // The thread opens only when its first message is loaded; otherwise the conversation opens at its newest.
@@ -345,6 +346,8 @@ function ItemDrawer({ item, pipeline, onClose }: { item: WorkItem; pipeline: Pip
                 } />
             )}
 
+            <DependsOn item={item} working={working} onOpenItem={onOpenItem} onChange={(ids) => op({ op: 'depends', ids })} />
+
             {working && !item.handoff && (
               <HStack gap={2} wrap="wrap">
                 <Button variant="primary" label={next ? `Hand off to ${next.name}` : 'Finish'} isDisabled={!!item.blocked || open > 0} onClick={handOn} />
@@ -412,6 +415,55 @@ function ItemDrawer({ item, pipeline, onClose }: { item: WorkItem; pipeline: Pip
         </LayoutContent>
       </Layout>
     </Drawer>
+  );
+}
+
+// What has to finish before this item can go ahead, and what waits on it. Items in pipelines this person can't
+// see are only counted (the server sends `openDeps`); they keep waiting when the list here is changed.
+function DependsOn({ item, working, onOpenItem, onChange }: { item: WorkItem; working: boolean; onOpenItem: (id: string) => void; onChange: (ids: string[]) => void }) {
+  const { snap } = useRelayCtx();
+  const all = snap.pipelines.items;
+  const pipelineName = (i: WorkItem) => snap.pipelines.pipelines.find((p) => p.id === i.pipelineId)?.name ?? '';
+  const visible = all.filter((i) => item.waitsOn?.includes(i.id));
+  const openHere = openDeps(item, all).length;
+  const hidden = Math.max(0, (item.openDeps ?? 0) - openHere);
+  const blocking = all.filter((i) => i.state === 'active' && i.waitsOn?.includes(item.id));
+  const candidates = all.filter((i) => i.id !== item.id && i.state === 'active' && !item.waitsOn?.includes(i.id));
+  const ids = visible.map((i) => i.id);
+  if (!working && !visible.length && !hidden && !blocking.length) return null;
+  const statusOf = (i: WorkItem) => {
+    const p = snap.pipelines.pipelines.find((x) => x.id === i.pipelineId);
+    return i.state === 'done' ? 'Done' : p ? stageOf(p, i.stageId)?.name ?? '' : '';
+  };
+  return (
+    <VStack gap={2}>
+      <Heading level={3}>Waits on</Heading>
+      {item.state === 'active' && (openHere + hidden > 0
+        ? <Text type="supporting" size="sm">{openHere + hidden} {openHere + hidden === 1 ? 'item has' : 'items have'} to finish before this can go ahead. Its team hears when they do.</Text>
+        : visible.length > 0 ? <Text type="supporting" size="sm">Everything it waits on is finished.</Text> : null)}
+      {visible.length > 0 && (
+        <HStack gap={1} wrap="wrap">
+          {visible.map((i) => (
+            <Token key={i.id} size="sm" color={i.state === 'done' ? 'green' : 'purple'} label={`${i.title} · ${pipelineName(i)} · ${statusOf(i)}`}
+              onClick={() => onOpenItem(i.id)} onRemove={working ? () => onChange(ids.filter((x) => x !== i.id)) : undefined} />
+          ))}
+        </HStack>
+      )}
+      {hidden > 0 && <Text type="supporting" size="sm">{hidden} more in {hidden === 1 ? 'a pipeline' : 'pipelines'} you can’t see.</Text>}
+      {working && ids.length + hidden < LIMITS.waitsOn && candidates.length > 0 && (
+        <Selector label="Add an item it waits on" isLabelHidden placeholder="Add an item it waits on…" hasSearch hasClear value={null}
+          options={candidates.map((i) => ({ value: i.id, label: `${i.title} (${pipelineName(i)})` }))}
+          onChange={(v: string | null) => { if (v) onChange([...ids, v]); }} />
+      )}
+      {blocking.length > 0 && (
+        <VStack gap={1}>
+          <Text weight="semibold" size="sm">{blocking.length === 1 ? 'Another item waits' : `${blocking.length} items wait`} on this one</Text>
+          <HStack gap={1} wrap="wrap">
+            {blocking.map((i) => <Token key={i.id} size="sm" label={`${i.title} · ${pipelineName(i)}`} onClick={() => onOpenItem(i.id)} />)}
+          </HStack>
+        </VStack>
+      )}
+    </VStack>
   );
 }
 

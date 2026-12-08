@@ -74,6 +74,8 @@ export function timelineText(e: TimelineEntry, nameOf: (userId: string) => strin
     case 'file': return e.version > 1 ? `${who} added version ${e.version} of ${e.name}` : `${who} added ${e.name}`;
     case 'assigned': return e.to ? `${who} assigned it to ${nameOf(e.to)}` : `${who} unassigned it`;
     case 'moved': return `${who} moved it to ${stage(e.stageId)}${note(e.note)}`;
+    case 'waits': return e.count ? `${who} said it waits on ${e.count === 1 ? 'another item' : `${e.count} other items`}` : `${who} said it no longer waits on anything`;
+    case 'ready': return 'Everything it waited on is finished, so it can go ahead';
   }
 }
 
