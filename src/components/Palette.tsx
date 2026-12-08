@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { SearchHit } from '../types.ts';
+import type { Message, SearchHit } from '../types.ts';
+import { findDecisions, findFiles, findItems, messageMatches, SEARCH_LIMITS } from '../findWork.ts';
 import { useRelayCtx } from '../ctx.ts';
 import { channelLabel } from '../format.tsx';
 import { searchAnswer } from '../premium.ts';
@@ -36,7 +37,9 @@ export interface SearchPaletteProps {
 }
 
 export function SearchPalette({ onClose, onPick, onOpenPage, onCommand, onPerson, isAdmin }: SearchPaletteProps) {
-  const { snap, send, listen } = useRelayCtx();
+  const { snap, send, listen, openPipelineItem, openDecision } = useRelayCtx();
+  // Messages are searched on the server too, so older ones (not loaded in this tab) are found.
+  const [older, setOlder] = useState<{ q: string; hits: Message[] } | null>(null);
   const [q, setQ] = useState('');
   const [active, setActive] = useState(0);
   const [pages, setPages] = useState<{ q: string; hits: SearchHit[] } | null>(null);
@@ -50,6 +53,7 @@ export function SearchPalette({ onClose, onPick, onOpenPage, onCommand, onPerson
     () =>
       listen((ev) => {
         if (ev.t === 'searchResults') setPages({ q: ev.q, hits: ev.hits });
+        else if (ev.t === 'messageResults') setOlder({ q: ev.q, hits: ev.hits });
       }),
     [listen],
   );
@@ -58,6 +62,11 @@ export function SearchPalette({ onClose, onPick, onOpenPage, onCommand, onPerson
     const t = setTimeout(() => send({ t: 'search', q: needle }), 180);
     return () => clearTimeout(t);
   }, [needle, commandMode, send, onOpenPage]);
+  useEffect(() => {
+    if (commandMode || needle.length < SEARCH_LIMITS.minQuery) return;
+    const t = setTimeout(() => send({ t: 'messageSearch', q: needle }), 220);
+    return () => clearTimeout(t);
+  }, [needle, commandMode, send]);
   const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => inputRef.current?.focus(), []);
 
@@ -137,7 +146,34 @@ export function SearchPalette({ onClose, onPick, onOpenPage, onCommand, onPerson
     }
 
     if (lower) {
-      const messages = snap.messages.filter((m) => !m.system && m.text.toLowerCase().includes(lower)).slice(-8).reverse();
+      for (const d of findDecisions((snap.decisions ?? []).filter((x) => Object.hasOwn(snap.channels, x.channelId)), lower)) {
+        out.push({
+          key: `d-${d.id}`, section: 'Decisions', icon: <Icon n="gavel" />, title: d.title,
+          detail: `${d.status === 'open' ? 'Open' : d.status === 'done' ? 'Done' : 'Dropped'}${d.owner ? ` · ${snap.users[d.owner]?.name ?? 'Someone'}` : ''}${d.due ? ` · due ${d.due}` : ''}`,
+          run: () => { onClose(); openDecision(d.id); },
+        });
+      }
+      for (const i of findItems(snap.pipelines, lower)) {
+        const p = snap.pipelines.pipelines.find((x) => x.id === i.pipelineId);
+        const stage = p?.stages.find((st) => st.id === i.stageId)?.name;
+        out.push({
+          key: `wi-${i.id}`, section: 'Pipeline items', icon: <Icon n="route" />, title: i.title,
+          detail: `${p?.name ?? ''} · ${i.state === 'done' ? 'Done' : stage ?? ''}${i.blocked ? ' · Blocked' : ''}`,
+          run: () => { onClose(); openPipelineItem(i.id); },
+        });
+      }
+      const loaded = new Set(snap.messages.map((m) => m.id));
+      const fromServer = older && older.q === needle ? older.hits.filter((m) => !loaded.has(m.id) && Object.hasOwn(snap.channels, m.channelId)) : [];
+      for (const f of findFiles([...snap.messages, ...fromServer], snap.pipelines, lower)) {
+        const w = f.where;
+        out.push({
+          key: `f-${f.key}`, section: 'Files', icon: <Icon n="file" />, title: f.name,
+          detail: w.kind === 'item' ? `On “${w.title}” in Pipelines` : `In ${channelLabel(snap.channels[w.channelId], snap.users, snap.me)} · ${new Date(f.at).toLocaleDateString()}`,
+          run: w.kind === 'item' ? () => { onClose(); openPipelineItem(w.itemId); } : () => onPick(w.channelId, w.threadId ?? w.messageId),
+        });
+      }
+      const messages = [...snap.messages.filter((m) => messageMatches(m, lower)), ...fromServer.filter((m) => messageMatches(m, lower))]
+        .sort((a, b) => b.ts - a.ts).slice(0, 8);
       for (const m of messages) {
         out.push({
           key: `m-${m.id}`, section: 'Messages', icon: <Icon n="message" />,
@@ -156,7 +192,7 @@ export function SearchPalette({ onClose, onPick, onOpenPage, onCommand, onPerson
       });
     }
     return out;
-  }, [q, needle, commandMode, snap, pages, recent, isAdmin, onClose, onPick, onOpenPage, onCommand, onPerson]);
+  }, [q, needle, commandMode, snap, pages, older, recent, isAdmin, onClose, onPick, onOpenPage, onCommand, onPerson, openDecision, openPipelineItem]);
 
   // A new query starts at the top; a shrinking list never leaves the highlight past the end.
   useEffect(() => setActive(0), [q]);

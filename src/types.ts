@@ -771,6 +771,7 @@ export type ClientEvent =
   | { t: 'pagePublish'; id: string; on: boolean; duplicate?: boolean }
   | { t: 'teamspace'; op: 'create' | 'update' | 'delete' | 'join' | 'leave' | 'setMember' | 'removeMember'; id?: string; name?: string; icon?: string; description?: string; kind?: Teamspace['kind']; userId?: string; role?: 'owner' | 'member'; roles?: string[] }
   | { t: 'search'; q: string }
+  | { t: 'messageSearch'; q: string }
   | { t: 'inboxRead'; id: string }
   | { t: 'inboxArchive'; id: string }
   | { t: 'calendarFeed' }
@@ -859,6 +860,7 @@ export type ServerEvent =
   | { t: 'teamspaces'; list: Teamspace[] }
   | { t: 'inbox'; items: InboxItem[] }
   | { t: 'searchResults'; q: string; hits: SearchHit[] }
+  | { t: 'messageResults'; q: string; hits: Message[] }
   | { t: 'calendarFeed'; items: CalendarItem[]; dbs: CalendarDb[] }
   // A database with dates changed: an open calendar asks for its feed again.
   | { t: 'calendarChanged'; dbId: string }

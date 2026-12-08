@@ -60,6 +60,7 @@ import { cleanUpload, createFiles } from './files.ts';
 import { createPipelines } from './pipelineRuntime.ts';
 import { cleanItems, cleanPipelines, type Pipeline, type WorkItem } from '../src/pipelines.ts';
 import { cleanDecisions, type Decision } from '../src/decisions.ts';
+import { messageMatches, SEARCH_LIMITS } from '../src/findWork.ts';
 import { createDecisions } from './decisionRuntime.ts';
 import { firstUrl, openOutside, unfurl } from './unfurl.ts';
 import { createLinks } from './links.ts';
@@ -1660,6 +1661,25 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         for (const uid of onlineIds()) resendInit(uid);
         broadcastAdmin();
         persist();
+        return;
+      }
+      case 'messageSearch': {
+        // Every message this person can see, not just the newest page each channel sends: text and file names.
+        if (typeof ev.q !== 'string') return;
+        const q = ev.q.trim().slice(0, SEARCH_LIMITS.maxQuery);
+        if (q.length < SEARCH_LIMITS.minQuery) return;
+        const lower = q.toLowerCase();
+        const hits: Message[] = [];
+        const seen = new Map<string, boolean>();
+        for (let i = db.messages.length - 1; i >= 0 && hits.length < SEARCH_LIMITS.messages; i -= 1) {
+          const m = db.messages[i];
+          if (!seen.has(m.channelId)) {
+            const ch = Object.hasOwn(db.channels, m.channelId) ? db.channels[m.channelId] : undefined;
+            seen.set(m.channelId, !!ch && canSee(ch, userId));
+          }
+          if (seen.get(m.channelId) && messageMatches(m, lower)) hits.push(m);
+        }
+        send(ws, { t: 'messageResults', q: ev.q, hits });
         return;
       }
       case 'history': {

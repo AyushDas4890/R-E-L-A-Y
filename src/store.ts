@@ -149,7 +149,7 @@ function reduce(state: State, action: Action): State {
 
 // Events about the page that is open (its text, its settings, who else is in it). They belong to the
 // editor's own copy of the page, so they go to listeners; the tree and favorites go through the reducer.
-const PAGE_DOC_EVENTS = new Set<string>(['pageBody', 'pageMeta', 'blockOps', 'blockConflict', 'pagePresence', 'pageRevoked', 'pageCreated', 'dbData', 'dbDelta', 'comments', 'suggestions', 'pageAccess', 'pageHistory', 'searchResults', 'calendarFeed', 'calendarChanged', 'pageUploaded', 'linkPreview']);
+const PAGE_DOC_EVENTS = new Set<string>(['pageBody', 'pageMeta', 'blockOps', 'blockConflict', 'pagePresence', 'pageRevoked', 'pageCreated', 'dbData', 'dbDelta', 'comments', 'suggestions', 'pageAccess', 'pageHistory', 'searchResults', 'messageResults', 'calendarFeed', 'calendarChanged', 'pageUploaded', 'linkPreview']);
 
 // A tab that somebody is looking at all the time gets a fresh copy of the workspace after this long at the latest.
 const FRESH_COPY_MS = 4 * 60 * 60_000;
