@@ -32,6 +32,7 @@ import { promptDialog } from '../dialogs.ts';
 import { checksAt, LIMITS, openDeps, progressOf, sees, stageIndex, stageOf, waitingFor, type Pipeline, type PipelineEvent, type Stage, type WorkItem } from '../pipelines.ts';
 import { actorFromSnapshot, BOARD_FILTERS, columnsOf, daysOnStage, dropOn, durationText, flowOf, handoffsForSpace, matchesText, overdue, passes, teamFromValue, teamName, teamOptions, teamValue, timelineText, type BoardFilter, type DropTarget, type StageFlow } from '../pipelineView.ts';
 import { healthOf, HEALTH_KINDS, type HealthKind } from '../workHealth.ts';
+import { draftFrom, PIPELINE_TEMPLATES } from '../pipelineTemplates.ts';
 import { Icon } from './Icon.tsx';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -53,6 +54,13 @@ export function PipelinesView({ spaceFilter, onClearFilter, openItem, onOpened }
   const [open, setOpen] = useState<string | null>(openItem ?? null);
   useEffect(() => { if (openItem) onOpened?.(); }, [openItem, onOpened]);
   const [setup, setSetup] = useState<Pipeline | 'new' | null>(null);
+  // After "Create pipeline", show the new one when it arrives: the one id that wasn't there before.
+  const [knownIds, setKnownIds] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (!knownIds) return;
+    const fresh = live.find((p) => !knownIds.includes(p.id));
+    if (fresh) { setPicked(fresh.id); setKnownIds(null); }
+  }, [live, knownIds]);
   const item = state.items.find((i) => i.id === open);
   const itemPipeline = item && state.pipelines.find((p) => p.id === item.pipelineId);
   const space = spaceFilter ? snap.teamspaces.find((t) => t.id === spaceFilter) : undefined;
@@ -127,7 +135,7 @@ export function PipelinesView({ spaceFilter, onClearFilter, openItem, onOpened }
       )}
 
       {item && itemPipeline && <ItemDrawer key={item.id} item={item} pipeline={itemPipeline} onOpenItem={setOpen} onClose={() => setOpen(null)} />}
-      {setup && <PipelineDialog initial={setup === 'new' ? null : setup} onClose={() => setSetup(null)} />}
+      {setup && <PipelineDialog initial={setup === 'new' ? null : setup} onCreate={() => setKnownIds(state.pipelines.map((p) => p.id))} onClose={() => setSetup(null)} />}
       {ask && <AskDialog ask={ask} onClose={() => setAsk(null)} />}
     </VStack>
   );
@@ -557,22 +565,32 @@ function AskDialog({ ask, onClose }: { ask: Ask; onClose: () => void }) {
   );
 }
 
-const STARTER = ['Design', 'Development', 'QA', 'Release'];
 type Draft = { id: string; name: string; team: string; checklist: string };
 
-function PipelineDialog({ initial, onClose }: { initial: Pipeline | null; onClose: () => void }) {
+function PipelineDialog({ initial, onCreate, onClose }: { initial: Pipeline | null; onCreate?: () => void; onClose: () => void }) {
   const { snap, send } = useRelayCtx();
   const options = teamOptions(snap);
-  const [name, setName] = useState(initial?.name ?? '');
+  const [name, setName] = useState(initial?.name ?? PIPELINE_TEMPLATES[0].name);
   const [channel, setChannel] = useState<string | null>(initial?.channelId ?? null);
   const channels = Object.values(snap.channels).filter((c) => c.kind !== 'dm').map((c) => ({ value: c.id, label: `#${c.name}` }));
+  // A new pipeline starts from a template, its stages given to the teams named like them; all of it can change.
+  const [template, setTemplate] = useState(PIPELINE_TEMPLATES[0].id);
+  const fromTemplate = (id: string): Draft[] => draftFrom(PIPELINE_TEMPLATES.find((t) => t.id === id) ?? PIPELINE_TEMPLATES[0], options).map((d) => ({ ...d, id: crypto.randomUUID().slice(0, 8) }));
   const [stages, setStages] = useState<Draft[]>(() => initial
     ? initial.stages.map((s) => ({ id: s.id, name: s.name, team: teamValue(s.team), checklist: s.checklist.join(', ') }))
-    : STARTER.map((n) => ({ id: crypto.randomUUID().slice(0, 8), name: n, team: options[0]?.value ?? '', checklist: '' })));
+    : fromTemplate(PIPELINE_TEMPLATES[0].id));
+  const pickTemplate = (id: string) => {
+    const before = PIPELINE_TEMPLATES.find((t) => t.id === template);
+    setTemplate(id);
+    setStages(fromTemplate(id));
+    // The name follows the template until someone types their own.
+    if (!name.trim() || name === before?.name) setName(PIPELINE_TEMPLATES.find((t) => t.id === id)?.name ?? '');
+  };
   const patch = (i: number, p: Partial<Draft>) => setStages(stages.map((s, j) => (j === i ? { ...s, ...p } : s)));
   const ready = name.trim() && stages.length >= LIMITS.stagesMin && stages.every((s) => s.name.trim() && teamFromValue(s.team));
   const save = () => {
     const out: Stage[] = stages.map((s) => ({ id: s.id, name: s.name.trim(), team: teamFromValue(s.team)!, checklist: s.checklist.split(',').map((c) => c.trim()).filter(Boolean) }));
+    if (!initial) onCreate?.();
     send(initial ? { t: 'pipeline', op: 'update', id: initial.id, name: name.trim(), stages: out, channelId: channel } : { t: 'pipeline', op: 'create', name: name.trim(), stages: out, channelId: channel });
     onClose();
   };
@@ -580,6 +598,10 @@ function PipelineDialog({ initial, onClose }: { initial: Pipeline | null; onClos
     <Dialog isOpen onOpenChange={(o) => { if (!o) onClose(); }} width={720} purpose="form" padding={6} aria-label={initial ? `Edit ${initial.name}` : 'New pipeline'}>
       <VStack gap={4}>
         <Heading level={2}>{initial ? `Edit ${initial.name}` : 'New pipeline'}</Heading>
+        {!initial && (
+          <Selector label="Start from" options={PIPELINE_TEMPLATES.map((t) => ({ value: t.id, label: t.name }))} value={template} onChange={pickTemplate}
+            description={`${PIPELINE_TEMPLATES.find((t) => t.id === template)?.description ?? ''} Stages go to the teams named like them; change anything below.`} />
+        )}
         <TextInput label="Name" placeholder="Car line" value={name} onChange={setName} />
         <Selector label="Updates channel" isOptional hasClear hasSearch placeholder="None" options={channels} value={channel} onChange={(v: string | null) => setChannel(v ?? null)}
           description="Relay Bot posts new items, handoffs, returns, blocks and finishes there. Everyone in the channel sees them." />
