@@ -1,6 +1,7 @@
 import type { Permission, RoleDef } from './roles.ts';
 import type { PipelineEvent, PipelineNewsKind, PipelineState } from './pipelines.ts';
 import type { Decision, DecisionEvent } from './decisions.ts';
+import type { BoardDoc, BoardOp } from './whiteboard.ts';
 export interface UserStatus {
   emoji: string;
   text: string;
@@ -644,8 +645,8 @@ export interface Page {
   editedAt: number;
   trashedAt?: number;
   access: { entries: PageShare[]; restricted?: boolean };
-  // A database is a page too. Its rows are kept in its body, not in the tree.
-  kind?: 'page' | 'database';
+  // A database is a page too. Its rows are kept in its body, not in the tree. So is a whiteboard (src/whiteboard.ts).
+  kind?: 'page' | 'database' | 'board';
   // Where a page was made from, e.g. `canvas:<channelId>`, so a migration is not done twice.
   source?: string;
   // Read-only public link.
@@ -667,7 +668,7 @@ export interface PageNode {
   level: PageLevel;
   // The page itself is in the trash (its children are hidden with it).
   trashed?: boolean;
-  kind?: 'page' | 'database';
+  kind?: 'page' | 'database' | 'board';
   source?: string;
   published?: boolean;
 }
@@ -742,6 +743,11 @@ export type ClientEvent =
   | { t: 'pageCreate'; parentId: string | null; shared?: boolean; teamspaceId?: string; title?: string; icon?: string; template?: string; source?: string }
   | { t: 'dbCreate'; parentId: string | null; shared?: boolean; teamspaceId?: string; title?: string; icon?: string; preset?: string; layout?: ViewLayout; source?: string; props?: Partial<Property>[]; rows?: Record<string, PropValue>[] }
   | { t: 'dbGet'; id: string }
+  | { t: 'boardCreate'; parentId: string | null; shared?: boolean; teamspaceId?: string; title?: string; icon?: string }
+  | { t: 'boardGet'; id: string }
+  | { t: 'boardClose'; id: string }
+  | { t: 'boardOps'; id: string; ops: BoardOp[] }
+  | { t: 'boardCursor'; id: string; page: string; x: number; y: number }
   | { t: 'dbClose'; id: string }
   | { t: 'dbSchema'; id: string; ops: SchemaOp[] }
   | { t: 'dbView'; id: string; op: ViewOp }
@@ -850,6 +856,9 @@ export type ServerEvent =
   | { t: 'pageRevoked'; id: string }
   | { t: 'pageFavorites'; list: string[] }
   | { t: 'dbData'; id: string; page: PageMeta; level: PageLevel; db: DbData; version: number }
+  | { t: 'boardData'; id: string; page: PageMeta; level: PageLevel; board: BoardDoc; version: number }
+  | { t: 'boardDelta'; id: string; ops: BoardOp[]; by: string; version: number }
+  | { t: 'boardCursor'; id: string; userId: string; name: string; page: string; x: number; y: number }
   | { t: 'dbDelta'; id: string; delta: DbDelta; by: string }
   | { t: 'comments'; id: string; comments: PageComment[] }
   | { t: 'suggestions'; id: string; suggestions: Suggestion[] }

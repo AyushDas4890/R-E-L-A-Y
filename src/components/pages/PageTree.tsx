@@ -16,7 +16,7 @@ const loadOpen = (): Record<string, boolean> => {
 };
 
 // What a "+" can make.
-export interface NewPageOptions { db?: string | true; template?: string }
+export interface NewPageOptions { db?: string | true; template?: string; board?: true }
 
 interface Props {
   nodes: PageNode[];
@@ -41,21 +41,25 @@ export const iconOf = (n: PageNode): ReactNode => {
   if (n.icon) {
     if (n.icon === '📄') return <Icon n="file" size={15} />;
     if (n.icon === '📁') return <Icon n="folder" size={15} />;
+    if (n.kind === 'board') return <span style={{ color: '#ec4899', display: 'inline-flex' }}><Icon n="shapes" size={15} /></span>;
     if (n.icon === '🗂️' || n.kind === 'database') return <span style={{ color: '#38bdf8', display: 'inline-flex' }}><Icon n="database" size={15} /></span>;
     if (n.icon === '🏠') return <span style={{ color: '#a855f7', display: 'inline-flex' }}><Icon n="home" size={15} /></span>;
     return <span className="custom-icon">{n.icon}</span>;
   }
   return n.kind === 'database'
     ? <span style={{ color: '#38bdf8', display: 'inline-flex' }}><Icon n="database" size={15} /></span>
-    : <Icon n="file" size={15} />;
+    : n.kind === 'board'
+      ? <span style={{ color: '#ec4899', display: 'inline-flex' }}><Icon n="shapes" size={15} /></span>
+      : <Icon n="file" size={15} />;
 };
 
-// The menu behind a "+": a page, a database, or a ready-made one.
+// The menu behind a "+": a page, a database, a whiteboard, or a ready-made one.
 function NewMenu({ anchor, onClose, onPick, withTemplates }: { anchor: HTMLElement | null; onClose: () => void; onPick: (o: NewPageOptions) => void; withTemplates: boolean }) {
   return (
     <Popover anchor={anchor} onClose={onClose} width={240} label="New">
       <button className="db-opt with-icon" onClick={() => { onClose(); onPick({}); }}><Icon n="file" /> Page</button>
       <button className="db-opt with-icon" onClick={() => { onClose(); onPick({ db: true }); }}><Icon n="database" /> Database</button>
+      <button className="db-opt with-icon" onClick={() => { onClose(); onPick({ board: true }); }}><Icon n="shapes" /> Whiteboard</button>
       <p className="db-group-label">Ready-made databases</p>
       {DB_PRESETS.map((p) => <button key={p.id} className="db-opt" onClick={() => { onClose(); onPick({ db: p.id }); }}>{p.icon} {p.name}</button>)}
       {withTemplates && <><hr style={{ border: 0, borderTop: '1px solid var(--line)' }} /><button className="db-opt with-icon" onClick={() => { onClose(); onPick({ template: '*' }); }}><Icon n="layout" /> More templates…</button></>}

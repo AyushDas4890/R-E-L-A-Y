@@ -1,6 +1,7 @@
 // Working together on pages: sharing, comments, page history, verification, publishing, teamspaces,
 // the inbox and search. Every event checks the person's level on the page first (see pages.ts).
 import { randomBytes } from 'node:crypto';
+import { boardText } from '../src/whiteboard.ts';
 import type { Block, BlockOp, Page, PageComment, PageShare, SearchHit, Teamspace, ClientEvent } from '../src/types.ts';
 import { GENERAL, applyOps, spaceRoleOk, whoMay, atLeast, cleanRich, getPage, nodeFor, plainText, subtree, type PageBody } from './pages.ts';
 import type { Core, Handler } from './pageCore.ts';
@@ -113,6 +114,7 @@ export function createCollabRuntime(core: Core): Handler {
     const body = await core.bodyOf(page.id);
     if (cached && cached.version === body.version) return cached.text;
     let text = plainText(body.blocks);
+    if (body.board) text += `\n${boardText(body.board)}`;
     if (body.db) {
       for (const r of body.db.rows) {
         if (r.trashedAt !== undefined) continue;

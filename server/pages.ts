@@ -1,5 +1,6 @@
 // Pure logic for pages: who may see what, the page tree, and block edits. No I/O, so it can be
 // unit-tested in isolation (see docs/notion/plan.md for the model and the merge rule).
+import type { BoardDoc } from '../src/whiteboard.ts';
 import type { Block, BlockOp, BlockPatch, BlockType, DbData, Page, PageComment, Suggestion, PageLevel, PageNode, Rich, Teamspace, User } from '../src/types.ts';
 
 export const MAX_PAGES = 20_000;
@@ -33,6 +34,8 @@ export interface PageBody {
   blocks: Block[];
   // Present when the page is a database: its schema, views and rows.
   db?: DbData;
+  // Present when the page is a whiteboard: its canvas pages and shapes (src/whiteboard.ts).
+  board?: BoardDoc;
   comments?: PageComment[];
   suggestions?: Suggestion[];
   // The last few snapshots of the blocks, for page history.
@@ -142,7 +145,7 @@ export function nodeFor(pages: Pages, page: Page, who: Who | undefined, spaces?:
     level,
   };
   if (page.trashedAt !== undefined) node.trashed = true;
-  if (page.kind === 'database') node.kind = 'database';
+  if (page.kind === 'database' || page.kind === 'board') node.kind = page.kind;
   if (page.source) node.source = page.source;
   if (page.publish) node.published = true;
   return node;
@@ -220,7 +223,7 @@ export function spaceAllows(spaces: Spaces, id: string, who: Who): boolean {
   return Object.hasOwn(space.members, who.id) || (space.kind !== 'private' && (who.role === 'owner' || who.role === 'admin'));
 }
 
-export interface NewPage { parentId: string | null; shared: boolean; teamspaceId?: string; title?: unknown; icon?: unknown; kind?: 'page' | 'database'; source?: unknown }
+export interface NewPage { parentId: string | null; shared: boolean; teamspaceId?: string; title?: unknown; icon?: unknown; kind?: 'page' | 'database' | 'board'; source?: unknown }
 
 // Builds a page, or returns a reason it can't be made. `who` must be allowed to create where asked, and only
 // `spaces` can tell that for anything inside a teamspace.
@@ -253,7 +256,7 @@ export function newPage(pages: Pages, input: NewPage, who: Who, id: string, now:
     editedBy: who.id,
     editedAt: now,
     access: { entries: [] },
-    ...(input.kind === 'database' ? { kind: 'database' as const } : {}),
+    ...(input.kind === 'database' || input.kind === 'board' ? { kind: input.kind } : {}),
     ...(typeof input.source === 'string' && /^[a-z]{1,12}:[A-Za-z0-9_-]{1,64}$/.test(input.source) ? { source: input.source } : {}),
   };
 }

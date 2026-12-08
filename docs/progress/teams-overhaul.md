@@ -608,3 +608,29 @@ to be saved by the next change; everything is now checked first. The Waits on pi
 archived pipelines. Known limits: an item that waits on one in an archived pipeline keeps waiting until someone
 removes it from the list; someone added to a private channel sees its decisions after their next reconnect or
 the next decision change.
+
+## Whiteboards (owner: "add a whiteboard like system in Relay", with a screenshot of one)
+
+- [x] A **Whiteboard** is a new page kind (the "+" menu in the sidebar, next to Page and Database), so it lives in
+      the page tree and follows page sharing, permissions, trash, duplicate and search (its text is searchable).
+      The body holds canvas pages of shapes; every change is a small op checked the same way on the server and
+      in the browser (`src/whiteboard.ts`), applied live for everyone who has the board open
+      (`server/boardRuntime.ts`), with their cursors and names shown. View access opens it read-only; a locked
+      page can't be changed.
+- [x] The canvas (`src/components/board/WhiteboardView.tsx`, `src/whiteboard.css`): title and page switcher (add,
+      rename, delete pages) on top, Share on the right; a tool bar at the bottom (select, hand, text, frame,
+      sticky note, pen, arrow, rectangle/ellipse/diamond, undo, redo) with letter shortcuts; zoom at the bottom
+      right (zoom to fit, 50/100/200%). Shapes are drawn by dragging or placed by clicking; double-click edits
+      text (on empty canvas it starts a text box). A selected shape has resize handles and dots on its sides:
+      drag a dot to another shape to join them with an arrow that follows both. The style bar over the
+      selection changes the shape, font and size, bold, italic, link, alignment, fill and line colour, dashed
+      lines, arrowheads, lock, duplicate, front/back and delete. Moving a frame carries what is inside it.
+      Pan with scroll, the hand tool, space-drag or two fingers; zoom with Ctrl/Cmd + scroll or a pinch.
+      Ctrl Z / Ctrl Shift Z, Ctrl C / Ctrl V / Ctrl D, Ctrl A, arrow keys to nudge, Delete.
+- Built without a drawing library (no new package). The canvas and its bars are drawn here rather than with
+  Astryx, which has no drawing surface. Not built: comments on shapes, images on the board, and an assistant
+  button; the screenshot's "Ask Claude" is Claude's own and isn't copied.
+- Tests: `src/whiteboard.test.ts` (6), `server/board.test.ts` (3, real server: live ops to others only, cursors,
+  private and locked boards, search, duplicate, restart). Browser run in both themes and on a phone: two boxes
+  joined by an arrow that follows a moved box, undo, fill and bold, a second person's cursor and sticky note
+  live, frames, pen strokes, pages, zoom to fit, and the board as it was after a reload.

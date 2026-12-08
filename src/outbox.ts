@@ -6,7 +6,7 @@ import type { BlockOp, ClientEvent } from './types.ts';
 export type Numbered = ClientEvent & { n?: number };
 
 // Asked again by the screens that need them, or only worth something at the moment itself.
-const FLEETING = new Set<string>(['auth', 'renew', 'typing', 'markRead', 'pagePresence', 'pageGet', 'pageClose', 'dbGet', 'dbClose', 'history', 'rtc', 'huddle', 'importPrefs', 'calendarFeed', 'search', 'unfurl', 'pageHistory', 'pageAccess', 'analytics', 'export']);
+const FLEETING = new Set<string>(['auth', 'renew', 'typing', 'markRead', 'pagePresence', 'pageGet', 'pageClose', 'dbGet', 'dbClose', 'history', 'rtc', 'huddle', 'importPrefs', 'calendarFeed', 'search', 'unfurl', 'pageHistory', 'pageAccess', 'analytics', 'export', 'boardGet', 'boardClose', 'boardCursor', 'messageSearch']);
 // These belong to the person, not to the workspace that is open.
 const ANYWHERE = new Set<string>(['homeAdd', 'homeUpdate', 'homeRemove', 'homeMove', 'createWorkspace']);
 

@@ -31,6 +31,7 @@ import { DirectoryView, DmsView, HuddlesView, SavedView } from './components/Vie
 import { HomeScreen } from './components/HomeScreen.tsx';
 import { PipelinesView } from './components/PipelinesView.tsx';
 import { DecisionsView } from './components/DecisionsView.tsx';
+import { WhiteboardView } from './components/board/WhiteboardView.tsx';
 import { handoffsForSpace } from './pipelineView.ts';
 import { InviteModal, WorkspaceTile } from './components/Workspaces.tsx';
 import { canPost, isAdmin } from './premium.ts';
@@ -339,7 +340,8 @@ export default function App() {
   const createPage = (parentId: string | null, space: string | null, options: NewPageOptions = {}) => {
     openAfterCreate.current = true;
     const where = space ? { teamspaceId: space, shared: true } : {};
-    if (options.db) send({ t: 'dbCreate', parentId, ...where, title: '', ...(typeof options.db === 'string' ? { preset: options.db } : {}) });
+    if (options.board) send({ t: 'boardCreate', parentId, ...where, title: '' });
+    else if (options.db) send({ t: 'dbCreate', parentId, ...where, title: '', ...(typeof options.db === 'string' ? { preset: options.db } : {}) });
     else send({ t: 'pageCreate', parentId, ...where, ...(options.template ? { template: options.template } : {}) });
   };
   const toggleMenu = (m: Menu) => setMenu(menu === m ? null : m);
@@ -619,7 +621,7 @@ export default function App() {
           {historyNav}
           <nav className="crumbs apple-only" aria-label="Where you are">
             <span>{snap.workspace.name}</span><i aria-hidden>/</i>
-            <span>{view === 'page' ? (() => { const pn = snap.pages.find((x) => x.id === place.page); return pn ? `${pn.icon || '📄'} ${pn.title || 'Untitled'}` : 'Page'; })() : view === 'channel' ? (ch ? `${ch.kind === 'dm' ? '' : '# '}${channelLabel(ch, snap.users, snap.me)}` : '') : VIEW_LABEL[view]}</span>
+            <span>{view === 'page' ? (() => { const pn = snap.pages.find((x) => x.id === place.page); return pn ? `${pn.icon || (pn.kind === 'board' ? '🎨' : '📄')} ${pn.title || 'Untitled'}` : 'Page'; })() : view === 'channel' ? (ch ? `${ch.kind === 'dm' ? '' : '# '}${channelLabel(ch, snap.users, snap.me)}` : '') : VIEW_LABEL[view]}</span>
           </nav>
           <button className="omnibar" onClick={() => setModal('search')}>
             <span aria-hidden>⌕</span>
@@ -726,7 +728,9 @@ export default function App() {
           <Backdrop bg={appearance.background} dim={appearance.dim} />
           {!connected && <div className="banner">Reconnecting…</div>}
           {error && <div className="banner error" onClick={clearError}>{error} (click to dismiss)</div>}
-          {view === 'page' && place.page ? <PageView key={place.page} pageId={place.page} onOpen={openPage} onGone={() => go({ view: 'channel' })} />
+          {view === 'page' && place.page ? (snap.pages.find((n) => n.id === place.page)?.kind === 'board'
+            ? <WhiteboardView key={place.page} pageId={place.page} />
+            : <PageView key={place.page} pageId={place.page} onOpen={openPage} onGone={() => go({ view: 'channel' })} />)
             : view === 'home' ? <HomeView onOpen={openPage} onNew={(db) => createPage(null, null, db ? { db: true } : {})} onLibrary={() => showView('library')} onCalendar={() => showView('calendar')} />
             : view === 'calendar' ? <CalendarApp onOpen={openPage} onPipelineItem={openPipelineItem} />
             : view === 'library' ? <LibraryView onOpen={openPage} />

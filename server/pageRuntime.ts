@@ -13,6 +13,7 @@ import { table } from './guards.ts';
 import type { Core, Handler, PageDeps, Target } from './pageCore.ts';
 import { createDbRuntime, titleOfRow } from './dbRuntime.ts';
 import { createCollabRuntime, visibleSpaces } from './collabRuntime.ts';
+import { createBoardRuntime } from './boardRuntime.ts';
 import { templateFor } from '../src/templates.ts';
 import { rowById } from './databases.ts';
 
@@ -286,7 +287,7 @@ export function createPageRuntime(deps: PageDeps) {
     deps, index, now, newId, spaces, levelOf, need, target, bodyOf, touchBody, touchIndex, metaOf, sendUser, syncNodes,
     broadcastToOpen, openTabs, edited, notify, erase, denied, hooks,
   };
-  const extras: Handler[] = [createDbRuntime(core), createCollabRuntime(core)];
+  const extras: Handler[] = [createDbRuntime(core), createCollabRuntime(core), createBoardRuntime(core)];
 
   // ---- Events ----
   async function handle(ws: WebSocket, userId: string, ev: ClientEvent): Promise<boolean> {
@@ -441,6 +442,7 @@ export function createPageRuntime(deps: PageDeps) {
           index.pages[copy.id] = copy;
           const body = await bodyOf(id);
           const next: PageBody = { id: copy.id, version: 1, blocks: cloneBlocks(body.blocks, newId) };
+          if (body.board) next.board = structuredClone(body.board);
           if (body.db) {
             // Rows are copied with new ids; relations to other databases are kept as they were.
             next.db = structuredClone(body.db);

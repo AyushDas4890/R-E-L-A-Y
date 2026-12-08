@@ -149,13 +149,13 @@ function reduce(state: State, action: Action): State {
 
 // Events about the page that is open (its text, its settings, who else is in it). They belong to the
 // editor's own copy of the page, so they go to listeners; the tree and favorites go through the reducer.
-const PAGE_DOC_EVENTS = new Set<string>(['pageBody', 'pageMeta', 'blockOps', 'blockConflict', 'pagePresence', 'pageRevoked', 'pageCreated', 'dbData', 'dbDelta', 'comments', 'suggestions', 'pageAccess', 'pageHistory', 'searchResults', 'messageResults', 'calendarFeed', 'calendarChanged', 'pageUploaded', 'linkPreview']);
+const PAGE_DOC_EVENTS = new Set<string>(['pageBody', 'pageMeta', 'blockOps', 'blockConflict', 'pagePresence', 'pageRevoked', 'pageCreated', 'dbData', 'dbDelta', 'comments', 'suggestions', 'pageAccess', 'pageHistory', 'searchResults', 'messageResults', 'boardData', 'boardDelta', 'boardCursor', 'calendarFeed', 'calendarChanged', 'pageUploaded', 'linkPreview']);
 
 // A tab that somebody is looking at all the time gets a fresh copy of the workspace after this long at the latest.
 const FRESH_COPY_MS = 4 * 60 * 60_000;
 
 // Sent on their own by the page or repeated anyway, so losing one while offline needs no message.
-const QUIET = new Set<string>(['typing', 'markRead', 'pagePresence', 'pageGet', 'pageClose', 'dbGet', 'dbClose', 'history', 'rtc', 'huddle', 'importPrefs', 'calendarFeed', 'search', 'blockOps']);
+const QUIET = new Set<string>(['typing', 'markRead', 'pagePresence', 'pageGet', 'pageClose', 'dbGet', 'dbClose', 'history', 'rtc', 'huddle', 'importPrefs', 'calendarFeed', 'search', 'blockOps', 'boardGet', 'boardClose', 'boardCursor', 'messageSearch']);
 
 function downloadJson(data: unknown): void {
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
