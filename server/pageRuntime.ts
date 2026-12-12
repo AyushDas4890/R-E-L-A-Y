@@ -643,6 +643,21 @@ export function createPageRuntime(deps: PageDeps) {
         for (const [key, tabs] of open) if (!seen.has(key.split('.')[0]) && tabs.delete(ws)) deps.send(ws, { t: 'pageRevoked', id: key });
       }
     },
+    // Every page body and every database row's own body, for the admin's export (server/exportData.ts). Rows with
+    // no content of their own are left out. Loads through the cache, so unsaved edits are included.
+    exportBodies: async (): Promise<Record<string, PageBody>> => {
+      const out: Record<string, PageBody> = {};
+      for (const id of Object.keys(index.pages)) {
+        const body = await bodyOf(id).catch(() => null);
+        if (!body) continue;
+        out[id] = body;
+        for (const row of body.db?.rows ?? []) {
+          const rb = await bodyOf(`${id}.${row.id}`).catch(() => null);
+          if (rb?.blocks.length) out[`${id}.${row.id}`] = rb;
+        }
+      }
+      return out;
+    },
     // Whether a link still works. Cheap: it reads the index only.
     isPublished: (token: string): boolean => !!publishedPage(token),
     // For a signed-out reader of a published page.

@@ -75,6 +75,7 @@ import { handleProblem, normalizeHandle, suggestHandle } from './handles.ts';
 import { factsFor, onboardingSteps } from './onboarding.ts';
 import { cleanPrefs, mergeImport, visiblePrefs, withDnd, withEmail, withLevel, withRead } from './prefs.ts';
 import { createPageRuntime } from './pageRuntime.ts';
+import { buildExport } from './exportData.ts';
 import { NOT_FOUND_HTML, publishHeaders, renderPublished } from './publish.ts';
 import { createPageStore, type PagesIndex, type PageStore } from './pageStore.ts';
 import { isTrashed } from './pages.ts';
@@ -1742,8 +1743,8 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       case 'export': {
         if (!allowed(userId, 'manageWorkspace')) return;
         audit(userId, 'data.export', 'Full workspace export');
-        const { users, channels, messages, canvases, lists, groups, preserved } = db;
-        send(ws, { t: 'export', data: { exportedAt: new Date().toISOString(), users, channels, messages, canvases, lists, groups, preserved } });
+        // Chat, plus pages, databases, whiteboards, pipelines and decisions (server/exportData.ts).
+        void pages.exportBodies().then((bodies) => send(ws, { t: 'export', data: buildExport(db, outside.pageIndex, bodies, new Date()) }));
         return;
       }
     }

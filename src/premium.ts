@@ -279,7 +279,7 @@ export const WORKFLOW_TEMPLATES: Omit<Workflow, 'id'>[] = [
     name: 'Celebrate wins',
     enabled: true,
     trigger: { type: 'keyword', keyword: '!win', channelId: 'any' },
-    reply: 'Nice work. Logged to the wins board.',
+    reply: 'Nice work! Tell us what you shipped in this thread so the team can cheer.',
   },
 ];
 
