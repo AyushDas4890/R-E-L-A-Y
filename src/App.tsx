@@ -31,6 +31,7 @@ import { DirectoryView, DmsView, HuddlesView, SavedView } from './components/Vie
 import { HomeScreen } from './components/HomeScreen.tsx';
 import { PipelinesView } from './components/PipelinesView.tsx';
 import { DecisionsView } from './components/DecisionsView.tsx';
+import { MyTasksView } from './components/MyTasksView.tsx';
 import { WhiteboardView } from './components/board/WhiteboardView.tsx';
 import { handoffsForSpace } from './pipelineView.ts';
 import { InviteModal, WorkspaceTile } from './components/Workspaces.tsx';
@@ -60,7 +61,7 @@ import { useMediaQuery } from '@astryxdesign/core/hooks';
 
 type Modal = null | 'spaces' | 'search' | 'new' | 'profile' | 'plan' | 'scheduled' | 'admin' | 'invite' | 'shortcuts' | { schedule: string; done: () => void };
 type Panel = null | { kind: 'thread'; id: string } | { kind: 'canvas' } | { kind: 'list' } | { kind: 'details' };
-type View = 'channel' | 'activity' | 'dms' | 'saved' | 'directory' | 'huddles' | 'page' | 'home' | 'calendar' | 'library' | 'workflows' | 'pipelines' | 'decisions';
+type View = 'channel' | 'activity' | 'dms' | 'saved' | 'directory' | 'huddles' | 'page' | 'home' | 'calendar' | 'library' | 'workflows' | 'pipelines' | 'decisions' | 'tasks';
 type Menu = null | 'workspace' | 'switcher' | 'dnd' | 'bell' | 'addTab' | 'addChannel';
 interface Place { view: View; channel: string; page?: string }
 
@@ -73,7 +74,7 @@ try { keepWorkspaceLink({ href: window.location.href, storage: sessionStorage, r
 // Back would drop the visitor mid-page, on a section they didn't ask for.
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 const LEVEL_LABEL: Record<ChannelLevel, string> = { all: 'All new posts', mentions: 'Just mentions', mute: 'Mute' };
-const VIEW_LABEL: Record<Exclude<View, 'channel' | 'page'>, string> = { activity: 'Inbox', dms: 'Direct messages', saved: 'Later', directory: 'People', huddles: 'Huddles', home: 'Home', calendar: 'Calendar', library: 'Templates', workflows: 'Workflows', pipelines: 'Pipelines', decisions: 'Decisions' };
+const VIEW_LABEL: Record<Exclude<View, 'channel' | 'page'>, string> = { activity: 'Inbox', dms: 'Direct messages', saved: 'Later', directory: 'People', huddles: 'Huddles', home: 'Home', calendar: 'Calendar', library: 'Templates', workflows: 'Workflows', pipelines: 'Pipelines', decisions: 'Decisions', tasks: 'My tasks' };
 const remember = (key: string, value: string) => {
   try { localStorage.setItem(key, value); } catch { /* storage blocked: the setting just won't persist */ }
 };
@@ -532,7 +533,7 @@ export default function App() {
     handoffs: snap.pipelines.waiting,
     decisionsDue: (snap.decisions ?? []).filter((d) => d.status === 'open' && d.owner === snap.me && !!d.due && d.due <= new Date().toISOString().slice(0, 10)).length,
   });
-  const activeRow: CompanyRow | null = (['home', 'activity', 'dms', 'directory', 'huddles', 'saved', 'calendar', 'workflows', 'pipelines', 'decisions'] as const).find((v) => v === view) ?? null;
+  const activeRow: CompanyRow | null = (['home', 'tasks', 'activity', 'dms', 'directory', 'huddles', 'saved', 'calendar', 'workflows', 'pipelines', 'decisions'] as const).find((v) => v === view) ?? null;
   const pickRow = (id: CompanyRow) => {
     if (id === 'pipelines') setHandoffSpace(null);
     return id === 'analytics' ? openAdmin() : showView(id);
@@ -735,6 +736,7 @@ export default function App() {
             : view === 'calendar' ? <CalendarApp onOpen={openPage} onPipelineItem={openPipelineItem} />
             : view === 'library' ? <LibraryView onOpen={openPage} />
             : view === 'workflows' ? <WorkflowsView />
+            : view === 'tasks' ? <MyTasksView onOpenPage={openPage} />
             : view === 'decisions' ? <DecisionsView openDecision={decisionShown} onOpened={() => setDecisionShown(null)} />
             : view === 'pipelines' ? <PipelinesView spaceFilter={handoffSpace} onClearFilter={() => setHandoffSpace(null)} openItem={pipelineItem} onOpened={() => setPipelineItem(null)} />
             : view === 'activity' ? <InboxView onOpen={openPage} />

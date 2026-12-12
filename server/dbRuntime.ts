@@ -1,7 +1,7 @@
 // Database events: creating a database, its properties and views, its rows, forms, templates and
 // automations. The rules live in databases.ts; this wires them to sockets and keeps two-way relations in step.
 import type { WebSocket } from 'ws';
-import type { CalendarDb, CalendarItem, ClientEvent, DbData, DbDelta, Page, PropValue, Row, Property, SchemaOp, ViewOp } from '../src/types.ts';
+import type { CalendarDb, CalendarItem, ClientEvent, DbData, DbDelta, MyRowTask, Page, PropValue, Row, Property, SchemaOp, ViewOp } from '../src/types.ts';
 import {
   applySchemaOps, applyViewOp, automationEffects, cleanAutomation, cleanForm, cleanRepeat, cleanTemplate, emptyDb, formValues, isComputed, MAX_AUTOMATIONS,
   MAX_TEMPLATES, newRow, orderRowAfter, presetDb, relationDiff, rowById, setValues, LAYOUTS,
@@ -13,7 +13,7 @@ import { dueDay, nextRun } from '../src/recurrence.ts';
 
 const DB_EVENTS = new Set<string>([
   'dbCreate', 'dbGet', 'dbClose', 'dbSchema', 'dbView', 'rowCreate', 'rowUpdate', 'rowRemove', 'rowMove', 'dbTemplate',
-  'dbAutomation', 'dbForm', 'dbLock', 'dbSubItems', 'formSubmit', 'rowButton', 'calendarFeed',
+  'dbAutomation', 'dbForm', 'dbLock', 'dbSubItems', 'formSubmit', 'rowButton', 'calendarFeed', 'myTasks',
 ]);
 const MAX_INITIAL_ROWS = 500;
 const MAX_FEED = 2000;
@@ -606,6 +606,34 @@ export function createDbRuntime(core: Core): Handler & { runRepeats: () => Promi
           }
         }
         core.sendUser(userId, { t: 'calendarFeed', items, dbs });
+        return true;
+      }
+      case 'myTasks': {
+        // Rows of databases this person can open that name them in a person property, unless already done.
+        const rows: MyRowTask[] = [];
+        for (const page of Object.values(index.pages)) {
+          if (page.kind !== 'database' || page.trashedAt !== undefined || rows.length >= MAX_FEED) continue;
+          const node = nodeFor(index.pages, page, who, core.spaces());
+          if (!node) continue;
+          const db = (await core.bodyOf(page.id)).db;
+          const people = db?.props.filter((p) => p.type === 'person') ?? [];
+          if (!db || !people.length) continue;
+          const status = db.props.find((p) => p.type === 'status');
+          const doneOpt = status?.options?.find((o) => o.group === 'done');
+          const check = status ? undefined : db.props.find((p) => p.type === 'checkbox');
+          const date = db.props.find((p) => p.type === 'date');
+          const canEdit = atLeast(node.level, 'edit-content');
+          for (const r of db.rows) {
+            if (r.trashedAt !== undefined || !people.some((p) => Array.isArray(r.props[p.id]) && (r.props[p.id] as string[]).includes(userId))) continue;
+            if (status ? r.props[status.id] === doneOpt?.id : check ? r.props[check.id] === true : false) continue;
+            const d = date ? r.props[date.id] : undefined;
+            const due = d && typeof d === 'object' && !Array.isArray(d) ? d.start : undefined;
+            const done = !canEdit ? undefined : status && doneOpt ? { prop: status.id, value: doneOpt.id } : check ? { prop: check.id, value: true } : undefined;
+            rows.push({ dbId: page.id, dbTitle: page.title || 'Untitled', rowId: r.id, title: titleOfRow(db, r) || 'Untitled', ...(due ? { due } : {}), ...(done ? { done } : {}) });
+            if (rows.length >= MAX_FEED) break;
+          }
+        }
+        core.deps.send(ws, { t: 'myTasks', rows });
         return true;
       }
     }

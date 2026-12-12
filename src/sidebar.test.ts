@@ -6,7 +6,7 @@ const counts = { admin: false, updates: 3, directMessages: 2, liveHuddles: 1, fl
 
 test('company rows map to real views and carry their counts', () => {
   const rows = companyRows(counts);
-  assert.deepEqual(rows.map((r) => r.id), ['home', 'activity', 'dms', 'directory', 'huddles', 'calendar', 'saved', 'workflows', 'pipelines', 'decisions']);
+  assert.deepEqual(rows.map((r) => r.id), ['home', 'tasks', 'activity', 'dms', 'directory', 'huddles', 'calendar', 'saved', 'workflows', 'pipelines', 'decisions']);
   assert.equal(rows.find((r) => r.id === 'pipelines')?.badge, 5);
   assert.equal(rows.find((r) => r.id === 'decisions')?.badge, 6);
   assert.equal(rows.find((r) => r.id === 'activity')?.badge, 3);

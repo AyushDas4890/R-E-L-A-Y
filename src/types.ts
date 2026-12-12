@@ -341,6 +341,10 @@ export interface DbDelta {
   subItems?: SubItems | null;
 }
 
+// A database row assigned to someone, for their "My tasks" (src/myTasks.ts). `done` is the value that marks it
+// done (a status in the done group, or a ticked checkbox), when the database has one and they may edit it.
+export interface MyRowTask { dbId: string; dbTitle: string; rowId: string; title: string; due?: string; done?: { prop: string; value: string | boolean } }
+
 export interface CalendarItem {
   rowId: string;
   dbId: string;
@@ -785,6 +789,7 @@ export type ClientEvent =
   | { t: 'dbForm'; id: string; patch: Partial<FormConfig> }
   | { t: 'dbLock'; id: string; locked: boolean }
   | { t: 'dbSubItems'; id: string; on: boolean }
+  | { t: 'myTasks' }
   | { t: 'formSubmit'; id: string; values: Record<string, PropValue> }
   | { t: 'rowButton'; id: string; rowId: string; prop: string }
   | { t: 'pageUpload'; id: string; blockId: string; file: FileAttachment }
@@ -886,6 +891,7 @@ export type ServerEvent =
   | { t: 'boardDelta'; id: string; ops: BoardOp[]; by: string; version: number }
   | { t: 'boardCursor'; id: string; userId: string; name: string; page: string; x: number; y: number }
   | { t: 'dbDelta'; id: string; delta: DbDelta; by: string }
+  | { t: 'myTasks'; rows: MyRowTask[] }
   | { t: 'comments'; id: string; comments: PageComment[] }
   | { t: 'suggestions'; id: string; suggestions: Suggestion[] }
   | { t: 'pageUploaded'; id: string; blockId: string; url: string; name: string }

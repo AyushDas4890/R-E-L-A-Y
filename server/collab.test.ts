@@ -811,3 +811,28 @@ test('repeating templates: a row appears on time, once, with its due date, and t
   await r.say(a, { t: 'dbTemplate', id, op: { op: 'set', template: { id: tpl.id, name: 'Standup notes', props: {}, repeat: null } } });
   assert.equal(r.index.repeats.length, 0);
 });
+
+test('my tasks: rows that name me and are not done, only from databases I can open', async () => {
+  const r = await room();
+  const a = r.join('ann');
+  const b = r.join('bob');
+  const { id, data } = await makeDb(r, a);
+  const db = data();
+  const title = db.props[0].id;
+  const person = db.props.find((p) => p.type === 'person')!;
+  const status = db.props.find((p) => p.type === 'status')!;
+  const done = status.options!.find((o) => o.group === 'done')!;
+  await r.say(a, { t: 'rowCreate', id, props: { [title]: 'Mine', [person.id]: ['ann'] } });
+  await r.say(a, { t: 'rowCreate', id, props: { [title]: 'Bob’s', [person.id]: ['bob'] } });
+  await r.say(a, { t: 'rowCreate', id, props: { [title]: 'Finished', [person.id]: ['ann'], [status.id]: done.id } });
+  // a private database of bob's that names ann: she can't open it, so it isn't hers to see
+  await r.say(b, { t: 'dbCreate', parentId: null, shared: false, title: 'Bob private', preset: 'tasks' });
+  const priv = r.last(b, 'pageCreated')!.id;
+  await r.say(b, { t: 'dbGet', id: priv });
+  const pdb = r.last(b, 'dbData')!.db;
+  await r.say(b, { t: 'rowCreate', id: priv, props: { [pdb.props[0].id]: 'Secret', [pdb.props.find((p) => p.type === 'person')!.id]: ['ann'] } });
+  await r.say(a, { t: 'myTasks' });
+  const rows = r.last(a, 'myTasks')!.rows;
+  assert.deepEqual(rows.map((x) => x.title), ['Mine']);
+  assert.deepEqual(rows[0].done, { prop: status.id, value: done.id });
+});

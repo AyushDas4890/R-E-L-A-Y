@@ -2,7 +2,7 @@
 // spaces show before "Show N more", the color behind each space icon, and the role line on the user card.
 import type { Role } from './types.ts';
 
-export type CompanyRow = 'home' | 'activity' | 'dms' | 'directory' | 'huddles' | 'saved' | 'calendar' | 'workflows' | 'pipelines' | 'decisions' | 'analytics';
+export type CompanyRow = 'home' | 'tasks' | 'activity' | 'dms' | 'directory' | 'huddles' | 'saved' | 'calendar' | 'workflows' | 'pipelines' | 'decisions' | 'analytics';
 
 export interface CompanyRowInfo {
   id: CompanyRow;
@@ -29,6 +29,7 @@ export interface CompanyCounts {
 export function companyRows(c: CompanyCounts): CompanyRowInfo[] {
   const rows: CompanyRowInfo[] = [
     { id: 'home', label: 'Overview', icon: 'home', badge: 0 },
+    { id: 'tasks', label: 'My tasks', icon: 'checkSquare', badge: 0 },
     { id: 'activity', label: 'Updates', icon: 'inbox', badge: c.updates },
     { id: 'dms', label: 'Messages', icon: 'message', badge: c.directMessages },
     { id: 'directory', label: 'People', icon: 'users', badge: 0 },
