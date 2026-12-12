@@ -108,6 +108,7 @@ export function useDatabase(id: string | null) {
     schema: (ops: SchemaOp[]) => id && send({ t: 'dbSchema', id, ops }),
     view: (op: ViewOp) => id && send({ t: 'dbView', id, op }),
     createRow: (props?: Record<string, PropValue>, template?: string, after?: string | null) => id && send({ t: 'rowCreate', id, props, template, after }),
+    addSubItem: (under: string) => id && send({ t: 'rowCreate', id, under }),
     updateRow: (rowId: string, props: Record<string, PropValue>) => id && send({ t: 'rowUpdate', id, rowId, props }),
     setIcon: (rowId: string, icon: string) => id && send({ t: 'rowUpdate', id, rowId, icon }),
     removeRow: (rowId: string, restore = false) => id && send({ t: 'rowRemove', id, rowId, restore }),

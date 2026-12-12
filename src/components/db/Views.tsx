@@ -6,6 +6,7 @@ import { CALC_CHOICES, aggregate, asText, cellValue, formatNumber, groupRows, ma
 import type { DbData, Property, PropValue, Row, View } from '../../types.ts';
 import { Popover, usePopover } from '../ui/Popover.tsx';
 import { Cell, Chip, PropIcon } from './Cell.tsx';
+import { nestRows, progressOf, subItemsOf, type Nested } from '../../subItems.ts';
 
 export interface ViewProps {
   api: DatabaseApi;
@@ -34,6 +35,7 @@ export function tintOf(api: DatabaseApi, db: DbData, view: View, row: Row): stri
 
 function RowMenu({ api, db, row, onOpen, disabled }: { api: DatabaseApi; db: DbData; row: Row; onOpen: () => void; disabled: boolean }) {
   const pop = usePopover();
+  const sub = subItemsOf(db);
   const copy = () => {
     const values: Record<string, PropValue> = {};
     for (const p of db.props) {
@@ -48,6 +50,7 @@ function RowMenu({ api, db, row, onOpen, disabled }: { api: DatabaseApi; db: DbD
       {pop.isOpen && (
         <Popover anchor={pop.anchor} onClose={pop.close} width={180} label="Row options">
           <button className="db-opt" onClick={() => { pop.close(); onOpen(); }}>Open</button>
+          {!disabled && (sub || api.canDesign) && <button className="db-opt" onClick={() => { pop.close(); api.addSubItem(row.id); }}>Add sub-item</button>}
           {!disabled && <button className="db-opt" onClick={() => { pop.close(); copy(); }}>Duplicate</button>}
           {!disabled && <button className="db-opt danger" onClick={() => { pop.close(); api.removeRow(row.id); }}>Delete</button>}
         </Popover>
@@ -56,13 +59,44 @@ function RowMenu({ api, db, row, onOpen, disabled }: { api: DatabaseApi; db: DbD
   );
 }
 
-const TitleCell = ({ api, db, row, readOnly, open }: { api: DatabaseApi; db: DbData; row: Row; readOnly: boolean; open: () => void }) => (
+// With sub-items on, a row sits indented under its parent, with an arrow to fold what is inside it and a count
+// of its sub-items that are done.
+const Nest = ({ db, n, folded, toggle }: { db: DbData; n?: Nested; folded?: boolean; toggle?: () => void }) => {
+  if (!n) return null;
+  const prog = n.kids ? progressOf(db, n.row) : null;
+  return (
+    <>
+      {n.depth > 0 && <span className="db-indent" style={{ width: `calc(${n.depth} * var(--spacing-5, 20px))` }} aria-hidden />}
+      {n.kids > 0
+        ? <button className="db-fold" aria-expanded={!folded} aria-label={folded ? 'Show sub-items' : 'Hide sub-items'} onClick={(e) => { e.stopPropagation(); toggle?.(); }}>{folded ? '▸' : '▾'}</button>
+        : <span className="db-fold" aria-hidden />}
+      {prog && <small className="db-progress" title={`${prog.done} of ${prog.total} sub-items done`}>{prog.done}/{prog.total}</small>}
+    </>
+  );
+};
+
+const TitleCell = ({ api, db, row, readOnly, open, nest }: { api: DatabaseApi; db: DbData; row: Row; readOnly: boolean; open: () => void; nest?: ReactNode }) => (
   <div className="db-title-cell">
+    {nest}
     {row.icon && <span aria-hidden>{row.icon}</span>}
     <Cell api={api} db={db} row={row} prop={titleProp(db)} readOnly={readOnly} />
     <button className="db-open" onClick={(e) => { e.stopPropagation(); open(); }} aria-label={`Open ${titleOf(db, row) || 'Untitled'}`}>Open</button>
   </div>
 );
+
+// Sub-item nesting for a list of rows (null when the view groups rows, or sub-items are off).
+function useNesting(db: DbData, rows: Row[] | null) {
+  const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
+  const sub = subItemsOf(db);
+  const list = sub && rows ? nestRows(rows, sub, closed) : null;
+  const byId = new Map(list?.map((n) => [n.row.id, n]));
+  const toggle = (id: string) => setClosed((s) => {
+    const next = new Set(s);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
+  return { list, cell: (id: string) => (list ? <Nest db={db} n={byId.get(id)} folded={closed.has(id)} toggle={() => toggle(id)} /> : null) };
+}
 
 // ---- Table ----
 
@@ -72,6 +106,7 @@ export function TableView(p: ViewProps) {
   const groupProp = db.props.find((x) => x.id === view.group);
   const groups: Group[] = groupProp ? groupRows(rows, groupProp, db, api.ctx) : [{ key: '', label: '', rows }];
   const [folded, setFolded] = useState<Record<string, boolean>>({});
+  const nest = useNesting(db, groupProp ? null : rows);
   const [drag, setDrag] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const canReorder = !readOnly && view.sorts.length === 0 && !groupProp;
@@ -93,7 +128,7 @@ export function TableView(p: ViewProps) {
               <i aria-hidden>{folded[g.key] ? '▸' : '▾'}</i>{g.option ? <Chip color={g.option.color}>{g.label}</Chip> : <span>{g.label}</span>}<small>{g.rows.length}</small>
             </button>
           )}
-          {!folded[g.key] && g.rows.map((row) => (
+          {!folded[g.key] && (nest.list ? nest.list.map((n) => n.row) : g.rows).map((row) => (
             <div
               key={row.id}
               role="row"
@@ -105,7 +140,7 @@ export function TableView(p: ViewProps) {
               onDragOver={(e) => { if (drag && drag !== row.id) { e.preventDefault(); setOver(row.id); } }}
               onDrop={(e) => { e.preventDefault(); if (drag && drag !== row.id) api.moveRow(drag, row.id); setDrag(null); setOver(null); }}
             >
-              <div role="gridcell" className="db-cell title"><TitleCell api={api} db={db} row={row} readOnly={readOnly} open={() => onOpen(row.id)} /></div>
+              <div role="gridcell" className="db-cell title"><TitleCell api={api} db={db} row={row} readOnly={readOnly} open={() => onOpen(row.id)} nest={nest.cell(row.id)} /></div>
               {props.map((pr) => (
                 <div role="gridcell" key={pr.id} className={`db-cell ${view.wrap ? 'wrap' : ''}`}><Cell api={api} db={db} row={row} prop={pr} readOnly={readOnly} /></div>
               ))}
@@ -223,10 +258,12 @@ export function BoardView(p: ViewProps) {
 export function ListView(p: ViewProps) {
   const { api, db, view, rows, onOpen, addRow, readOnly } = p;
   const props = shownProps(db, view).slice(0, 4);
+  const nest = useNesting(db, rows);
   return (
     <div className="db-list" role="list">
-      {rows.map((row) => (
+      {(nest.list ? nest.list.map((n) => n.row) : rows).map((row) => (
         <div key={row.id} role="listitem" className={`db-list-row ${tintOf(api, db, view, row)}`}>
+          {nest.cell(row.id)}
           <button className="db-list-main" onClick={() => onOpen(row.id)}>
             <span aria-hidden>{row.icon || '📄'}</span><b>{titleOf(db, row) || 'Untitled'}</b>
           </button>

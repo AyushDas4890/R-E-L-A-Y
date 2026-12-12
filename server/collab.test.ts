@@ -711,3 +711,66 @@ test('a reminder fires into the writer’s inbox at its time, once', async () =>
   await r.say(a, { t: 'blockOps', id, ops: [{ op: 'update', id: 'r1', patch: { text: blk.text }, baseRev: 1 }] });
   assert.equal(r.index.reminders.length, 1, 'the same time is not queued twice');
 });
+
+test('sub-items: turning them on links the pair, a child has one parent, and loops are refused', async () => {
+  const r = await room();
+  const a = r.join('ann');
+  const { id, data } = await makeDb(r, a);
+  await r.say(a, { t: 'dbSubItems', id, on: true });
+  const fresh = async () => { await r.say(a, { t: 'dbGet', id }); return data(); };
+  let db = await fresh();
+  assert.ok(db.subItems);
+  const { parent, children } = db.subItems!;
+  assert.equal(db.props.find((p) => p.id === parent)!.relation!.twoWay, children);
+  const title = db.props[0].id;
+  const make = async (name: string, under?: string) => {
+    await r.say(a, { t: 'rowCreate', id, props: { [title]: name, ...(under ? { [parent]: [under] } : {}) } });
+    return (await fresh()).rows.find((row) => row.props[title] === name)!.id;
+  };
+  const top = await make('Launch');
+  const other = await make('Other');
+  const kid = await make('Copy', top);
+  db = await fresh();
+  assert.deepEqual(db.rows.find((x) => x.id === top)!.props[children], [kid], 'a new sub-item shows in its parent');
+  // moving it under another row takes it out of the first
+  await r.say(a, { t: 'rowUpdate', id, rowId: other, props: { [children]: [kid] } });
+  db = await fresh();
+  assert.deepEqual(db.rows.find((x) => x.id === kid)!.props[parent], [other]);
+  assert.equal((db.rows.find((x) => x.id === top)!.props[children] as string[] | undefined)?.length ?? 0, 0);
+  // a row cannot go under its own sub-item
+  const e = r.errors(a);
+  await r.say(a, { t: 'rowUpdate', id, rowId: other, props: { [parent]: [kid] } });
+  assert.equal(r.errors(a), e + 1);
+  db = await fresh();
+  assert.equal((db.rows.find((x) => x.id === other)!.props[parent] as string[] | undefined)?.length ?? 0, 0);
+  // off keeps the links as plain relations
+  await r.say(a, { t: 'dbSubItems', id, on: false });
+  db = await fresh();
+  assert.equal(db.subItems, undefined);
+  assert.ok(db.props.some((p) => p.id === children));
+});
+
+test('sub-items: "Add sub-item" turns them on when needed, but only for someone who may change properties', async () => {
+  const r = await room();
+  const a = r.join('ann');
+  const b = r.join('bob');
+  const { id, data } = await makeDb(r, a);
+  const title = data().props[0].id;
+  await r.say(a, { t: 'rowCreate', id, props: { [title]: 'Top' } });
+  const top = r.last(a, 'dbDelta')!.delta.rows![0].id;
+  // bob may add rows but not change properties
+  await r.say(a, { t: 'pageShare', id, entries: [{ who: { kind: 'user', id: 'bob' }, level: 'edit-content' }], restricted: true });
+  await r.say(b, { t: 'dbGet', id });
+  const e = r.errors(b);
+  await r.say(b, { t: 'rowCreate', id, under: top });
+  assert.equal(r.errors(b), e + 1);
+  await r.say(a, { t: 'rowCreate', id, under: top });
+  await r.say(a, { t: 'dbGet', id });
+  const db = data();
+  assert.ok(db.subItems);
+  const kid = db.rows.find((x) => (x.props[db.subItems!.parent] as string[] | undefined)?.[0] === top);
+  assert.ok(kid, 'the new row sits under the one it was added to');
+  // once on, bob can add sub-items too
+  await r.say(b, { t: 'rowCreate', id, under: top });
+  assert.equal(r.errors(b), e + 1);
+});

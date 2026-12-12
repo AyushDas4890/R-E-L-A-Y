@@ -583,6 +583,7 @@ export function applyDelta(db: DbData, d: DbDelta): DbData {
     automations,
     form: d.form ?? db.form,
     locked: d.locked ?? db.locked,
+    ...(d.subItems === null ? {} : (d.subItems ?? db.subItems) ? { subItems: d.subItems ?? db.subItems } : {}),
   };
 }
 

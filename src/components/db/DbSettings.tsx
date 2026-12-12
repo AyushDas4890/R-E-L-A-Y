@@ -1,5 +1,6 @@
 // Database settings (automations, form, templates, data) and the form people fill in.
 import { useRef, useState, type ReactNode } from 'react';
+import { subItemsOf } from '../../subItems.ts';
 import { useRelayCtx } from '../../ctx.ts';
 import type { DatabaseApi } from '../../db-store.ts';
 import { toCsv, parseCell, parseCsv } from '../../dbquery.ts';
@@ -215,6 +216,9 @@ function Data({ api, db, manage }: { api: DatabaseApi; db: DbData; manage: boole
     <div>
       <div className="db-row-btns"><button onClick={download}>Export as CSV</button>{api.canEdit && <label className="db-file"><input type="file" accept=".csv,text/csv" onChange={(e) => { const f = e.target.files?.[0]; if (f) void importCsv(f); e.target.value = ''; }} />Import CSV</label>}</div>
       {note && <p role="status" className="muted db-note">{note}</p>}
+      {api.canDesign && (!db.locked || manage) && (
+        <label className="db-switch"><span>Sub-items: put tasks inside other tasks</span><input type="checkbox" checked={!!subItemsOf(db)} onChange={(e) => send({ t: 'dbSubItems', id, on: e.target.checked })} /></label>
+      )}
       {manage && (
         <label className="db-switch"><span>Lock database (no one can change its properties or views)</span><input type="checkbox" checked={db.locked} onChange={(e) => send({ t: 'dbLock', id, locked: e.target.checked })} /></label>
       )}

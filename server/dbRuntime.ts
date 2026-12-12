@@ -8,10 +8,11 @@ import {
 } from './databases.ts';
 import { GENERAL, atLeast, cloneBlocks, newPage, cleanIcon, getPage, nodeFor, type PageBody } from './pages.ts';
 import type { Core, Handler } from './pageCore.ts';
+import { checkSubItems, subItemsOf } from '../src/subItems.ts';
 
 const DB_EVENTS = new Set<string>([
   'dbCreate', 'dbGet', 'dbClose', 'dbSchema', 'dbView', 'rowCreate', 'rowUpdate', 'rowRemove', 'rowMove', 'dbTemplate',
-  'dbAutomation', 'dbForm', 'dbLock', 'formSubmit', 'rowButton', 'calendarFeed',
+  'dbAutomation', 'dbForm', 'dbLock', 'dbSubItems', 'formSubmit', 'rowButton', 'calendarFeed',
 ]);
 const MAX_INITIAL_ROWS = 500;
 const MAX_FEED = 2000;
@@ -112,11 +113,25 @@ export function createDbRuntime(core: Core): Handler {
       // Both ends must name each other, so an edit here can only reach a property that was linked to this one.
       if (rev.relation.twoWay !== prop.id) continue;
       const touched: Row[] = [];
+      // A sub-item has one parent: adding it under this row takes it out from under its old parent.
+      const toParent = other.id === o.page.id && subItemsOf(ob.db)?.parent === rev.id;
       for (const rid of added) {
         const r = rowById(ob.db, rid);
         if (!r) continue;
         const list = Array.isArray(r.props[rev.id]) ? (r.props[rev.id] as string[]) : [];
-        if (!list.includes(row.id)) {
+        if (toParent && !list.includes(row.id)) {
+          for (const old of list) {
+            const was = rowById(ob.db, old);
+            const kids = was && Array.isArray(was.props[prop.id]) ? (was.props[prop.id] as string[]) : null;
+            if (!was || !kids?.includes(rid)) continue;
+            was.props[prop.id] = kids.filter((k) => k !== rid);
+            touched.push(was);
+          }
+          r.props[rev.id] = [row.id];
+          r.editedAt = core.now();
+          r.editedBy = userId;
+          touched.push(r);
+        } else if (!list.includes(row.id)) {
           r.props[rev.id] = [...list, row.id];
           r.editedAt = core.now();
           r.editedBy = userId;
@@ -137,6 +152,16 @@ export function createDbRuntime(core: Core): Handler {
         core.broadcastToOpen(other.id, { t: 'dbDelta', id: other.id, delta: { rows: touched }, by: userId });
       }
     }
+  }
+
+  // Turns sub-items on: a "Parent item" and a "Sub-items" relation to this database, linked to each other.
+  function enableSubItems(o: Open, userId: string): void {
+    const parent: Property = { id: core.newId(), name: 'Parent item', type: 'relation', relation: { dbId: o.page.id } };
+    const children: Property = { id: core.newId(), name: 'Sub-items', type: 'relation', relation: { dbId: o.page.id, twoWay: parent.id } };
+    parent.relation!.twoWay = children.id;
+    o.db.props.push(parent, children);
+    o.db.subItems = { parent: parent.id, children: children.id };
+    changed(o, userId, { props: [parent, children], subItems: o.db.subItems });
   }
 
   // Applies what automations ask for on a row. Returns the delta addition.
@@ -261,6 +286,10 @@ export function createDbRuntime(core: Core): Handler {
           else (res.delta.props ??= []).push(rev);
         }
         if (res.delta.props) res.delta.props = res.delta.props.map((p) => o.db.props.find((x) => x.id === p.id) ?? p);
+        if (o.db.subItems && !subItemsOf(o.db)) {
+          delete o.db.subItems;
+          res.delta.subItems = null;
+        }
         if (res.error) core.deps.send(ws, { t: 'error', message: res.error });
         else if (res.rejected) core.deps.send(ws, { t: 'error', message: `${res.rejected} change${res.rejected === 1 ? ' was' : 's were'} not saved.` });
         if (Object.keys(res.delta).length) changed(o, userId, res.delta);
@@ -278,7 +307,18 @@ export function createDbRuntime(core: Core): Handler {
         const o = await openDb(ws, userId, ev.id, 'edit-content');
         if (!o) return true;
         const tpl = typeof ev.template === 'string' ? o.db.templates.find((t) => t.id === ev.template) : undefined;
-        const values = await sanitize(userId, o.db, { ...(tpl?.props ?? {}), ...(ev.props && typeof ev.props === 'object' ? ev.props : {}) });
+        // "Add sub-item" on a row: sub-items come on if they are off, which takes the right to change properties.
+        const under = typeof ev.under === 'string' ? rowById(o.db, ev.under) : undefined;
+        if (under && !subItemsOf(o.db)) {
+          if (!atLeast(core.levelOf(o.page, userId), 'edit') || (o.db.locked && !atLeast(core.levelOf(o.page, userId), 'full'))) {
+            core.deps.send(ws, { t: 'error', message: 'Ask someone who can edit this database to turn on sub-items.' });
+            return true;
+          }
+          enableSubItems(o, userId);
+        }
+        const sub = under ? subItemsOf(o.db) : undefined;
+        const asked = await sanitize(userId, o.db, { ...(tpl?.props ?? {}), ...(ev.props && typeof ev.props === 'object' ? ev.props : {}), ...(sub && under ? { [sub.parent]: [under.id] } : {}) });
+        const { values } = checkSubItems(o.db, '', asked);
         const row = newRow(o.db, values, who, core.newId(), core.now());
         if (typeof row === 'string') {
           core.deps.send(ws, { t: 'error', message: row });
@@ -286,6 +326,8 @@ export function createDbRuntime(core: Core): Handler {
         }
         if ('after' in ev && (ev.after === null || typeof ev.after === 'string')) row.order = orderRowAfter(o.db, row.id, ev.after);
         o.db.rows.push(row);
+        // A new sub-item (made with its parent set) appears in its parent's list straight away.
+        await syncRelations(o, row, {}, o.db.props.filter((p) => p.type === 'relation' && Object.hasOwn(row.props, p.id)).map((p) => p.id), userId);
         if (tpl?.blocks.length) setBody(`${o.page.id}.${row.id}`, cloneBlocks(tpl.blocks, core.newId));
         await runAutomations(o, row, { kind: 'rowAdded' }, userId);
         changed(o, userId, { rows: [row] });
@@ -301,8 +343,9 @@ export function createDbRuntime(core: Core): Handler {
         const before = { ...row.props };
         let ids: string[] = [];
         if (ev.props && typeof ev.props === 'object') {
-          const values = await sanitize(userId, o.db, ev.props);
-          const res = setValues(o.db, row, values);
+          const checked = checkSubItems(o.db, row.id, await sanitize(userId, o.db, ev.props));
+          if (checked.dropped) core.deps.send(ws, { t: 'error', message: 'A task can’t be inside itself or its own sub-items, and has one parent at most.' });
+          const res = setValues(o.db, row, checked.values);
           ids = res.changed;
           if (res.rejected) core.deps.send(ws, { t: 'error', message: `${res.rejected} value${res.rejected === 1 ? ' doesn’t' : 's don’t'} fit its property.` });
         }
@@ -402,6 +445,24 @@ export function createDbRuntime(core: Core): Handler {
         if (!o) return true;
         o.db.form = cleanForm(o.db, ev.patch, o.db.form);
         changed(o, userId, { form: o.db.form });
+        return true;
+      }
+      case 'dbSubItems': {
+        const o = await openDb(ws, userId, ev.id, 'edit');
+        if (!o) return true;
+        if (o.db.locked && !atLeast(core.levelOf(o.page, userId), 'full')) {
+          core.deps.send(ws, { t: 'error', message: 'This database is locked.' });
+          return true;
+        }
+        if (ev.on !== true) {
+          // Off keeps the two properties and every link, as plain relations; on again uses them.
+          if (o.db.subItems) {
+            delete o.db.subItems;
+            changed(o, userId, { subItems: null });
+          }
+          return true;
+        }
+        if (!subItemsOf(o.db)) enableSubItems(o, userId);
         return true;
       }
       case 'dbLock': {

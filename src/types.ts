@@ -337,6 +337,8 @@ export interface DbDelta {
   automationsRemoved?: string[];
   form?: FormConfig;
   locked?: boolean;
+  // null turns sub-items off.
+  subItems?: SubItems | null;
 }
 
 export interface CalendarItem {
@@ -539,6 +541,9 @@ export interface FormConfig {
   submitLabel: string;
 }
 
+// Sub-items (src/subItems.ts): the two linked relation properties of a database to itself.
+export interface SubItems { parent: string; children: string }
+
 export interface DbData {
   props: Property[];
   views: View[];
@@ -547,6 +552,7 @@ export interface DbData {
   automations: Automation[];
   form: FormConfig;
   locked: boolean;
+  subItems?: SubItems;
 }
 
 export type SchemaOp =
@@ -751,7 +757,8 @@ export type ClientEvent =
   | { t: 'dbClose'; id: string }
   | { t: 'dbSchema'; id: string; ops: SchemaOp[] }
   | { t: 'dbView'; id: string; op: ViewOp }
-  | { t: 'rowCreate'; id: string; props?: Record<string, PropValue>; template?: string; after?: string | null }
+  // under: make it a sub-item of that row, turning sub-items on first if they are off (src/subItems.ts).
+  | { t: 'rowCreate'; id: string; props?: Record<string, PropValue>; template?: string; after?: string | null; under?: string }
   | { t: 'rowUpdate'; id: string; rowId: string; props?: Record<string, PropValue>; icon?: string }
   | { t: 'rowRemove'; id: string; rowId: string; restore?: boolean }
   | { t: 'rowMove'; id: string; rowId: string; after: string | null }
@@ -759,6 +766,7 @@ export type ClientEvent =
   | { t: 'dbAutomation'; id: string; op: { op: 'set'; automation: Omit<Automation, 'id'> & { id?: string } } | { op: 'remove'; automationId: string } }
   | { t: 'dbForm'; id: string; patch: Partial<FormConfig> }
   | { t: 'dbLock'; id: string; locked: boolean }
+  | { t: 'dbSubItems'; id: string; on: boolean }
   | { t: 'formSubmit'; id: string; values: Record<string, PropValue> }
   | { t: 'rowButton'; id: string; rowId: string; prop: string }
   | { t: 'pageUpload'; id: string; blockId: string; file: FileAttachment }
