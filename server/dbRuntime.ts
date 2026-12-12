@@ -3,12 +3,13 @@
 import type { WebSocket } from 'ws';
 import type { CalendarDb, CalendarItem, ClientEvent, DbData, DbDelta, Page, PropValue, Row, Property, SchemaOp, ViewOp } from '../src/types.ts';
 import {
-  applySchemaOps, applyViewOp, automationEffects, cleanAutomation, cleanForm, cleanTemplate, emptyDb, formValues, isComputed, MAX_AUTOMATIONS,
+  applySchemaOps, applyViewOp, automationEffects, cleanAutomation, cleanForm, cleanRepeat, cleanTemplate, emptyDb, formValues, isComputed, MAX_AUTOMATIONS,
   MAX_TEMPLATES, newRow, orderRowAfter, presetDb, relationDiff, rowById, setValues, LAYOUTS,
 } from './databases.ts';
 import { GENERAL, atLeast, cloneBlocks, newPage, cleanIcon, getPage, nodeFor, type PageBody } from './pages.ts';
 import type { Core, Handler } from './pageCore.ts';
 import { checkSubItems, subItemsOf } from '../src/subItems.ts';
+import { dueDay, nextRun } from '../src/recurrence.ts';
 
 const DB_EVENTS = new Set<string>([
   'dbCreate', 'dbGet', 'dbClose', 'dbSchema', 'dbView', 'rowCreate', 'rowUpdate', 'rowRemove', 'rowMove', 'dbTemplate',
@@ -25,7 +26,7 @@ export const titleOfRow = (db: DbData | undefined, row: Row): string => {
 
 interface Open { page: Page; body: PageBody; db: DbData }
 
-export function createDbRuntime(core: Core): Handler {
+export function createDbRuntime(core: Core): Handler & { runRepeats: () => Promise<void> } {
   const { index } = core;
 
   async function openDb(ws: WebSocket, userId: string, id: unknown, level: 'view' | 'edit-content' | 'edit' | 'full', opts: { live?: boolean } = {}): Promise<Open | null> {
@@ -187,7 +188,68 @@ export function createDbRuntime(core: Core): Handler {
     });
   }
 
-  return async (ws, userId, ev: ClientEvent) => {
+  // ---- Repeating templates (src/recurrence.ts) ----
+
+  // Keeps the index's list of upcoming runs in step with one database's templates.
+  function syncRepeats(dbId: string, db: DbData): void {
+    index.repeats = index.repeats.filter((r) => r.db !== dbId);
+    for (const t of db.templates) if (t.repeat?.nextAt) index.repeats.push({ db: dbId, template: t.id, at: t.repeat.nextAt });
+    core.touchIndex();
+  }
+
+  // Makes the rows whose time has come: one per template, even after the server was down for a while, then
+  // sets the next time. A template whose author can no longer add rows skips its turn.
+  let running = false;
+  async function runRepeats(): Promise<void> {
+    if (running) return;
+    running = true;
+    try {
+      const t = core.now();
+      for (const entry of index.repeats.filter((r) => r.at <= t)) {
+        const page = getPage(index.pages, entry.db);
+        if (!page || page.kind !== 'database' || page.trashedAt !== undefined) {
+          index.repeats = index.repeats.filter((r) => r !== entry);
+          core.touchIndex();
+          continue;
+        }
+        const body = await core.bodyOf(page.id);
+        const db = body.db;
+        const tpl = db?.templates.find((x) => x.id === entry.template);
+        if (!db || !tpl?.repeat) {
+          if (db) syncRepeats(page.id, db);
+          continue;
+        }
+        const rep = tpl.repeat;
+        if (rep.nextAt > t) {
+          syncRepeats(page.id, db);
+          continue;
+        }
+        const o: Open = { page, body, db };
+        const author = core.deps.who(rep.by);
+        if (author && !author.inactive && atLeast(core.levelOf(page, rep.by), 'edit-content')) {
+          const asked: Record<string, PropValue> = { ...tpl.props };
+          if (rep.dueProp) asked[rep.dueProp] = { start: dueDay(rep, rep.nextAt, rep.dueIn ?? 0) };
+          const values = await sanitize(rep.by, db, asked);
+          const row = newRow(db, values, author, core.newId(), t);
+          if (typeof row !== 'string') {
+            db.rows.push(row);
+            await syncRelations(o, row, {}, db.props.filter((p) => p.type === 'relation' && Object.hasOwn(row.props, p.id)).map((p) => p.id), rep.by);
+            if (tpl.blocks.length) setBody(`${page.id}.${row.id}`, cloneBlocks(tpl.blocks, core.newId));
+            await runAutomations(o, row, { kind: 'rowAdded' }, rep.by);
+            rep.nextAt = nextRun(rep, t);
+            changed(o, rep.by, { rows: [row], templates: [tpl] });
+          }
+        }
+        if (rep.nextAt <= t) rep.nextAt = nextRun(rep, t);
+        if (!rep.nextAt) delete tpl.repeat;
+        syncRepeats(page.id, db);
+      }
+    } finally {
+      running = false;
+    }
+  }
+
+  const handler: Handler = async (ws, userId, ev: ClientEvent) => {
     if (!DB_EVENTS.has(ev.t)) return false;
     const who = core.deps.who(userId);
     if (!who) return true;
@@ -397,6 +459,7 @@ export function createDbRuntime(core: Core): Handler {
         if (!o || !ev.op) return true;
         if (ev.op.op === 'remove') {
           o.db.templates = o.db.templates.filter((t) => t.id !== (ev.op as { templateId: string }).templateId);
+          syncRepeats(o.page.id, o.db);
           changed(o, userId, { templatesRemoved: [(ev.op as { templateId: string }).templateId] });
         } else if (ev.op.op === 'set') {
           const raw = ev.op.template;
@@ -408,10 +471,19 @@ export function createDbRuntime(core: Core): Handler {
           const t = cleanTemplate(o.db, raw, existing?.id ?? core.newId());
           if (!t) return true;
           t.props = await sanitize(userId, o.db, t.props);
+          // A repeat: null takes it off, a rule sets it (in this person's name), nothing leaves it as it was.
+          const rep = raw.repeat === null ? null : raw.repeat !== undefined ? cleanRepeat(o.db, raw.repeat, userId, core.now()) : existing?.repeat;
+          if (typeof rep === 'string') {
+            core.deps.send(ws, { t: 'error', message: rep });
+            return true;
+          }
+          if (rep) t.repeat = rep;
           if (existing) {
             t.blocks = existing.blocks;
+            if (!rep) delete existing.repeat;
             Object.assign(existing, t);
           } else o.db.templates.push(t);
+          syncRepeats(o.page.id, o.db);
           changed(o, userId, { templates: [existing ?? t] });
         }
         return true;
@@ -539,5 +611,5 @@ export function createDbRuntime(core: Core): Handler {
     }
     return true;
   };
+  return Object.assign(handler, { runRepeats });
 }
-

@@ -287,7 +287,8 @@ export function createPageRuntime(deps: PageDeps) {
     deps, index, now, newId, spaces, levelOf, need, target, bodyOf, touchBody, touchIndex, metaOf, sendUser, syncNodes,
     broadcastToOpen, openTabs, edited, notify, erase, denied, hooks,
   };
-  const extras: Handler[] = [createDbRuntime(core), createCollabRuntime(core), createBoardRuntime(core)];
+  const dbRt = createDbRuntime(core);
+  const extras: Handler[] = [dbRt, createCollabRuntime(core), createBoardRuntime(core)];
 
   // ---- Events ----
   async function handle(ws: WebSocket, userId: string, ev: ClientEvent): Promise<boolean> {
@@ -586,6 +587,8 @@ export function createPageRuntime(deps: PageDeps) {
 
   // Reminders fire when their time comes; checked twice a minute.
   const tick = setInterval(() => {
+    // Repeating row templates make their rows on the same clock (server/dbRuntime.ts).
+    void dbRt.runRepeats().catch((err: Error) => console.error('repeating rows failed:', err.message));
     const due = index.reminders.filter((r) => r.at <= now());
     if (!due.length) return;
     index.reminders = index.reminders.filter((r) => r.at > now());
@@ -602,6 +605,8 @@ export function createPageRuntime(deps: PageDeps) {
 
   return {
     stop: () => clearInterval(tick),
+    // For tests: run the repeating templates now instead of waiting for the clock.
+    runRepeats: () => dbRt.runRepeats(),
     handle,
     flush,
     drop,

@@ -4,7 +4,8 @@ import { subItemsOf } from '../../subItems.ts';
 import { useRelayCtx } from '../../ctx.ts';
 import type { DatabaseApi } from '../../db-store.ts';
 import { toCsv, parseCell, parseCsv } from '../../dbquery.ts';
-import type { Action, Automation, DbData, Property, PropValue, RowTemplate } from '../../types.ts';
+import type { Action, Automation, DbData, Property, PropValue, Repeat, RowTemplate } from '../../types.ts';
+import { WEEKDAYS, describeRepeat } from '../../recurrence.ts';
 import { ActionList, ValueInput } from './PropEditor.tsx';
 
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
@@ -139,7 +140,7 @@ function FormSettings({ api, db, manage }: { api: DatabaseApi; db: DbData; manag
 function Templates({ api, db }: { api: DatabaseApi; db: DbData }) {
   const { send } = useRelayCtx();
   const id = api.meta?.id;
-  const [draft, setDraft] = useState<{ id?: string; name: string; props: Record<string, PropValue> } | null>(null);
+  const [draft, setDraft] = useState<{ id?: string; name: string; props: Record<string, PropValue>; repeat: Partial<Repeat> | null } | null>(null);
   if (!id) return null;
   const settable = db.props.filter((p) => !['formula', 'rollup', 'createdTime', 'createdBy', 'editedTime', 'editedBy', 'button', 'id', 'file', 'person', 'relation'].includes(p.type));
   if (draft) {
@@ -150,8 +151,9 @@ function Templates({ api, db }: { api: DatabaseApi; db: DbData }) {
         {settable.map((p: Property) => (
           <label key={p.id} className="db-field">{p.name}<ValueInput prop={p} value={draft.props[p.id] ?? null} onChange={(v) => setDraft({ ...draft, props: { ...draft.props, [p.id]: v } })} /></label>
         ))}
+        <RepeatEditor db={db} value={draft.repeat} onChange={(repeat) => setDraft({ ...draft, repeat })} />
         <div className="db-row-btns">
-          <button className="primary" disabled={!draft.name.trim()} onClick={() => { send({ t: 'dbTemplate', id, op: { op: 'set', template: draft } }); setDraft(null); }}>Save</button>
+          <button className="primary" disabled={!draft.name.trim() || (draft.repeat?.every === 'week' && !draft.repeat.weekdays?.length)} onClick={() => { send({ t: 'dbTemplate', id, op: { op: 'set', template: { ...draft, repeat: draft.repeat ? { ...draft.repeat, tzOffset: new Date().getTimezoneOffset() } : null } } }); setDraft(null); }}>Save</button>
           <button onClick={() => setDraft(null)}>Cancel</button>
         </div>
       </div>
@@ -159,15 +161,65 @@ function Templates({ api, db }: { api: DatabaseApi; db: DbData }) {
   }
   return (
     <div>
-      <p className="muted db-note">A template starts a new row with values already filled in. Pick one from the arrow next to New.</p>
+      <p className="muted db-note">A template starts a new row with values already filled in. Pick one from the arrow next to New, or make it repeat so Relay adds the row for you.</p>
       {db.templates.map((t: RowTemplate) => (
-        <div key={t.id} className="db-list-item"><b>{t.name}</b>
-          <span><button onClick={() => setDraft({ id: t.id, name: t.name, props: t.props })}>Edit</button><button className="danger" onClick={() => send({ t: 'dbTemplate', id, op: { op: 'remove', templateId: t.id } })}>Delete</button></span>
+        <div key={t.id} className="db-list-item"><span><b>{t.name}</b>{t.repeat && <small className="muted"> · {describeRepeat(t.repeat)}, next {new Date(t.repeat.nextAt).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</small>}</span>
+          <span><button onClick={() => setDraft({ id: t.id, name: t.name, props: t.props, repeat: t.repeat ?? null })}>Edit</button><button className="danger" onClick={() => send({ t: 'dbTemplate', id, op: { op: 'remove', templateId: t.id } })}>Delete</button></span>
         </div>
       ))}
       {db.templates.length === 0 && <p className="muted db-empty">No templates yet.</p>}
-      <button className="primary" disabled={!api.canEdit} onClick={() => setDraft({ name: 'New template', props: {} })}>New template</button>
+      <button className="primary" disabled={!api.canEdit} onClick={() => setDraft({ name: 'New template', props: {}, repeat: null })}>New template</button>
     </div>
+  );
+}
+
+// How often a template makes a row by itself. Off by default.
+function RepeatEditor({ db, value, onChange }: { db: DbData; value: Partial<Repeat> | null; onChange: (r: Partial<Repeat> | null) => void }) {
+  const dates = db.props.filter((p) => p.type === 'date');
+  const r = value;
+  const set = (patch: Partial<Repeat>) => onChange({ ...r, ...patch });
+  const pick = (every: string) => onChange(every === 'off' ? null : { time: '09:00', weekdays: [1, 2, 3, 4, 5], monthDay: 1, ...r, every: every as Repeat['every'] });
+  return (
+    <fieldset className="db-repeat">
+      <legend className="db-group-label">Repeat</legend>
+      <label className="db-field">How often
+        <select value={r?.every ?? 'off'} onChange={(e) => pick(e.target.value)}>
+          <option value="off">Don’t repeat</option>
+          <option value="day">Every day</option>
+          <option value="week">Every week</option>
+          <option value="month">Every month</option>
+        </select>
+      </label>
+      {r?.every === 'week' && (
+        <div className="db-weekdays" role="group" aria-label="Days of the week">
+          {WEEKDAYS.map((d, i) => {
+            const on = !!r.weekdays?.includes(i);
+            return <button key={d} type="button" aria-pressed={on} className={on ? 'on' : ''} onClick={() => set({ weekdays: on ? r.weekdays!.filter((x) => x !== i) : [...(r.weekdays ?? []), i] })}>{d}</button>;
+          })}
+        </div>
+      )}
+      {r?.every === 'month' && (
+        <label className="db-field">Day of the month
+          <select value={r.monthDay ?? 1} onChange={(e) => set({ monthDay: Number(e.target.value) })}>
+            {Array.from({ length: 30 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}
+            <option value={31}>Last day</option>
+          </select>
+        </label>
+      )}
+      {r && <label className="db-field">At<input type="time" value={r.time ?? '09:00'} onChange={(e) => set({ time: e.target.value })} /></label>}
+      {r && dates.length > 0 && (
+        <label className="db-field">Set a due date
+          <span className="db-inline">
+            <select value={r.dueProp ?? ''} onChange={(e) => set({ dueProp: e.target.value || undefined })}>
+              <option value="">No</option>
+              {dates.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+            {r.dueProp && <><input type="number" min={0} max={365} value={r.dueIn ?? 0} onChange={(e) => set({ dueIn: Math.max(0, Number(e.target.value) || 0) })} aria-label="Days after the row is made" /> days later</>}
+          </span>
+        </label>
+      )}
+      {r?.every && <p className="muted db-note">{describeRepeat({ every: r.every, weekdays: r.weekdays ?? [], monthDay: r.monthDay ?? 1, time: r.time ?? '09:00' })}. Rows are added in your name.</p>}
+    </fieldset>
   );
 }
 

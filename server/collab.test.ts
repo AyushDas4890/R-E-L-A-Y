@@ -774,3 +774,40 @@ test('sub-items: "Add sub-item" turns them on when needed, but only for someone 
   await r.say(b, { t: 'rowCreate', id, under: top });
   assert.equal(r.errors(b), e + 1);
 });
+
+test('repeating templates: a row appears on time, once, with its due date, and the next time is set', async () => {
+  const r = await room();
+  const a = r.join('ann');
+  const { id, data } = await makeDb(r, a);
+  const due = data().props.find((p) => p.type === 'date')!;
+  const title = data().props[0].id;
+  // a bad rule is refused
+  const e = r.errors(a);
+  await r.say(a, { t: 'dbTemplate', id, op: { op: 'set', template: { name: 'Weekly', props: {}, repeat: { every: 'week', weekdays: [] } } } });
+  assert.equal(r.errors(a), e + 1);
+  await r.say(a, { t: 'dbTemplate', id, op: { op: 'set', template: { name: 'Standup notes', props: { [title]: 'Standup notes' }, repeat: { every: 'day', time: '09:00', tzOffset: 0, dueProp: due.id, dueIn: 1 } } } });
+  await r.say(a, { t: 'dbGet', id });
+  const tpl = data().templates[0];
+  assert.equal(tpl.repeat!.by, 'ann');
+  assert.equal(new Date(tpl.repeat!.nextAt).toISOString(), '1970-01-01T09:00:00.000Z');
+  assert.equal(r.index.repeats.length, 1);
+  // not yet
+  await r.rt.runRepeats();
+  await r.say(a, { t: 'dbGet', id });
+  assert.equal(data().rows.length, 0);
+  // three days late: one row, not three
+  r.advance(3 * 86_400_000 + 9 * 3_600_000);
+  await r.rt.runRepeats();
+  await r.say(a, { t: 'dbGet', id });
+  const rows = data().rows;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].props[title], 'Standup notes');
+  assert.deepEqual(rows[0].props[due.id], { start: '1970-01-02' });
+  assert.ok(data().templates[0].repeat!.nextAt > 3 * 86_400_000);
+  await r.rt.runRepeats();
+  await r.say(a, { t: 'dbGet', id });
+  assert.equal(data().rows.length, 1, 'no second row for the same turn');
+  // taking the repeat off empties the list
+  await r.say(a, { t: 'dbTemplate', id, op: { op: 'set', template: { id: tpl.id, name: 'Standup notes', props: {}, repeat: null } } });
+  assert.equal(r.index.repeats.length, 0);
+});

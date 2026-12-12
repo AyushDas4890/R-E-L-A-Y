@@ -236,3 +236,11 @@
 .db-fold { flex: none; width: var(--spacing-5, 20px); padding: 0; border: 0; background: none; color: var(--muted); font-size: 15px; line-height: 1; cursor: pointer; text-align: center; }
 span.db-fold { cursor: default; }
 .db-progress { flex: none; padding: 0 6px; border-radius: 999px; background: var(--raised, rgba(127,127,127,.12)); color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+
+/* Repeating templates (src/recurrence.ts) */
+.db-repeat { border: 0; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; }
+.db-weekdays { display: flex; gap: 4px; flex-wrap: wrap; }
+.db-weekdays button { padding: 3px 8px; border-radius: 6px; font-size: 13px; }
+.db-weekdays button.on { background: var(--accent); color: var(--on-accent, #fff); }
+.db-inline { display: flex; gap: 6px; align-items: center; }
+.db-inline input[type='number'] { width: 64px; }

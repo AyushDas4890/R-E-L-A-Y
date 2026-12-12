@@ -157,7 +157,7 @@ export function DatabaseView({ dbId, inline, onOpenRow }: Props) {
       {newMenu.isOpen && (
         <Popover anchor={newMenu.anchor} onClose={newMenu.close} width={220} align="end" label="New row">
           <button className="db-opt" onClick={() => { newMenu.close(); addRow(); }}>Empty row</button>
-          {db.templates.map((t) => <button key={t.id} className="db-opt" onClick={() => { newMenu.close(); api.createRow(undefined, t.id); }}>{t.name}</button>)}
+          {db.templates.map((t) => <button key={t.id} className="db-opt" onClick={() => { newMenu.close(); api.createRow(undefined, t.id); }}>{t.name}{t.repeat ? ' ↻' : ''}</button>)}
         </Popover>
       )}
       {newView.isOpen && (

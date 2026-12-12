@@ -2,9 +2,10 @@
 // sockets. A database is a page whose body holds a `DbData`; rows are kept inside it, not in the tree.
 import type {
   Action, Automation, DbData, DbDelta, FilterGroup, FilterOp, FilterRule, FormConfig, Property, PropType, PropValue,
-  RollupFn, Row, RowTemplate, SchemaOp, SelectOption, View, ViewLayout, ViewOp,
+  Repeat, RollupFn, Row, RowTemplate, SchemaOp, SelectOption, View, ViewLayout, ViewOp,
 } from '../src/types.ts';
 import { cleanRich } from './pages.ts';
+import { nextRun } from '../src/recurrence.ts';
 
 export const MAX_PROPS = 500;
 export const MAX_ROWS = 5000;
@@ -606,6 +607,24 @@ export function cleanTemplate(db: DbData, raw: unknown, id: string): RowTemplate
   const row = { props: {} } as Row;
   if (isObj(raw.props)) setValues(db, row, raw.props);
   return { id, name, props: row.props, blocks: [] };
+}
+
+// A repeat rule from a client: checked field by field. `by` and `nextAt` are always the server's.
+export function cleanRepeat(db: DbData, raw: unknown, by: string, now: number): Repeat | string {
+  if (!isObj(raw)) return 'Bad repeat.';
+  const every: Repeat['every'] | null = raw.every === 'day' || raw.every === 'week' || raw.every === 'month' ? raw.every : null;
+  if (!every) return 'Pick how often it repeats.';
+  const weekdays = Array.isArray(raw.weekdays) ? [...new Set(raw.weekdays.filter((d): d is number => Number.isInteger(d) && d >= 0 && d <= 6))].sort() : [];
+  if (every === 'week' && !weekdays.length) return 'Pick at least one day of the week.';
+  const monthDay = Number.isInteger(raw.monthDay) ? Math.min(31, Math.max(1, raw.monthDay as number)) : 1;
+  const time = typeof raw.time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(raw.time) ? raw.time : '09:00';
+  const tzOffset = Number.isInteger(raw.tzOffset) && Math.abs(raw.tzOffset as number) <= 840 ? (raw.tzOffset as number) : 0;
+  const due = typeof raw.dueProp === 'string' ? db.props.find((p) => p.id === raw.dueProp && p.type === 'date') : undefined;
+  const dueIn = Number.isInteger(raw.dueIn) ? Math.min(365, Math.max(0, raw.dueIn as number)) : 0;
+  const rule = { every, weekdays, monthDay, time, tzOffset };
+  const nextAt = nextRun(rule, now);
+  if (!nextAt) return 'That schedule never comes round.';
+  return { ...rule, ...(due ? { dueProp: due.id, dueIn } : {}), by, nextAt };
 }
 
 export function cleanAutomation(db: DbData, raw: unknown, id: string): Automation | string {

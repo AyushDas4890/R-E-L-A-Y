@@ -521,7 +521,25 @@ export interface Row {
   trashedAt?: number;
 }
 
-export interface RowTemplate { id: string; name: string; props: Record<string, PropValue>; blocks: Block[] }
+// A template that makes a row by itself on a schedule (src/recurrence.ts).
+export interface Repeat {
+  every: 'day' | 'week' | 'month';
+  // week: the days, 0 = Sunday. month: the day of the month; 31 means the last day.
+  weekdays: number[];
+  monthDay: number;
+  // `HH:MM`, local to whoever set it up; tzOffset is their Date.getTimezoneOffset().
+  time: string;
+  tzOffset: number;
+  // A date property the new row gets: the day it is made, plus dueIn days.
+  dueProp?: string;
+  dueIn?: number;
+  // Who set it up: the rows are made in their name. Set by the server.
+  by: string;
+  // When the next row is due (ms). Set by the server.
+  nextAt: number;
+}
+
+export interface RowTemplate { id: string; name: string; props: Record<string, PropValue>; blocks: Block[]; repeat?: Repeat }
 
 export interface Automation {
   id: string;
@@ -762,7 +780,7 @@ export type ClientEvent =
   | { t: 'rowUpdate'; id: string; rowId: string; props?: Record<string, PropValue>; icon?: string }
   | { t: 'rowRemove'; id: string; rowId: string; restore?: boolean }
   | { t: 'rowMove'; id: string; rowId: string; after: string | null }
-  | { t: 'dbTemplate'; id: string; op: { op: 'set'; template: { id?: string; name: string; props: Record<string, PropValue>; blocks?: Block[] } } | { op: 'remove'; templateId: string } }
+  | { t: 'dbTemplate'; id: string; op: { op: 'set'; template: { id?: string; name: string; props: Record<string, PropValue>; blocks?: Block[]; repeat?: Partial<Repeat> | null } } | { op: 'remove'; templateId: string } }
   | { t: 'dbAutomation'; id: string; op: { op: 'set'; automation: Omit<Automation, 'id'> & { id?: string } } | { op: 'remove'; automationId: string } }
   | { t: 'dbForm'; id: string; patch: Partial<FormConfig> }
   | { t: 'dbLock'; id: string; locked: boolean }
