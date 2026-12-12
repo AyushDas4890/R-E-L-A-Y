@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { answer, between, cleanPeople, connectExistingDMs, connected, emptyPeople, MAX_OPEN_REQUESTS, mayDM, remove, request, search, setBlock, stateOf, withdraw, type PeopleDoc } from './connections.ts';
+import { answer, between, cleanPeople, connectExistingDMs, connected, emptyPeople, MAX_OPEN_REQUESTS, mayDM, mayGroupDM, remove, request, search, setBlock, stateOf, withdraw, type PeopleDoc } from './connections.ts';
 import { handleProblem, normalizeHandle, suggestHandle } from './handles.ts';
 
 function people(...ids: string[]): PeopleDoc {
@@ -153,4 +153,23 @@ test('the Connections page lists connections, requests both ways and blocks', as
   assert.deepEqual(s.blocked.map((p) => p.id), ['bob']);
   assert.equal(s.me.handle, 'ann');
   assert.equal(JSON.stringify(s).includes('@x.io'), false);
+});
+
+test('group DMs: the starter must be connected to everyone; blocks and barriers anywhere in the group refuse it', () => {
+  const doc = people('ann', 'bob', 'cat', 'dan');
+  const link = (a: string, b: string) => { request(doc, a, b, id(), 1); answer(doc, b, between(doc, a, b)!.id, true, 2); };
+  link('ann', 'bob');
+  link('ann', 'cat');
+  const none = () => false;
+  const open = { creating: true, canDM: true, barred: none };
+  assert.equal(mayGroupDM(doc, 'ann', ['ann', 'bob'], open).ok, false, 'two people is a plain DM');
+  assert.equal(mayGroupDM(doc, 'ann', ['ann', 'bob', 'cat'], open).ok, true, 'bob and cat need not know each other');
+  assert.equal(mayGroupDM(doc, 'ann', ['ann', 'bob', 'dan'], open).ok, false, 'ann is not connected to dan');
+  assert.equal(mayGroupDM(doc, 'bob', ['ann', 'bob', 'cat'], open).ok, false, 'bob is not connected to cat, so he cannot start it');
+  assert.equal(mayGroupDM(doc, 'bob', ['ann', 'bob', 'cat'], { ...open, creating: false }).ok, true, 'but he can post once it exists');
+  assert.equal(mayGroupDM(doc, 'ann', ['ann', 'bob', 'cat'], { ...open, canDM: false }).ok, false);
+  assert.equal(mayGroupDM(doc, 'ann', ['ann', 'bob', 'cat'], { ...open, barred: (a, b) => a === 'bob' && b === 'cat' }).ok, false);
+  setBlock(doc, 'cat', 'bob', true, 3);
+  assert.equal(mayGroupDM(doc, 'ann', ['ann', 'bob', 'cat'], open).ok, false);
+  assert.equal(mayGroupDM(doc, 'ann', ['ann', 'b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'b7', 'b8'], open).ok, false, 'too many');
 });

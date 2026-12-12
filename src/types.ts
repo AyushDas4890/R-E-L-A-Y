@@ -790,6 +790,7 @@ export type ClientEvent =
   | { t: 'dbLock'; id: string; locked: boolean }
   | { t: 'dbSubItems'; id: string; on: boolean }
   | { t: 'myTasks' }
+  | { t: 'openGroupDM'; userIds: string[] }
   | { t: 'formSubmit'; id: string; values: Record<string, PropValue> }
   | { t: 'rowButton'; id: string; rowId: string; prop: string }
   | { t: 'pageUpload'; id: string; blockId: string; file: FileAttachment }
@@ -892,6 +893,7 @@ export type ServerEvent =
   | { t: 'boardCursor'; id: string; userId: string; name: string; page: string; x: number; y: number }
   | { t: 'dbDelta'; id: string; delta: DbDelta; by: string }
   | { t: 'myTasks'; rows: MyRowTask[] }
+  | { t: 'groupDMOpened'; channelId: string }
   | { t: 'comments'; id: string; comments: PageComment[] }
   | { t: 'suggestions'; id: string; suggestions: Suggestion[] }
   | { t: 'pageUploaded'; id: string; blockId: string; url: string; name: string }

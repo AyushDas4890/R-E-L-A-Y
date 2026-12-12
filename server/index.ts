@@ -70,7 +70,7 @@ import { consoleProvider, createMailer, type EmailProvider } from './mailer.ts';
 import { digest, digestLine, enqueue, mayEmail, recipients, takeDue, type Outbox } from './notifications.ts';
 import { applyListPatch, assignVerdict, can, isBuiltInRole, mergeWorkflows, removeVerdict, roleDeleteVerdict, roleSaveVerdict, transferVerdict, userView } from './access.ts';
 import { cleanPermissions, cleanRoles, permissionsOf, roleAllowed, roleIdOf, type Permission, type RoleDef } from '../src/roles.ts';
-import { answer, cleanPeople, connectExistingDMs, connectionsFor, emptyPeople, hitOf, mayDM, remove as removeConnection, request as requestConnection, search as searchPeople, setBlock, withdraw, type PeopleDoc } from './connections.ts';
+import { answer, cleanPeople, connectExistingDMs, connectionsFor, emptyPeople, GROUP_DM_MAX, hitOf, mayDM, mayGroupDM, remove as removeConnection, request as requestConnection, search as searchPeople, setBlock, withdraw, type PeopleDoc } from './connections.ts';
 import { handleProblem, normalizeHandle, suggestHandle } from './handles.ts';
 import { factsFor, onboardingSteps } from './onboarding.ts';
 import { cleanPrefs, mergeImport, visiblePrefs, withDnd, withEmail, withLevel, withRead } from './prefs.ts';
@@ -771,8 +771,17 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
   // Can this user put a message in this channel right now (visibility, posting policy, barriers)?
   function mayPost(ch: Channel, userId: string): boolean {
     if (!canSee(ch, userId) || !canPost(ch, db.users[userId])) return false;
+    if (isGroupDM(ch)) return groupVerdict(ch, userId).ok;
     const other = ch.kind === 'dm' ? ch.members.find((u) => u !== userId) : undefined;
     return !(other && (db.users[other]?.inactive || !dmVerdict(userId, other).ok));
+  }
+
+  // A group DM: a DM with three or more people (server/connections.ts mayGroupDM).
+  const isGroupDM = (ch: Channel) => ch.kind === 'dm' && ch.members.length > 2;
+  function groupVerdict(ch: Channel, userId: string, creating = false) {
+    return mayGroupDM(people, userId, ch.members.filter((u) => u !== DELETED_ID && !db.users[u]?.inactive), {
+      creating, canDM: allowed(userId, 'dmMembers'), barred: (a, b) => barred(a, b, db.groups, db.settings.barriers),
+    });
   }
 
   // Workflows arrive from the client as-is. Keep only well-formed ones, and only let a publisher
@@ -961,7 +970,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     for (const ch of Object.values(db.channels)) {
       if (!ch.members.includes(userId)) continue;
       ch.members = ch.kind === 'dm' ? [...new Set(ch.members.map((u) => (u === userId ? DELETED_ID : u)))] : ch.members.filter((u) => u !== userId);
-      if (ch.kind === 'dm') archiveDM(ch);
+      if (ch.kind === 'dm' && ch.members.length <= 2) archiveDM(ch);
     }
     db.scheduled = db.scheduled.filter((s) => s.userId !== userId);
     delete db.users[userId];
@@ -1006,8 +1015,8 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
           send(ws, { t: 'error', message: `Only admins can post in #${ch.name}` });
           return;
         }
-        const other = ch.kind === 'dm' ? ch.members.find((u) => u !== userId) : undefined;
-        const dm = other ? dmVerdict(userId, other) : { ok: true as const };
+        const other = ch.kind === 'dm' && !isGroupDM(ch) ? ch.members.find((u) => u !== userId) : undefined;
+        const dm = isGroupDM(ch) ? groupVerdict(ch, userId) : other ? dmVerdict(userId, other) : { ok: true as const };
         if (!dm.ok) {
           send(ws, { t: 'error', message: dm.message });
           return;
@@ -1222,6 +1231,24 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         persist();
         return;
       }
+      case 'openGroupDM': {
+        // A new conversation every time: adding someone to a group starts a fresh one, so they never see what
+        // was said before they joined.
+        if (!Array.isArray(ev.userIds) || ev.userIds.length > GROUP_DM_MAX) return;
+        const members = [...new Set([userId, ...ev.userIds.filter((u): u is string => typeof u === 'string' && Object.hasOwn(db.users, u) && !db.users[u].inactive && !db.users[u].bot)])];
+        const ch: Channel = { id: `dm-g-${randomUUID()}`, name: '', topic: '', kind: 'dm', members, createdAt: Date.now() };
+        const verdict = groupVerdict(ch, userId, true);
+        if (!verdict.ok) {
+          send(ws, { t: 'error', message: verdict.message });
+          return;
+        }
+        ch.name = ch.id;
+        db.channels[ch.id] = ch;
+        persist();
+        broadcastChannel(ch, { t: 'channel', channel: ch });
+        send(ws, { t: 'groupDMOpened', channelId: ch.id });
+        return;
+      }
       case 'openDM': {
         if (typeof ev.userId !== 'string' || !Object.hasOwn(db.users, ev.userId) || db.users[ev.userId].inactive) return;
         const verdict = dmVerdict(userId, ev.userId);
@@ -1294,8 +1321,8 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       case 'huddle': {
         const ch = db.channels[ev.channelId];
         if (!ch || !canSee(ch, userId)) return;
-        const other = ch.kind === 'dm' ? ch.members.find((u) => u !== userId) : undefined;
-        const dmCall = ev.action === 'join' && other ? dmVerdict(userId, other) : { ok: true as const };
+        const other = ch.kind === 'dm' && !isGroupDM(ch) ? ch.members.find((u) => u !== userId) : undefined;
+        const dmCall = ev.action !== 'join' ? { ok: true as const } : isGroupDM(ch) ? groupVerdict(ch, userId) : other ? dmVerdict(userId, other) : { ok: true as const };
         if (!dmCall.ok) {
           send(ws, { t: 'error', message: dmCall.message });
           return;

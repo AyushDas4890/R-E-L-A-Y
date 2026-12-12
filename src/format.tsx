@@ -34,6 +34,11 @@ export function initials(name: string): string {
 
 export function channelLabel(ch: Channel, users: Record<string, User>, me: string): string {
   if (ch.kind !== 'dm') return ch.name;
+  // A group DM is named after the people in it: "Ann, Bob and Cat", or "Ann, Bob and 4 others".
+  if (ch.members.length > 2) {
+    const names = ch.members.filter((m) => m !== me).map((m) => (users[m] ? personLabel(users[m], users) : 'Someone'));
+    return names.length <= 3 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : `${names.slice(0, 2).join(', ')} and ${names.length - 2} others`;
+  }
   const other = ch.members.find((m) => m !== me) ?? me;
   return personLabel(users[other], users);
 }

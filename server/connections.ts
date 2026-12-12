@@ -118,6 +118,34 @@ export function mayDM(doc: PeopleDoc, a: string, b: string, opts: { bot: string;
   return { ok: true };
 }
 
+export const GROUP_DM_MAX = 8;
+
+// A group DM (3 to 8 people). To start one, the starter must be connected to everyone in it. To start one or
+// post in it, nobody in it may have blocked, or be barred from, anyone else in it, and the poster's role must
+// allow direct messages. Removing a connection later does not throw anyone out: the group keeps its history.
+export function mayGroupDM(
+  doc: PeopleDoc, from: string, members: string[],
+  opts: { creating: boolean; canDM: boolean; barred: (a: string, b: string) => boolean },
+): { ok: true } | { ok: false; message: string } {
+  const all = [...new Set(members)];
+  if (all.length < 3) return { ok: false, message: 'A group needs at least three people.' };
+  if (all.length > GROUP_DM_MAX) return { ok: false, message: `A group can have up to ${GROUP_DM_MAX} people.` };
+  if (!all.includes(from)) return { ok: false, message: 'You aren’t in this group.' };
+  if (!opts.canDM) return { ok: false, message: 'Your role in this workspace can’t send direct messages.' };
+  for (const a of all) {
+    for (const b of all) {
+      if (a >= b) continue;
+      if (opts.barred(a, b)) return { ok: false, message: 'An information barrier separates people in this group.' };
+      if (blocked(doc, a, b)) return { ok: false, message: 'Someone in this group has blocked someone else in it.' };
+    }
+  }
+  if (opts.creating) {
+    const stranger = all.find((u) => u !== from && !connected(doc, from, u));
+    if (stranger) return { ok: false, message: 'Connect with everyone first: you can start a group only with your connections.' };
+  }
+  return { ok: true };
+}
+
 export function stateOf(doc: PeopleDoc, me: string, other: string): PersonState {
   const c = between(doc, me, other);
   if (!c) return 'none';

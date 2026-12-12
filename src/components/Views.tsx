@@ -6,6 +6,13 @@ import { channelLabel, RichText, timeLabel } from '../format.tsx';
 import { mentionsUser } from '../premium.ts';
 import { Avatar } from './Avatar.tsx';
 import { Icon } from './Icon.tsx';
+import { Dialog } from '@astryxdesign/core/Dialog';
+import { VStack } from '@astryxdesign/core/VStack';
+import { HStack } from '@astryxdesign/core/HStack';
+import { Heading } from '@astryxdesign/core/Heading';
+import { Text } from '@astryxdesign/core/Text';
+import { Button } from '@astryxdesign/core/Button';
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 
 type ActivityTab = 'all' | 'mentions' | 'threads' | 'dms';
 
@@ -90,6 +97,7 @@ export function SavedView() {
 // Direct messages: one row per conversation with its latest line.
 export function DmsView({ onNew }: { onNew: () => void }) {
   const { snap, openChannel } = useRelayCtx();
+  const [grouping, setGrouping] = useState(false);
   const rows = Object.values(snap.channels)
     .filter((c) => c.kind === 'dm')
     .map((c) => ({ c, last: [...snap.messages].reverse().find((m) => m.channelId === c.id && !m.threadId) }))
@@ -99,7 +107,7 @@ export function DmsView({ onNew }: { onNew: () => void }) {
       <header className="channel-head">
         <div className="channel-head-top">
           <div className="channel-title"><h2>Direct messages</h2></div>
-          <div className="head-actions"><button className="send-btn" onClick={onNew}>New message</button></div>
+          <div className="head-actions"><button className="ghost-btn" onClick={() => setGrouping(true)}>New group</button><button className="send-btn" onClick={onNew}>New message</button></div>
         </div>
       </header>
       <div className="feed">
@@ -108,7 +116,7 @@ export function DmsView({ onNew }: { onNew: () => void }) {
           const other = c.members.find((m) => m !== snap.me) ?? snap.me;
           return (
             <button key={c.id} className="feed-item" onClick={() => openChannel(c.id)}>
-              <Avatar user={snap.users[other]} size={36} online={snap.online.includes(other)} />
+              {c.members.length > 2 ? <span className="group-dm-mark" aria-hidden><Icon n="users" size={18} /></span> : <Avatar user={snap.users[other]} size={36} online={snap.online.includes(other)} />}
               <div className="feed-body">
                 <small><b>{channelLabel(c, snap.users, snap.me)}</b>{last ? ` · ${timeLabel(last.ts)}` : ''}</small>
                 <p className="feed-preview">{last ? `${last.userId === snap.me ? 'You: ' : ''}${last.text.replace(/<@[^>]+>/g, '@…').slice(0, 120)}` : 'No messages yet'}</p>
@@ -117,7 +125,38 @@ export function DmsView({ onNew }: { onNew: () => void }) {
           );
         })}
       </div>
+      {grouping && <NewGroup onClose={() => setGrouping(false)} />}
     </>
+  );
+}
+
+// Starts a group DM with some of your connections in this workspace (3 to 8 people, you included). The server
+// checks the same rule (server/connections.ts mayGroupDM) and opens the new conversation.
+const GROUP_MAX = 8;
+function NewGroup({ onClose }: { onClose: () => void }) {
+  const { snap, send, connections } = useRelayCtx();
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const mine = new Set(connections?.connected.map((p) => p.id) ?? []);
+  const people = Object.values(snap.users).filter((u) => u.id !== snap.me && !u.bot && !u.inactive && mine.has(u.id)).sort((a, b) => a.name.localeCompare(b.name));
+  const toggle = (id: string, on: boolean) => setPicked((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; });
+  const ok = picked.size >= 2 && picked.size <= GROUP_MAX - 1;
+  const start = () => { if (ok) { send({ t: 'openGroupDM', userIds: [...picked] }); onClose(); } };
+  return (
+    <Dialog isOpen onOpenChange={(o) => { if (!o) onClose(); }} width={440} purpose="form" padding={6} aria-label="New group conversation">
+      <VStack gap={4}>
+        <VStack gap={1}>
+          <Heading level={2}>New group</Heading>
+          <Text type="supporting">Pick two to seven of your connections. Only the people you pick can read it.</Text>
+        </VStack>
+        {people.length < 2
+          ? <Text type="supporting">You need at least two connections in this workspace. Connect with people from the People directory.</Text>
+          : <VStack gap={2}>{people.map((u) => <CheckboxInput key={u.id} label={u.name} value={picked.has(u.id)} isDisabled={!picked.has(u.id) && picked.size >= GROUP_MAX - 1} onChange={(on) => toggle(u.id, on)} />)}</VStack>}
+        <HStack gap={2} hAlign="end">
+          <Button label="Cancel" onClick={onClose} />
+          <Button variant="primary" label={ok ? `Start group of ${picked.size + 1}` : 'Start group'} isDisabled={!ok} onClick={start} />
+        </HStack>
+      </VStack>
+    </Dialog>
   );
 }
 

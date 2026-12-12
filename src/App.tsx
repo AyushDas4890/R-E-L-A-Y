@@ -410,6 +410,9 @@ export default function App() {
     if (name?.trim()) send({ t: 'renameWorkspace', name: name.trim() });
   };
 
+  // A group DM this tab just started opens as soon as the server has made it.
+  useEffect(() => listen((ev) => { if (ev.t === 'groupDMOpened') setTimeout(() => openChannel(ev.channelId), 0); }), [listen, openChannel]);
+
   // DMs open only between connections (spec 2026-12-teams-connections-roles, section 3): offer to connect first.
   const dmWith = async (userId: string) => {
     const next = personAction(connections, snap.me, userId);
