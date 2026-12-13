@@ -162,3 +162,30 @@ test('the flow shows how long stages hold work, how long handoffs wait, and what
   assert.equal(flowOf(p, [done], 40 * D).finishedLately, 0, 'only the last 30 days');
   assert.deepEqual([durationText(null), durationText(H / 2), durationText(H), durationText(5 * H), durationText(D), durationText(2.25 * D)], ['—', 'under an hour', '1 hour', '5 hours', '1 day', '2.3 days']);
 });
+
+test('next step says plainly what happens next, and whose move it is', async () => {
+  const { nextStep } = await import('./pipelineView.ts');
+  const team = () => 'Team';
+  const line: Pipeline = { ...p, stages: [
+    { id: 'a', name: 'Design', team: { kind: 'group', id: 'g1' }, checklist: ['Mockups'] },
+    { id: 'b', name: 'Build', team: { kind: 'group', id: 'g2' }, checklist: [] },
+  ] };
+  const onA = { id: 'ann', on: (t: { id: string }) => t.id === 'g1', manages: false, uploads: true };
+  const onB = { id: 'bo', on: (t: { id: string }) => t.id === 'g2', manages: false, uploads: true };
+  const base = { id: 'i', pipelineId: 'p', title: 'Door', notes: '', stageId: 'a', state: 'active', checks: { a: [{ text: 'Mockups', done: false }] }, files: [], links: [], comments: [], timeline: [], createdBy: 'ann', createdAt: 0, updatedAt: 0 } as unknown as WorkItem;
+  assert.deepEqual(nextStep(line, base, onA, team), { text: 'Your team’s turn: 1 checklist item left, then hand it to Build', mine: true, tone: 'action', action: 'checklist' });
+  assert.equal(nextStep(line, base, onB, team).text, 'With Design (Team)');
+  const ready = { ...base, checks: { a: [{ text: 'Mockups', done: true }] } } as WorkItem;
+  assert.equal(nextStep(line, ready, onA, team).action, 'handoff');
+  const sent = { ...ready, handoff: { from: 'a', to: 'b', by: 'ann', note: '', at: 0 } } as WorkItem;
+  assert.equal(nextStep(line, sent, onA, team).text, 'Waiting for Build (Team) to accept');
+  assert.equal(nextStep(line, sent, onB, team).action, 'accept');
+  const blocked = { ...base, blocked: { by: 'ann', reason: 'Need copy', at: 0 } } as WorkItem;
+  assert.equal(nextStep(line, blocked, onA, team).action, 'unblock');
+  assert.equal(nextStep(line, blocked, onB, team).tone, 'blocked');
+  const last = { ...base, stageId: 'b', checks: {} } as WorkItem;
+  assert.equal(nextStep(line, last, onB, team).action, 'finish');
+  assert.equal(nextStep(line, { ...base, state: 'done' } as WorkItem, onA, team).tone, 'done');
+  const boss = { id: 'boss', on: () => false, manages: true, uploads: true };
+  assert.equal(nextStep(line, sent, boss, team).mine, false, 'a manager is not told it is their turn');
+});

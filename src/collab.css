@@ -166,3 +166,6 @@
   .pipeline-board { scroll-snap-type: x mandatory; }
   .pipeline-board .pipeline-column { scroll-snap-align: start; }
 }
+
+/* "How it works" on the pipelines board: four steps side by side, wrapping on a phone. */
+.pipeline-help-step { flex: 1 1 200px; min-width: 0; max-width: 320px; }

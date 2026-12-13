@@ -30,7 +30,7 @@ import { Table, proportional, type TableColumn } from '@astryxdesign/core/Table'
 import { useRelayCtx } from '../ctx.ts';
 import { promptDialog } from '../dialogs.ts';
 import { checksAt, LIMITS, openDeps, progressOf, sees, stageIndex, stageOf, waitingFor, type Pipeline, type PipelineEvent, type Stage, type WorkItem } from '../pipelines.ts';
-import { actorFromSnapshot, BOARD_FILTERS, columnsOf, daysOnStage, dropOn, durationText, flowOf, handoffsForSpace, matchesText, overdue, passes, teamFromValue, teamName, teamOptions, teamValue, timelineText, type BoardFilter, type DropTarget, type StageFlow } from '../pipelineView.ts';
+import { actorFromSnapshot, BOARD_FILTERS, columnsOf, daysOnStage, dropOn, durationText, flowOf, handoffsForSpace, matchesText, nextStep, overdue, passes, teamFromValue, teamName, teamOptions, teamValue, timelineText, type BoardFilter, type DropTarget, type NextStep, type StageFlow } from '../pipelineView.ts';
 import { healthOf, HEALTH_KINDS, type HealthKind } from '../workHealth.ts';
 import { draftFrom, PIPELINE_TEMPLATES } from '../pipelineTemplates.ts';
 import { Icon } from './Icon.tsx';
@@ -74,6 +74,9 @@ export function PipelinesView({ spaceFilter, onClearFilter, openItem, onOpened }
   const [insights, setInsights] = useState(false);
   // Health looks across every pipeline, so it replaces the board instead of sitting above it.
   const [health, setHealth] = useState(false);
+  // The "How it works" strip shows until someone hides it; the button in the header brings it back.
+  const [help, setHelp] = useState(() => { try { return localStorage.getItem(HELP_KEY) !== 'hidden'; } catch { return true; } });
+  const showHelp = (on: boolean) => { setHelp(on); try { localStorage.setItem(HELP_KEY, on ? 'shown' : 'hidden'); } catch { /* storage blocked */ } };
 
   // A card dropped on a column: the same handoff, accept and move the drawer offers, with the same questions.
   const dropped = (dragged: WorkItem, target: DropTarget) => {
@@ -99,13 +102,14 @@ export function PipelinesView({ spaceFilter, onClearFilter, openItem, onOpened }
       <HStack gap={2} hAlign="between" vAlign="center" wrap="wrap">
         <VStack gap={1}>
           <Heading level={1}>Pipelines</Heading>
-          <Text type="supporting" as="p">Work moves from team to team. When a stage’s checklist is done, drag the card on to the next stage; that team accepts it.</Text>
+          <Text type="supporting" as="p">Work moves through stages like a production line. Each stage belongs to a team; when one team is done, it hands the work to the next.</Text>
         </VStack>
         <HStack gap={2} wrap="wrap">
+          {pipeline && !space && !health && !help && <Button label="How it works" variant="ghost" onClick={() => showHelp(true)} />}
           {live.length > 0 && !space && <ToggleButton label="Health" isPressed={health} onPressedChange={setHealth} />}
           {live.length > 1 && !space && !health && <Selector label="Pipeline" isLabelHidden options={live.map((p) => ({ value: p.id, label: p.name }))} value={pipeline?.id} onChange={setPicked} />}
           {pipeline && !space && !health && (me.manages || me.on(pipeline.stages[0].team)) && <Button variant="primary" label="New item" icon={<Icon n="plus" />} onClick={() => void newItem()} />}
-          {pipeline && !space && !health && <ToggleButton label="Insights" isPressed={insights} onPressedChange={setInsights} />}
+          {pipeline && !space && !health && <ToggleButton label="Stats" isPressed={insights} onPressedChange={setInsights} />}
           {pipeline && !space && !health && me.manages && <Button label="Edit pipeline" onClick={() => setSetup(pipeline)} />}
           {me.manages && !space && <Button label="New pipeline" onClick={() => setSetup('new')} />}
         </HStack>
@@ -116,9 +120,13 @@ export function PipelinesView({ spaceFilter, onClearFilter, openItem, onOpened }
       ) : health && pipeline ? (
         <HealthPanel onOpen={setOpen} />
       ) : !pipeline ? (
-        <EmptyState headingLevel={2} title="No pipelines yet" description={me.manages ? 'Set one up: name the stages, like Design → Development → QA → Release, and give each to a team.' : 'Someone with “Manage pipelines” sets them up. You’ll see the ones your teams are on.'} />
+        <EmptyState headingLevel={2} title="No pipelines yet"
+          description={me.manages
+            ? 'A pipeline is a line of stages, like Design → Development → QA, each owned by a team. Work starts on the first stage and each team hands it to the next. Choose New pipeline and start from a template.'
+            : 'A pipeline moves work from team to team, stage by stage. Someone with “Manage pipelines” sets them up; you’ll see the ones your teams are on.'} />
       ) : (
         <>
+          {help && <HowItWorks pipeline={pipeline} onHide={() => showHelp(false)} />}
           <HStack gap={2} wrap="wrap" vAlign="center">
             {/* The filters don't wrap, so on a phone they scroll sideways like the board below them. */}
             <ScrollableArea axis="inline" label="Filters" className="pipeline-filters">
@@ -294,10 +302,12 @@ function ItemCard({ item, pipeline, onOpen, drag }: { item: WorkItem; pipeline: 
   const { snap } = useRelayCtx();
   const stage = stageOf(pipeline, item.stageId);
   const days = daysOnStage(item, Date.now());
+  const step = nextStep(pipeline, item, actorFromSnapshot(snap), (t) => teamName(t, snap));
   return (
     <ClickableCard label={`Open ${item.title}`} padding={3} onClick={() => onOpen(item.id)} draggable {...drag}>
       <VStack gap={2}>
         <Text weight="semibold">{item.title}</Text>
+        {item.state === 'active' && <StepLine step={step} />}
         <HStack gap={1} wrap="wrap">
           <Token size="sm" label={item.state === 'done' ? 'Done' : stage?.name ?? ''} color={item.state === 'done' ? 'green' : 'blue'} />
           {item.blocked && <Token size="sm" color="red" label="Blocked" />}
@@ -338,6 +348,7 @@ function ItemDrawer({ item, pipeline, onOpenItem, onClose }: { item: WorkItem; p
   const sender = !!item.handoff && (me.manages || me.on(stageOf(pipeline, item.handoff.from)!.team));
   const checks = checksAt(pipeline, item, item.stageId);
   const open = checks.filter((c) => !c.done).length;
+  const step = nextStep(pipeline, item, me, (t) => teamName(t, snap));
   const [notes, setNotes] = useState(item.notes);
   useEffect(() => setNotes(item.notes), [item.notes]);
   const [link, setLink] = useState('');
@@ -407,7 +418,27 @@ function ItemDrawer({ item, pipeline, onOpenItem, onClose }: { item: WorkItem; p
                 } />
             )}
 
-            <DependsOn item={item} working={working} onOpenItem={onOpenItem} onChange={(ids) => op({ op: 'depends', ids })} />
+            {item.state === 'active' && (
+              <Card padding={4} variant={step.mine ? 'blue' : 'muted'}>
+                <VStack gap={2}>
+                  <Text type="supporting" size="sm" weight="semibold">What happens next</Text>
+                  <Text weight={step.mine ? 'semibold' : undefined}>{step.text}</Text>
+                  {step.action === 'checklist' && <Text type="supporting" size="sm">Tick the items below as you finish them. The hand-off button unlocks when they’re all done.</Text>}
+                  {step.action === 'accept' && <Text type="supporting" size="sm">Accepting moves it onto your stage and gives you its checklist. Returning sends it back, and they see your reason.</Text>}
+                  {(step.action === 'handoff' || step.action === 'finish') && <Text type="supporting" size="sm">{step.action === 'handoff' ? 'The next team is asked to accept it. You can add a note for them.' : 'It moves to Done.'}</Text>}
+                  {!step.mine && me.manages && (working || receiving) && <Text type="supporting" size="sm">You manage pipelines, so you can act on it for that team.</Text>}
+                </VStack>
+              </Card>
+            )}
+
+            {item.state === 'active' && (
+              <VStack gap={2}>
+                <Heading level={3}>{stage?.name} checklist</Heading>
+                {checks.length === 0 && <Text type="supporting" size="sm">No checklist for this stage: it can be handed on any time.</Text>}
+                {checks.map((c, i) => <CheckboxInput key={i} label={c.text} value={c.done} isDisabled={!working} onChange={(done) => op({ op: 'check', index: i, done })} />)}
+                {working && <TextInput label="Add a checklist item" isLabelHidden placeholder="Add a checklist item, press Enter" value={check} onChange={setCheck} onEnter={() => { if (check.trim()) { op({ op: 'itemUpdate', patch: { addCheck: check } }); setCheck(''); } }} />}
+              </VStack>
+            )}
 
             {working && !item.handoff && (
               <HStack gap={2} wrap="wrap">
@@ -418,14 +449,8 @@ function ItemDrawer({ item, pipeline, onOpenItem, onClose }: { item: WorkItem; p
             )}
             {working && open > 0 && !item.handoff && <Text type="supporting" size="sm">{open} checklist {open === 1 ? 'item' : 'items'} left before it can be handed on.</Text>}
 
-            {item.state === 'active' && (
-              <VStack gap={2}>
-                <Heading level={3}>{stage?.name} checklist</Heading>
-                {checks.length === 0 && <Text type="supporting" size="sm">No checklist for this stage.</Text>}
-                {checks.map((c, i) => <CheckboxInput key={i} label={c.text} value={c.done} isDisabled={!working} onChange={(done) => op({ op: 'check', index: i, done })} />)}
-                {working && <TextInput label="Add a checklist item" isLabelHidden placeholder="Add a checklist item, press Enter" value={check} onChange={setCheck} onEnter={() => { if (check.trim()) { op({ op: 'itemUpdate', patch: { addCheck: check } }); setCheck(''); } }} />}
-              </VStack>
-            )}
+
+            <DependsOn item={item} working={working} onOpenItem={onOpenItem} onChange={(ids) => op({ op: 'depends', ids })} />
 
             <VStack gap={3}>
               <Selector label="Assignee" hasClear options={assignable.map((u) => ({ value: u.id, label: u.name }))} value={item.assignee ?? null} isDisabled={!working} onChange={(v: string | null) => op({ op: 'itemUpdate', patch: { assignee: v ?? null } })} />
@@ -527,6 +552,46 @@ function DependsOn({ item, working, onOpenItem, onChange }: { item: WorkItem; wo
       )}
     </VStack>
   );
+}
+
+const HELP_KEY = 'relay.pipelineHelp';
+
+// The rules of a pipeline in four steps, told with this pipeline's own stages and teams.
+function HowItWorks({ pipeline, onHide }: { pipeline: Pipeline; onHide: () => void }) {
+  const { snap } = useRelayCtx();
+  const first = pipeline.stages[0];
+  const last = pipeline.stages.at(-1)!;
+  const line = pipeline.stages.map((s) => s.name).join(' → ');
+  const steps: [string, string][] = [
+    ['Start', `${teamName(first.team, snap)} adds an item to ${first.name} with New item.`],
+    ['Do the work', 'The team on the item’s stage works on it and ticks off that stage’s checklist.'],
+    ['Hand it on', `When the checklist is done, they hand it to the next stage with a note: ${line}.`],
+    ['Accept or return', `The next team accepts it, or sends it back with a reason. On ${last.name}, the last team finishes it.`],
+  ];
+  return (
+    <Card padding={4} variant="muted">
+      <VStack gap={3}>
+        <HStack gap={2} hAlign="between" vAlign="center">
+          <Heading level={2}>How {pipeline.name} works</Heading>
+          <Button size="sm" variant="ghost" label="Hide" onClick={onHide} />
+        </HStack>
+        <HStack gap={4} wrap="wrap" vAlign="start">
+          {steps.map(([title, text], i) => (
+            <HStack key={title} gap={2} vAlign="start" className="pipeline-help-step">
+              <Token size="sm" color="blue" label={String(i + 1)} />
+              <VStack gap={0.5}><Text weight="semibold">{title}</Text><Text type="supporting" size="sm">{text}</Text></VStack>
+            </HStack>
+          ))}
+        </HStack>
+        <Text type="supporting" size="sm">Every card says what happens next and whose turn it is. Open a card to act on it, or drag it onto the next column.</Text>
+      </VStack>
+    </Card>
+  );
+}
+
+// The next step on a card: bold and blue when it is your move.
+function StepLine({ step }: { step: NextStep }) {
+  return <Text size="sm" color={step.mine ? 'accent' : 'secondary'} weight={step.mine ? 'semibold' : undefined}>{step.text}</Text>;
 }
 
 type Ask = { title: string; message?: string; label: string; placeholder?: string; confirmLabel: string; required?: string; onOk: (text: string) => void };

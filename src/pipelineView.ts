@@ -221,3 +221,39 @@ export function durationText(ms: number | null): string {
   const days = Math.round((hours / 24) * 10) / 10;
   return `${days} ${days === 1 ? 'day' : 'days'}`;
 }
+
+// What should happen next to an item, said plainly, and whether it is this person's move. Shown on every card
+// and at the top of the item's panel, so nobody has to know the rules to know what to do.
+export type NextAction = 'checklist' | 'handoff' | 'finish' | 'accept' | 'unblock';
+export interface NextStep { text: string; mine: boolean; tone: 'action' | 'waiting' | 'blocked' | 'done'; action?: NextAction }
+
+export function nextStep(p: Pipeline, item: WorkItem, a: Actor, teamOf: (t: Pipeline['stages'][number]['team']) => string): NextStep {
+  if (item.state === 'done') return { text: 'Finished', mine: false, tone: 'done' };
+  if (p.archived) return { text: 'This pipeline is archived', mine: false, tone: 'waiting' };
+  // "Your turn" means your team's stage. People who manage pipelines can act anywhere, but it isn't their turn.
+  const on = (s: Pipeline['stages'][number] | undefined) => !!s && a.on(s.team);
+  const at = p.stages.findIndex((s) => s.id === item.stageId);
+  const stage = p.stages[at];
+  const next = p.stages[at + 1];
+  if (item.handoff) {
+    const to = p.stages.find((s) => s.id === item.handoff!.to);
+    const from = p.stages.find((s) => s.id === item.handoff!.from);
+    return on(to)
+      ? { text: `Your team’s turn: accept it, or return it to ${from?.name ?? 'the last stage'} with a reason`, mine: true, tone: 'action', action: 'accept' }
+      : { text: `Waiting for ${to?.name ?? 'the next stage'} (${to ? teamOf(to.team) : 'its team'}) to accept`, mine: false, tone: 'waiting' };
+  }
+  if (item.blocked) {
+    return on(stage)
+      ? { text: `Blocked: ${item.blocked.reason}. Unblock it when it can go on`, mine: true, tone: 'blocked', action: 'unblock' }
+      : { text: `Blocked on ${stage?.name ?? 'its stage'}: ${item.blocked.reason}`, mine: false, tone: 'blocked' };
+  }
+  if (!on(stage)) return { text: `With ${stage?.name ?? 'another stage'} (${stage ? teamOf(stage.team) : 'another team'})`, mine: false, tone: 'waiting' };
+  const left = (item.checks[item.stageId] ?? stage.checklist.map((text) => ({ text, done: false }))).filter((c) => !c.done).length;
+  if (left) {
+    const then = next ? `, then hand it to ${next.name}` : ', then finish it';
+    return { text: `Your team’s turn: ${left} checklist ${left === 1 ? 'item' : 'items'} left${then}`, mine: true, tone: 'action', action: 'checklist' };
+  }
+  return next
+    ? { text: `Ready: hand it to ${next.name}`, mine: true, tone: 'action', action: 'handoff' }
+    : { text: 'Ready: this is the last stage, so finish it', mine: true, tone: 'action', action: 'finish' };
+}
