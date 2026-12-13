@@ -359,6 +359,13 @@ export function panelFor(id: RowActionId): PanelKind | null {
   }
 }
 
+// A team as a noun in copy: "Design team", or "Everyone" for the default space. A name that already ends in
+// "team" ("Design team") isn't given a second one.
+export function teamNoun(ctx: Pick<PipelineCtx, 'teamLabel' | 'isEveryone'>, team: TeamRef): string {
+  const label = ctx.teamLabel(team);
+  return ctx.isEveryone(team) || /\bteam$/i.test(label) ? label : `${label} team`;
+}
+
 // The stage an item is on, and its 1-based position: "Stage 2 of 4".
 export function stageAt(p: Pipeline, item: WorkItem): { stage: Stage | undefined; index: number; count: number } {
   const stage = stageOf(p, item.stageId);

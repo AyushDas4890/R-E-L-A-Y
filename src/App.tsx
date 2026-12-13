@@ -91,7 +91,10 @@ export default function App() {
   const [resetting, setResetting] = useState(false);
   useEffect(() => { setResetting(siteRoute === 'reset'); }, [siteRoute]);
   const session = token ? { token, invite } : null;
-  const { snap, typing, error, authError, analytics, workspaces, atHome, home, connections, found, lastWorkspace, connected, online, epoch, send, listen, clearError, switchWorkspace, goHome } = useRelay(session, { openPipelineItem: (id) => openPipelineItem(id) });
+  // A pipeline toast's "Open". Set further down, once a workspace is showing; a render that stops earlier (at
+  // Home, signing in) leaves it as it was, so the toast never reaches a function that doesn't exist yet.
+  const openPipelineItemRef = useRef<((id: string) => void) | null>(null);
+  const { snap, typing, error, authError, analytics, workspaces, atHome, home, connections, found, lastWorkspace, connected, online, epoch, send, listen, clearError, switchWorkspace, goHome } = useRelay(session, { openPipelineItem: (id) => openPipelineItemRef.current?.(id) });
   const calls = useHuddleCalls(send, listen, online, snap ? `${snap.workspace.id}:${snap.me}` : '');
   const leave = () => {
     void signOut();
@@ -408,6 +411,7 @@ export default function App() {
   const togglePanel = (kind: 'canvas' | 'list' | 'details') => setPanel(panel?.kind === kind ? null : { kind });
 
   const openPipelineItem = (id: string) => { setPipelineItem(id); showView('pipelines'); };
+  openPipelineItemRef.current = openPipelineItem;
   const openDecision = (id: string) => { setDecisionShown(id); showView('decisions'); };
   const ctx = { snap, send, typing, openThread, openChannel, openPipelineItem, openDecision, messagePerson: (userId: string) => void dmWith(userId), analytics, calls, listen, online, epoch, connections };
   const admin = isAdmin(me);

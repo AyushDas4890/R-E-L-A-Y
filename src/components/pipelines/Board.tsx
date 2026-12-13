@@ -26,7 +26,7 @@ import { dropOn, enteredStageAt, itemState, matchesText, overdue, SHOW_FILTERS, 
 import { memberCount, peopleText, teamMembers } from '../../pipelineSetup.ts';
 import { Icon } from '../Icon.tsx';
 import { ItemRow } from './ItemRow.tsx';
-import type { BoardProps, PipelineCtx, RowDrag } from './types.ts';
+import { teamNoun, type BoardProps, type PipelineCtx, type RowDrag } from './types.ts';
 
 // How many finished items "Show done items" and "Show 20 more" reveal at a time.
 const DONE_PAGE = 20;
@@ -45,7 +45,7 @@ interface ColumnData {
 }
 
 // "Design team", or "Everyone" for the default space.
-const teamText = (ctx: PipelineCtx, stage: Stage): string => (ctx.isEveryone(stage.team) ? ctx.teamLabel(stage.team) : `${ctx.teamLabel(stage.team)} team`);
+const teamText = (ctx: PipelineCtx, stage: Stage): string => teamNoun(ctx, stage.team);
 
 // "1 check", "3 checks".
 const checksText = (n: number): string => `${n} ${n === 1 ? 'check' : 'checks'}`;

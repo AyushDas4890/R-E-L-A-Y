@@ -197,6 +197,8 @@ export function PipelinesView({ openItem, onOpened, onOpenAdmin }: { openItem?: 
   }, [openItem]);
 
   const closeDrawer = useCallback(() => setDrawer(null), []);
+  // The item went away (finished elsewhere, out of sight): forget it, so it doesn't pop back up if it returns.
+  useEffect(() => { if (drawer && !ctx.itemOf(drawer.id)) setDrawer(null); }, [drawer, ctx]);
   const setPanel = useCallback((panel: PanelKind | null) => setDrawer((d) => (d ? { ...d, panel, moveTo: panel === 'move' ? d.moveTo : null } : d)), []);
 
   // --- Row 1 ---

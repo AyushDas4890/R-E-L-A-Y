@@ -14,7 +14,7 @@ import { Stepper, Step } from '@astryxdesign/core/Stepper';
 import type { Pipeline, Stage } from '../../pipelines.ts';
 import { durationText, flowOf, type StageFlow } from '../../pipelineView.ts';
 import { memberCount, peopleText } from '../../pipelineSetup.ts';
-import type { HowItWorksProps, PipelineCtx } from './types.ts';
+import { teamNoun, type HowItWorksProps, type PipelineCtx } from './types.ts';
 
 // The model sentence (section 2). It also appears in the empty states.
 export const MODEL_SENTENCE = 'A pipeline is a line of teams. An item is one piece of work moving down the line. Each stage belongs to one team: the team ticks its checklist, then hands the item off to the next team, who accepts it or sends it back.';
@@ -34,9 +34,8 @@ const BUTTONS: { verb: string; text: string }[] = [
 
 // The step title: "Design · Design team (6 people)". The default space reads "Everyone (42 people)".
 function stageTitle(ctx: PipelineCtx, stage: Stage): string {
-  const team = ctx.teamLabel(stage.team);
   const people = peopleText(memberCount(stage.team, ctx.snap));
-  return `${stage.name} · ${ctx.isEveryone(stage.team) ? team : `${team} team`} (${people})`;
+  return `${stage.name} · ${teamNoun(ctx, stage.team)} (${people})`;
 }
 
 // The sentences under one stage of the walkthrough. Shared wording with set-up's Check step.

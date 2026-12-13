@@ -32,7 +32,7 @@ import { teamFromValue, teamOptions, teamValue } from '../../pipelineView.ts';
 import { canSave, memberCount, peopleText, setupProblems, teamChoices, teamMembers, type DraftProblem } from '../../pipelineSetup.ts';
 import { PIPELINE_TEMPLATES, templateStages } from '../../pipelineTemplates.ts';
 import { createdPipelineId, NO_SAVE_ANSWER, usePipelineRequest } from './usePipelineRequest.ts';
-import { STORAGE_KEYS, type PipelineCtx, type PipelineSetupProps, type SetupDraftStored, type SetupSection } from './types.ts';
+import { STORAGE_KEYS, teamNoun, type PipelineCtx, type PipelineSetupProps, type SetupDraftStored, type SetupSection } from './types.ts';
 import { Icon } from '../Icon.tsx';
 
 const SECTIONS: { value: SetupSection; label: string }[] = [
@@ -435,8 +435,7 @@ export function PipelineSetup({ ctx, mode, initial, section: startSection, stage
 // "Everyone (42 people)". A stage with no team yet says so.
 function stageTitle(ctx: PipelineCtx, name: string, team: TeamRef | null): string {
   if (!team) return `${name} · No team yet`;
-  const label = ctx.teamLabel(team);
-  return `${name} · ${ctx.isEveryone(team) ? label : `${label} team`} (${peopleText(memberCount(team, ctx.snap))})`;
+  return `${name} · ${teamNoun(ctx, team)} (${peopleText(memberCount(team, ctx.snap))})`;
 }
 
 // The sentences under one stage, worded as How it works' walkthrough.
