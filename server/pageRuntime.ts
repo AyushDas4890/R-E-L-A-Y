@@ -10,6 +10,7 @@ import {
   MAX_PAGES, isTrashed, levelFor, newPage, nextOrder, nodeFor, orderAfter, parentFor, spaceAllows, subtree, visibleNodes, type PageBody, type Spaces,
 } from './pages.ts';
 import { table } from './guards.ts';
+import type { PagesIndex } from './pageStore.ts';
 import type { Core, Handler, PageDeps, Target } from './pageCore.ts';
 import { createDbRuntime, titleOfRow } from './dbRuntime.ts';
 import { createCollabRuntime, visibleSpaces } from './collabRuntime.ts';
@@ -439,6 +440,7 @@ export function createPageRuntime(deps: PageDeps) {
           };
           delete copy.trashedAt;
           delete copy.publish;
+          delete copy.formLink;
           delete copy.verified;
           index.pages[copy.id] = copy;
           const body = await bodyOf(id);
@@ -447,13 +449,26 @@ export function createPageRuntime(deps: PageDeps) {
           if (body.db) {
             // Rows are copied with new ids; relations to other databases are kept as they were.
             next.db = structuredClone(body.db);
+            // A copy doesn't repeat until someone sets it up again: the rule belongs to the original's author.
+            for (const tpl of next.db.templates) delete tpl.repeat;
+            // Relations to itself (sub-items among them) point at the copy, row ids included.
+            const selfProps = next.db.props.filter((p) => p.relation?.dbId === id);
+            for (const p of selfProps) p.relation!.dbId = copy.id;
+            const rowIds = new Map<string, string>();
             for (const r of next.db.rows) {
               const old = r.id;
               r.id = newId();
+              rowIds.set(old, r.id);
               const rb = await bodyOf(`${id}.${old}`);
               if (rb.blocks.length) {
                 bodies.set(`${copy.id}.${r.id}`, { id: `${copy.id}.${r.id}`, version: 1, blocks: cloneBlocks(rb.blocks, newId) });
                 touchBody(`${copy.id}.${r.id}`);
+              }
+            }
+            for (const r of next.db.rows) {
+              for (const p of selfProps) {
+                const v = r.props[p.id];
+                if (Array.isArray(v)) r.props[p.id] = (v as string[]).map((x) => rowIds.get(x)).filter((x): x is string => !!x);
               }
             }
           }
@@ -651,11 +666,13 @@ export function createPageRuntime(deps: PageDeps) {
         for (const [key, tabs] of open) if (!seen.has(key.split('.')[0]) && tabs.delete(ws)) deps.send(ws, { t: 'pageRevoked', id: key });
       }
     },
-    // Every page body and every database row's own body, for the admin's export (server/exportData.ts). Rows with
-    // no content of their own are left out. Loads through the cache, so unsaved edits are included.
-    exportBodies: async (): Promise<Record<string, PageBody>> => {
+    // The pages an admin's export holds (server/exportData.ts): the ones they can open, so other people's
+    // private pages stay out, as they do in the app. With each, its body and every database row's own body
+    // (rows with no content of their own are left out). Loads through the cache, so unsaved edits are included.
+    exportFor: async (userId: string): Promise<{ index: PagesIndex; bodies: Record<string, PageBody> }> => {
+      const pages = Object.fromEntries(Object.entries(index.pages).filter(([, p]) => levelOf(p, userId) !== 'none'));
       const out: Record<string, PageBody> = {};
-      for (const id of Object.keys(index.pages)) {
+      for (const id of Object.keys(pages)) {
         const body = await bodyOf(id).catch(() => null);
         if (!body) continue;
         out[id] = body;
@@ -664,7 +681,7 @@ export function createPageRuntime(deps: PageDeps) {
           if (rb?.blocks.length) out[`${id}.${row.id}`] = rb;
         }
       }
-      return out;
+      return { index: { ...index, pages }, bodies: out };
     },
     // Whether a link still works. Cheap: it reads the index only.
     isPublished: (token: string): boolean => !!publishedPage(token),

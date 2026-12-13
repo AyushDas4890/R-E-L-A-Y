@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { endPushOnSignOut } from './pushClient.ts';
 import { mentionsUser } from './premium.ts';
 import { usePrefs } from './notify.ts';
 import { currentSession, SESSION_EVENT, signOutHere } from './auth.ts';
@@ -231,6 +232,7 @@ export function useAuthToken(): { token: string | null; ready: boolean; signOut:
   }, []);
 
   const signOut = useCallback(async () => {
+    await endPushOnSignOut();
     await signOutHere();
     forgetPlaces();
     setToken(null);

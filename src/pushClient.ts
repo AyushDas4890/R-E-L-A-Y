@@ -56,3 +56,17 @@ export async function disablePush(send: (ev: ClientEvent) => void): Promise<void
   send({ t: 'pushUnsubscribe', endpoint: sub.endpoint });
   await sub.unsubscribe().catch(() => undefined);
 }
+
+// Signing out ends this browser's subscription with the push service, so nothing meant for this person reaches
+// whoever signs in next. Every workspace drops the dead subscription the next time it tries it.
+export async function endPushOnSignOut(): Promise<void> {
+  const sub = await currentSubscription().catch(() => null);
+  await sub?.unsubscribe().catch(() => undefined);
+}
+
+// A browser with push on tells each workspace it opens, so the switch means the same everywhere.
+export async function resendPush(send: (ev: ClientEvent) => void): Promise<void> {
+  if (!pushSupported() || Notification.permission !== 'granted') return;
+  const sub = await currentSubscription().catch(() => null);
+  if (sub) send({ t: 'pushSubscribe', sub: sub.toJSON() });
+}

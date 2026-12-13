@@ -211,11 +211,13 @@ export function createDbRuntime(core: Core): Handler & { runRepeats: () => Promi
       const t = core.now();
       for (const entry of index.repeats.filter((r) => r.at <= t)) {
         const page = getPage(index.pages, entry.db);
-        if (!page || page.kind !== 'database' || page.trashedAt !== undefined) {
+        if (!page || page.kind !== 'database') {
           index.repeats = index.repeats.filter((r) => r !== entry);
           core.touchIndex();
           continue;
         }
+        // In the trash: it waits, and picks up again if the database is restored.
+        if (page.trashedAt !== undefined) continue;
         const body = await core.bodyOf(page.id);
         const db = body.db;
         const tpl = db?.templates.find((x) => x.id === entry.template);

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { resendPush } from './pushClient.ts';
 import { Ctx } from './ctx.ts';
 import { channelLabel } from './format.tsx';
 import { useAuthToken, useLastRead, useOlderHistory, useRelay, useUnread } from './store.ts';
@@ -203,6 +204,9 @@ export default function App() {
       }),
     [listen],
   );
+  // Push notifications that are on in this browser are on in every workspace it opens.
+  useEffect(() => { if (snap) void resendPush(send); }, [snap?.workspace.id]);
+
   // ?channel=<id> links (a push notification) open that conversation once the workspace has loaded.
   const channelLink = useRef(params.get('channel'));
   useEffect(() => {

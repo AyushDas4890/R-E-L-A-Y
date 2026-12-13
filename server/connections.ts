@@ -128,7 +128,8 @@ export function mayGroupDM(
   opts: { creating: boolean; canDM: boolean; barred: (a: string, b: string) => boolean },
 ): { ok: true } | { ok: false; message: string } {
   const all = [...new Set(members)];
-  if (all.length < 3) return { ok: false, message: 'A group needs at least three people.' };
+  // Three to start one; a group whose people have since left the workspace keeps working for the rest.
+  if (opts.creating && all.length < 3) return { ok: false, message: 'A group needs at least three people.' };
   if (all.length > GROUP_DM_MAX) return { ok: false, message: `A group can have up to ${GROUP_DM_MAX} people.` };
   if (!all.includes(from)) return { ok: false, message: 'You aren’t in this group.' };
   if (!opts.canDM) return { ok: false, message: 'Your role in this workspace can’t send direct messages.' };

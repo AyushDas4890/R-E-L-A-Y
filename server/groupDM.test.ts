@@ -55,6 +55,9 @@ test('a group starts only with the starter’s connections, and everyone in it c
   assert.equal(jon.ev.some((e) => e.t === 'channel' && e.channel.id === id), false);
   assert.equal((await jon.ask({ t: 'send', channelId: id, text: 'let me in' })).some((e) => e.t === 'message'), false);
 
+  // the same people again open the same group
+  const again = await gina.ask({ t: 'openGroupDM', userIds: ['ivy', 'hal'] });
+  assert.equal(again.find((e) => e.t === 'groupDMOpened')!.channelId, id);
   // a block inside the group stops posting
   await ivy.ask({ t: 'block', userId: 'hal', on: true });
   assert.match(errorIn(await hal.ask({ t: 'send', channelId: id, text: 'still here?' }))!.message, /blocked/);

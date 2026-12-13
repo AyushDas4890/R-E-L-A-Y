@@ -836,3 +836,37 @@ test('my tasks: rows that name me and are not done, only from databases I can op
   assert.deepEqual(rows.map((x) => x.title), ['Mine']);
   assert.deepEqual(rows[0].done, { prop: status.id, value: done.id });
 });
+
+test('the admin export holds the pages the admin can open, not other people’s private pages', async () => {
+  const r = await room();
+  const a = r.join('ann');
+  await r.say(a, { t: 'pageCreate', parentId: null, shared: false, title: 'Ann diary' });
+  await r.say(a, { t: 'pageCreate', parentId: null, shared: true, title: 'Team plan' });
+  const out = await r.rt.exportFor('root');
+  const titles = Object.values(out.index.pages).map((p) => p.title);
+  assert.ok(titles.includes('Team plan'));
+  assert.ok(!titles.includes('Ann diary'));
+  assert.ok(Object.values(out.index.pages).every((p) => Object.hasOwn(out.bodies, p.id)));
+});
+
+test('duplicating a database: sub-items point at the copy, repeats and the public form link stay with the original', async () => {
+  const r = await room();
+  const a = r.join('ann');
+  const { id, data } = await makeDb(r, a);
+  const title = data().props[0].id;
+  await r.say(a, { t: 'rowCreate', id, props: { [title]: 'Top' } });
+  const top = r.last(a, 'dbDelta')!.delta.rows![0].id;
+  await r.say(a, { t: 'rowCreate', id, under: top });
+  await r.say(a, { t: 'dbTemplate', id, op: { op: 'set', template: { name: 'Daily', props: {}, repeat: { every: 'day', time: '09:00', tzOffset: 0 } } } });
+  await r.say(a, { t: 'dbForm', id, patch: { enabled: true, public: true } });
+  await r.say(a, { t: 'pageDuplicate', id });
+  const copyId = r.last(a, 'pageCreated')!.id;
+  assert.equal(r.index.pages[copyId].formLink, undefined);
+  await r.say(a, { t: 'dbGet', id: copyId });
+  const copy = (r.last(a, 'dbData') as Extract<ServerEvent, { t: 'dbData' }>).db;
+  assert.equal(copy.templates[0].repeat, undefined);
+  const parent = copy.props.find((p) => p.id === copy.subItems!.parent)!;
+  assert.equal(parent.relation!.dbId, copyId);
+  const kid = copy.rows.find((x) => Array.isArray(x.props[parent.id]) && (x.props[parent.id] as string[]).length)!;
+  assert.ok(copy.rows.some((x) => x.id === (kid.props[parent.id] as string[])[0]), 'the link names a row of the copy');
+});

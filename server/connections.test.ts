@@ -163,6 +163,7 @@ test('group DMs: the starter must be connected to everyone; blocks and barriers 
   const none = () => false;
   const open = { creating: true, canDM: true, barred: none };
   assert.equal(mayGroupDM(doc, 'ann', ['ann', 'bob'], open).ok, false, 'two people is a plain DM');
+  assert.equal(mayGroupDM(doc, 'ann', ['ann', 'bob'], { ...open, creating: false }).ok, true, 'a group someone left keeps working');
   assert.equal(mayGroupDM(doc, 'ann', ['ann', 'bob', 'cat'], open).ok, true, 'bob and cat need not know each other');
   assert.equal(mayGroupDM(doc, 'ann', ['ann', 'bob', 'dan'], open).ok, false, 'ann is not connected to dan');
   assert.equal(mayGroupDM(doc, 'bob', ['ann', 'bob', 'cat'], open).ok, false, 'bob is not connected to cat, so he cannot start it');

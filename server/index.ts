@@ -75,6 +75,7 @@ import { handleProblem, normalizeHandle, suggestHandle } from './handles.ts';
 import { factsFor, onboardingSteps } from './onboarding.ts';
 import { cleanPrefs, mergeImport, visiblePrefs, withDnd, withEmail, withLevel, withRead } from './prefs.ts';
 import { createPageRuntime } from './pageRuntime.ts';
+import { FORM_AUTHOR } from './dbRuntime.ts';
 import { buildExport } from './exportData.ts';
 import { NOT_FOUND_HTML, publishHeaders, renderPublished } from './publish.ts';
 import { toICS } from './ics.ts';
@@ -319,7 +320,7 @@ const production = process.env.NODE_ENV === 'production';
 const authStore = await createAuthStore(createStore<AuthDoc>(emptyAuthDoc, path.join(dataDir, 'auth.json'), 'better-auth'));
 // Old id per email, filled once the workspaces are loaded (below), so people from the old sign-in keep their accounts.
 let legacyByEmail = new Map<string, string>();
-const relayAuth = createRelayAuth({ env: process.env, store: authStore, mail: mail ?? (production ? null : consoleProvider()), legacy: () => legacyByEmail, reserved: new Set([BOT_ID, DELETED_ID]) });
+const relayAuth = createRelayAuth({ env: process.env, store: authStore, mail: mail ?? (production ? null : consoleProvider()), legacy: () => legacyByEmail, reserved: new Set([BOT_ID, DELETED_ID, FORM_AUTHOR]) });
 if (!relayAuth.on) console.error('BETTER_AUTH_SECRET is not set: sign-in is off. Set it to a long random value.');
 if (production && !mail) console.warn('No email provider (RELAY_EMAIL_PROVIDER): new email sign-ups cannot be verified. Provider sign-in still works.');
 console.log(`Auth: Better Auth${relayAuth.providers.length ? ` with ${relayAuth.providers.join(', ')}` : ', email and password only'}.`);
@@ -1262,6 +1263,8 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       case 'pushSubscribe': {
         const sub = cleanSub(ev.sub, Date.now());
         if (!sub) return;
+        // One browser, one person: whoever subscribed it before here no longer gets its notifications.
+        for (const [uid, subs] of Object.entries(db.pushSubs)) if (uid !== userId && subs.some((s) => s.endpoint === sub.endpoint)) db.pushSubs[uid] = subs.filter((s) => s.endpoint !== sub.endpoint);
         db.pushSubs[userId] = addSub(db.pushSubs[userId] ?? [], sub);
         persist();
         return;
@@ -1281,6 +1284,14 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         const verdict = groupVerdict(ch, userId, true);
         if (!verdict.ok) {
           send(ws, { t: 'error', message: verdict.message });
+          return;
+        }
+        // The same people again: open the group they already have rather than a second one.
+        const same = (c: Channel) => c.kind === 'dm' && c.id.startsWith('dm-g-') && c.members.length === members.length && members.every((u) => c.members.includes(u));
+        const existing = Object.values(db.channels).find(same);
+        if (existing) {
+          send(ws, { t: 'channel', channel: existing });
+          send(ws, { t: 'groupDMOpened', channelId: existing.id });
           return;
         }
         ch.name = ch.id;
@@ -1812,7 +1823,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         if (!allowed(userId, 'manageWorkspace')) return;
         audit(userId, 'data.export', 'Full workspace export');
         // Chat, plus pages, databases, whiteboards, pipelines and decisions (server/exportData.ts).
-        void pages.exportBodies().then((bodies) => send(ws, { t: 'export', data: buildExport(db, outside.pageIndex, bodies, new Date()) }));
+        void pages.exportFor(userId).then(({ index, bodies }) => send(ws, { t: 'export', data: buildExport(db, index, bodies, new Date()) }));
         return;
       }
     }
