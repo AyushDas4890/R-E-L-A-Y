@@ -41,7 +41,8 @@ export function myTasks(input: MyTasksInput): MyTask[] {
   for (const it of input.pipelines.items) {
     const p = live.get(it.pipelineId);
     if (!p || it.state !== 'active' || it.assignee !== input.me) continue;
-    out.push({ key: `item:${it.id}`, title: it.title || 'Untitled', where: p.name, due: day(it.due), target: { kind: 'item', id: it.id } });
+    const stage = p.stages?.find((s) => s.id === it.stageId)?.name;
+    out.push({ key: `item:${it.id}`, title: it.title || 'Untitled', where: stage ? `${p.name} · ${stage}` : p.name, due: day(it.due), target: { kind: 'item', id: it.id } });
   }
   for (const d of input.decisions) {
     if (d.status !== 'open' || d.owner !== input.me) continue;

@@ -66,16 +66,16 @@ export function timelineText(e: TimelineEntry, nameOf: (userId: string) => strin
     case 'created': return `${who} started it in ${stage(e.stageId)}`;
     case 'handoff': return `${who} handed it from ${stage(e.from)} to ${stage(e.to)}${note(e.note)}`;
     case 'accepted': return `${who} accepted it into ${stage(e.stageId)}`;
-    case 'returned': return `${who} returned it to ${stage(e.stageId)}${note(e.note)}`;
-    case 'withdrawn': return `${who} withdrew the handoff`;
+    case 'returned': return `${who} sent it back to ${stage(e.stageId)}${note(e.note)}`;
+    case 'withdrawn': return `${who} took back the handoff`;
     case 'blocked': return `${who} marked it blocked${note(e.reason)}`;
     case 'unblocked': return `${who} unblocked it`;
     case 'finished': return `${who} finished it`;
     case 'file': return e.version > 1 ? `${who} added version ${e.version} of ${e.name}` : `${who} added ${e.name}`;
     case 'assigned': return e.to ? `${who} assigned it to ${nameOf(e.to)}` : `${who} unassigned it`;
     case 'moved': return `${who} moved it to ${stage(e.stageId)}${note(e.note)}`;
-    case 'waits': return e.count ? `${who} said it waits on ${e.count === 1 ? 'another item' : `${e.count} other items`}` : `${who} said it no longer waits on anything`;
-    case 'ready': return 'Everything it waited on is finished, so it can go ahead';
+    case 'waits': return e.count ? `${who} said it needs ${e.count === 1 ? 'another item' : `${e.count} other items`} first` : `${who} said it no longer needs anything first`;
+    case 'ready': return 'Everything it needed first is finished, so it can go ahead';
   }
 }
 
@@ -239,7 +239,7 @@ export function nextStep(p: Pipeline, item: WorkItem, a: Actor, teamOf: (t: Pipe
     const to = p.stages.find((s) => s.id === item.handoff!.to);
     const from = p.stages.find((s) => s.id === item.handoff!.from);
     return on(to)
-      ? { text: `Your team’s turn: accept it, or return it to ${from?.name ?? 'the last stage'} with a reason`, mine: true, tone: 'action', action: 'accept' }
+      ? { text: `Your team’s turn: accept it, or send it back to ${from?.name ?? 'the last stage'} with a reason`, mine: true, tone: 'action', action: 'accept' }
       : { text: `Waiting for ${to?.name ?? 'the next stage'} (${to ? teamOf(to.team) : 'its team'}) to accept`, mine: false, tone: 'waiting' };
   }
   if (item.blocked) {
@@ -249,6 +249,12 @@ export function nextStep(p: Pipeline, item: WorkItem, a: Actor, teamOf: (t: Pipe
   }
   if (!on(stage)) return { text: `With ${stage?.name ?? 'another stage'} (${stage ? teamOf(stage.team) : 'another team'})`, mine: false, tone: 'waiting' };
   const left = (item.checks[item.stageId] ?? stage.checklist.map((text) => ({ text, done: false }))).filter((c) => !c.done).length;
+  // Sent back: the reason stays in front of the team until they hand it off again.
+  const back = sentBackOf(item, p);
+  if (back) {
+    const said = back.note.trim() ? `: “${back.note.trim()}”` : '';
+    return { text: `Sent back by ${back.stageName}${said}. Fix it, then hand it to ${next?.name ?? back.stageName} again`, mine: true, tone: 'action', action: left ? 'checklist' : 'handoff' };
+  }
   if (left) {
     const then = next ? `, then hand it to ${next.name}` : ', then finish it';
     return { text: `Your team’s turn: ${left} checklist ${left === 1 ? 'item' : 'items'} left${then}`, mine: true, tone: 'action', action: 'checklist' };
@@ -256,4 +262,151 @@ export function nextStep(p: Pipeline, item: WorkItem, a: Actor, teamOf: (t: Pipe
   return next
     ? { text: `Ready: hand it to ${next.name}`, mine: true, tone: 'action', action: 'handoff' }
     : { text: 'Ready: this is the last stage, so finish it', mine: true, tone: 'action', action: 'finish' };
+}
+
+// --- For the redesigned pages (docs/specs/2026-12-pipelines-redesign.md, section 2) ---
+
+// Whether the item is "sent back": the latest handoff-like entry is a return, and nothing has moved it since.
+// A new handoff, a manager's move or accepting clears it; a return that fell off the capped timeline gives null,
+// so a stale reason is never shown. `stageName` is the stage that sent it back.
+export interface SentBack { by: string; note: string; at: number; stageName: string }
+const TURNS = new Set<TimelineEntry['kind']>(['handoff', 'accepted', 'returned', 'withdrawn', 'moved', 'created', 'finished']);
+export function sentBackOf(item: WorkItem, p?: Pipeline): SentBack | null {
+  if (item.state !== 'active' || item.handoff) return null;
+  for (let i = item.timeline.length - 1; i >= 0; i -= 1) {
+    const e = item.timeline[i];
+    if (!TURNS.has(e.kind)) continue;
+    if (e.kind !== 'returned') return null;
+    let stageName = 'the next stage';
+    for (let j = i - 1; j >= 0; j -= 1) {
+      const h = item.timeline[j];
+      if (h.kind === 'handoff') {
+        stageName = (p && stageOf(p, h.to)?.name) || stageName;
+        break;
+      }
+    }
+    return { by: e.by, note: e.note, at: e.at, stageName };
+  }
+  return null;
+}
+
+// Token's own colour values (npx astryx component Token).
+export type TokenColor = 'default' | 'red' | 'orange' | 'yellow' | 'green' | 'teal' | 'cyan' | 'blue' | 'purple' | 'pink' | 'gray';
+export type ItemStateKind = 'toAccept' | 'waiting' | 'sentBack' | 'ready' | 'inProgress' | 'blocked' | 'done';
+export interface ItemState { kind: ItemStateKind; text: string; color: TokenColor }
+
+const checksLeft = (p: Pipeline, item: WorkItem): { done: number; total: number } => {
+  const stage = stageOf(p, item.stageId);
+  const list = item.checks[item.stageId] ?? (stage?.checklist ?? []).map((text) => ({ text, done: false }));
+  return { done: list.filter((c) => c.done).length, total: list.length };
+};
+
+// The one state token an item shows, the same on rows, in the drawer, in Your turn and in Needs attention.
+// Blocked replaces whatever it would show otherwise.
+export function itemState(p: Pipeline, item: WorkItem, a: Actor): ItemState {
+  if (item.state === 'done') return { kind: 'done', text: 'Done', color: 'green' };
+  if (item.blocked) return { kind: 'blocked', text: 'Blocked', color: 'red' };
+  if (item.handoff) {
+    const to = stageOf(p, item.handoff.to);
+    return a.manages || (!!to && a.on(to.team))
+      ? { kind: 'toAccept', text: 'To accept', color: 'blue' }
+      : { kind: 'waiting', text: `Waiting for ${to?.name ?? 'the next stage'} to accept`, color: 'gray' };
+  }
+  if (sentBackOf(item, p)) return { kind: 'sentBack', text: 'Sent back', color: 'orange' };
+  const { done, total } = checksLeft(p, item);
+  if (done === total) return { kind: 'ready', text: stageIndex(p, item.stageId) === p.stages.length - 1 ? 'Ready to finish' : 'Ready to hand off', color: 'default' };
+  return { kind: 'inProgress', text: `In progress · ${done} of ${total}`, color: 'gray' };
+}
+
+// The extra tokens, shown only when true: late, and still needing other items first.
+export function itemFlags(item: WorkItem, today: string): { text: string; color: TokenColor }[] {
+  const out: { text: string; color: TokenColor }[] = [];
+  if (overdue(item, today)) out.push({ text: 'Overdue', color: 'red' });
+  if (item.state === 'active' && item.openDeps) out.push({ text: `Needs ${item.openDeps} first`, color: 'gray' });
+  return out;
+}
+
+// What a row's Actions menu offers: only what applies, with the reason when the rules refuse it right now.
+export type RowActionId = 'handoff' | 'finish' | 'accept' | 'sendBack' | 'takeBack' | 'block' | 'unblock' | 'open' | 'move';
+export type RowAction = { kind: 'action'; id: RowActionId; label: string; disabledReason?: string } | { kind: 'divider' };
+
+// The handoff rules' refusal, said the way a row says it.
+function handoffReason(p: Pipeline, item: WorkItem, a: Actor): string | undefined {
+  const v = handoff(p, structuredClone(item), a, '', 0);
+  if (v.ok) return undefined;
+  const { done, total } = checksLeft(p, item);
+  const left = total - done;
+  if (left && /checklist/.test(v.message)) return `Tick ${left} more ${left === 1 ? 'check' : 'checks'} first`;
+  return v.message;
+}
+
+export function rowActions(p: Pipeline, item: WorkItem, a: Actor): RowAction[] {
+  const out: RowAction[] = [];
+  const act = (id: RowActionId, label: string, disabledReason?: string) => out.push(disabledReason ? { kind: 'action', id, label, disabledReason } : { kind: 'action', id, label });
+  // What the server allows: the stage's team, or someone who manages pipelines.
+  const can = (stageId: string | undefined) => {
+    const s = stageId ? stageOf(p, stageId) : undefined;
+    return a.manages || (!!s && a.on(s.team));
+  };
+  if (!p.archived && item.state === 'active') {
+    const next = p.stages[stageIndex(p, item.stageId) + 1];
+    if (can(item.stageId)) act(next ? 'handoff' : 'finish', next ? `Hand off to ${next.name}` : 'Finish', handoffReason(p, item, a));
+    if (item.handoff && can(item.handoff.to)) {
+      act('accept', 'Accept');
+      act('sendBack', 'Send back…');
+    }
+    if (item.handoff && can(item.handoff.from)) act('takeBack', 'Take back…');
+    if (can(item.stageId)) act(item.blocked ? 'unblock' : 'block', item.blocked ? 'Unblock' : 'Mark blocked…');
+  }
+  act('open', 'Open');
+  if (a.manages && !p.archived) {
+    out.push({ kind: 'divider' });
+    act('move', 'Move to another stage…');
+  }
+  return out;
+}
+
+// Days between two yyyy-mm-dd dates, counted in whole days (both read the same way, so time zones cancel out).
+const dayNumber = (day: string): number => Math.round(Date.parse(`${day}T00:00:00Z`) / 86_400_000);
+
+// The words after a due date: "(today)", "(in 6 days)", "(2 days late)".
+export function dueText(due: string, today: string): string {
+  const n = dayNumber(due) - dayNumber(today);
+  if (n === 0) return '(today)';
+  return n > 0 ? `(in ${n} ${n === 1 ? 'day' : 'days'})` : `(${-n} ${n === -1 ? 'day' : 'days'} late)`;
+}
+
+// A yyyy-mm-dd date as "Fri 19 Dec", built as a local date so it never shifts a day across time zones. Fixed
+// English names, so it reads the same everywhere and in tests.
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export function dayText(day: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(day);
+  if (!m) return day;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+}
+
+// The board's "Show" choices for the redesign: active items only, and no "waiting" (that is Your turn's
+// "To accept" now). Done is never counted.
+export type ShowFilter = 'everything' | 'teams' | 'mine' | 'blocked' | 'overdue';
+export const SHOW_FILTERS: { value: ShowFilter; label: string }[] = [
+  { value: 'everything', label: 'Everything' },
+  { value: 'teams', label: 'My teams’ stages' },
+  { value: 'mine', label: 'Assigned to me' },
+  { value: 'blocked', label: 'Blocked' },
+  { value: 'overdue', label: 'Overdue' },
+];
+export function shows(filter: ShowFilter, p: Pipeline, item: WorkItem, a: Actor, today: string): boolean {
+  if (item.state !== 'active') return false;
+  switch (filter) {
+    case 'everything': return true;
+    case 'mine': return item.assignee === a.id;
+    case 'teams': {
+      const stage = stageOf(p, item.stageId);
+      return !!stage && a.on(stage.team);
+    }
+    case 'blocked': return !!item.blocked;
+    case 'overdue': return overdue(item, today);
+  }
 }

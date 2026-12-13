@@ -230,3 +230,46 @@ test('stuck work is escalated once per handoff, due date and block', () => {
   item.state = 'done';
   assert.deepEqual(escalations(p, item, 11 * day, '2027-01-11'), []);
 });
+
+test('accepting can set or clear who is on it, in the same step', () => {
+  const ready = () => {
+    const { p, item } = started();
+    check(p, item, ann, 0, true, 2);
+    item.assignee = 'ann';
+    handoff(p, item, ann, 'go', 3);
+    return { p, item };
+  };
+  const cleared = ready();
+  ok(accept(cleared.p, cleared.item, dan, 4, { clear: true }));
+  assert.equal(cleared.item.assignee, undefined);
+  assert.equal(cleared.item.timeline.at(-1)!.kind, 'accepted', 'clearing adds no entry');
+
+  const set = ready();
+  ok(accept(set.p, set.item, dan, 4, { clear: true, to: 'u2' }));
+  assert.equal(set.item.assignee, 'u2');
+  assert.deepEqual(set.item.timeline.slice(-2).map((t) => t.kind), ['accepted', 'assigned']);
+  assert.deepEqual(set.item.timeline.at(-1), { kind: 'assigned', to: 'u2', at: 4, by: 'dan' });
+
+  const kept = ready();
+  ok(accept(kept.p, kept.item, dan, 4));
+  assert.equal(kept.item.assignee, 'ann', 'without an owner the assignee is left alone');
+  assert.deepEqual(kept.item.timeline.slice(-1).map((t) => t.kind), ['accepted']);
+
+  const refusedOne = ready();
+  refused(accept(refusedOne.p, refusedOne.item, ann, 4, { clear: true, to: 'u2' }), /Development/);
+  assert.equal(refusedOne.item.assignee, 'ann', 'a refused accept changes nothing');
+});
+
+test('stages can be reordered, but not so a waiting handoff skips a stage', () => {
+  const { p, item } = started();
+  const [d, v, q] = p.stages;
+  assert.equal(stagesChange(p, [d, q, v], [item]).ok, true, 'nothing is waiting, so any order is fine');
+  check(p, item, ann, 0, true, 2);
+  handoff(p, item, ann, 'go', 3);
+  refused(stagesChange(p, [d, q, v], [item]), /Accept or take back the handoff into Development first/);
+  refused(stagesChange(p, [v, d, q], [item]), /take back the handoff/);
+  assert.equal(stagesChange(p, [d, v, q], [item]).ok, true, 'the same order');
+  assert.equal(stagesChange(p, [{ ...d, name: 'Sketching' }, v, q], [item]).ok, true, 'renaming a stage is fine');
+  assert.equal(stagesChange(p, [d, q, v], [{ ...item, state: 'done' }]).ok, true, 'finished items don’t count');
+  assert.equal(stagesChange(p, [d, q, v], [{ ...item, pipelineId: 'other' }]).ok, true, 'nor items in other pipelines');
+});

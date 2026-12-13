@@ -295,9 +295,15 @@ export function createPipelines(deps: PipelineDeps) {
         if (verdict.ok) news = item.state === 'done' ? { stageId: p.stages[0].id, kind: 'finished' } : { stageId: item.handoff!.to, kind: 'handoff' };
         break;
       }
-      case 'accept':
-        verdict = accept(p, item, a, t);
+      case 'accept': {
+        // Ownership follows the work: an assignee who isn't on the receiving team is cleared, and the person who
+        // accepts can name who is on it now (someone on that team who can see the pipeline; anyone else is ignored).
+        const to = item.handoff && stageOf(p, item.handoff.to);
+        const clear = !!item.assignee && !!to && !actorFor(item.assignee).on(to.team);
+        const want = typeof ev.assignee === 'string' && to && sees(p, actorFor(ev.assignee)) && actorFor(ev.assignee).on(to.team) ? ev.assignee : undefined;
+        verdict = accept(p, item, a, t, { clear, to: want });
         break;
+      }
       case 'return': {
         const from = item.handoff?.from;
         verdict = giveBack(p, item, a, note, t);
@@ -365,8 +371,10 @@ export function createPipelines(deps: PipelineDeps) {
     deps.persist();
     pushAll();
     if (news) tell(p, news.stageId, userId, news.kind, item);
-    const entry = item.timeline.at(-1);
-    if (entry && entry !== lastBefore) announce(p, item, entry, userId);
+    // Every entry this op added is announced (accepting and assigning in one op makes two), in order.
+    const start = lastBefore ? item.timeline.lastIndexOf(lastBefore) + 1 : 0;
+    if (!lastBefore || start > 0) for (const e of item.timeline.slice(start)) announce(p, item, e, userId);
+    else if (item.timeline.at(-1) !== lastBefore) announce(p, item, item.timeline.at(-1)!, userId);
     if (!wasDone && item.state === 'done') {
       readyDependents(item, userId);
       deps.persist();

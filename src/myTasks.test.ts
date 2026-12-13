@@ -15,9 +15,9 @@ const input = (): MyTasksInput => ({
   },
   channels: { launch: { id: 'launch', name: 'launch', kind: 'public' } as never },
   pipelines: {
-    pipelines: [{ id: 'p', name: 'Hiring', archived: false } as never, { id: 'old', name: 'Old', archived: true } as never],
+    pipelines: [{ id: 'p', name: 'Hiring', archived: false, stages: [{ id: 'offer', name: 'Offer' }] } as never, { id: 'old', name: 'Old', archived: true } as never],
     items: [
-      { id: 'i1', pipelineId: 'p', title: 'Offer letter', state: 'active', assignee: 'ann', due: '2026-12-30' } as never,
+      { id: 'i1', pipelineId: 'p', title: 'Offer letter', state: 'active', assignee: 'ann', due: '2026-12-30', stageId: 'offer' } as never,
       { id: 'i2', pipelineId: 'old', title: 'Archived', state: 'active', assignee: 'ann' } as never,
       { id: 'i3', pipelineId: 'p', title: 'Finished', state: 'done', assignee: 'ann' } as never,
     ],
@@ -34,6 +34,7 @@ test('gathers what is assigned to me from every source, and leaves out done, arc
   assert.deepEqual(titles, ['decision:Pick a vendor', 'item:Offer letter', 'list:QA pass', 'row:Write copy']);
   const list = myTasks(input()).find((t) => t.target.kind === 'list')!;
   assert.equal(list.where, '#launch');
+  assert.equal(myTasks(input()).find((t) => t.target.kind === 'item')!.where, 'Hiring · Offer', 'a pipeline item says its pipeline and stage');
 });
 
 test('groups by due date, soonest first', () => {

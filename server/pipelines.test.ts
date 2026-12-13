@@ -313,3 +313,85 @@ test('stuck work goes up once: the updates channel and the people who manage pip
   assert.equal(rt.escalate('1970-01-11'), false, 'once');
   assert.deepEqual(db.workItems[0].escalated, [`handoff:${7 * day}`]);
 });
+
+// Accepting sets or clears the owner in the same op, and every entry it adds is announced
+// (docs/specs/2026-12-pipelines-redesign.md, section 9).
+async function acceptRig() {
+  const { createPipelines } = await import('./pipelineRuntime.ts');
+  const stages = [
+    { id: 'design', name: 'Design', team: { kind: 'group' as const, id: 'design' }, checklist: [] },
+    { id: 'build', name: 'Build', team: { kind: 'group' as const, id: 'build' }, checklist: [] },
+    { id: 'qa', name: 'QA', team: { kind: 'group' as const, id: 'qa' }, checklist: [] },
+  ];
+  const waiting = (id: string, over: Partial<WorkItem> = {}): WorkItem => ({
+    id, pipelineId: 'p', title: id, notes: '', stageId: 'design', state: 'active', assignee: 'ann', checks: {}, files: [], links: [], comments: [],
+    handoff: { from: 'design', to: 'build', by: 'ann', note: '', at: 1 },
+    timeline: [{ kind: 'handoff', from: 'design', to: 'build', note: '', at: 1, by: 'ann' }], createdBy: 'ann', createdAt: 0, updatedAt: 0, ...over,
+  });
+  const db = {
+    pipelines: [{ id: 'p', name: 'Line', description: '', stages, createdBy: 'boss', createdAt: 0, channelId: 'ops' }],
+    workItems: [waiting('cleared'), waiting('named'), waiting('self'), waiting('outsider')],
+    groups: [
+      { id: 'design', handle: 'design', name: 'Design', members: ['ann'] },
+      { id: 'build', handle: 'build', name: 'Build', members: ['bo', 'bea'] },
+      { id: 'qa', handle: 'qa', name: 'QA', members: ['quinn'] },
+    ],
+    users: Object.fromEntries([...['ann', 'bo', 'bea', 'quinn'].map((id) => [id, { id, name: id, role: 'member' }]), ['boss', { id: 'boss', name: 'boss', role: 'owner' }]]),
+    roles: [],
+  };
+  const sent: string[] = [];
+  const rt = createPipelines({
+    db: db as never, onSpace: () => false, spacesFor: () => [], online: () => [], sendToUser: () => undefined, offload: async (f) => f, persist: () => undefined, audit: () => undefined,
+    dm: (to, text, itemId) => sent.push(`dm ${to} ${itemId}: ${text.split('\n')[1]}`), post: (ch, text, itemId) => sent.push(`post ${ch} ${itemId}: ${text.split('\n')[1]}`),
+    now: () => 5,
+  });
+  const find = (id: string) => db.workItems.find((i) => i.id === id)!;
+  return { rt, db, sent, find };
+}
+
+test('accepting clears an assignee who isn’t on the receiving team, and can name who is on it now', async () => {
+  const { rt, sent, find } = await acceptRig();
+  // Bo (Build) accepts: Ann (Design) was on it and isn't on Build, so she is cleared.
+  assert.equal(await rt.handle('bo', { t: 'pipeline', op: 'accept', id: 'cleared' }), undefined);
+  assert.equal(find('cleared').stageId, 'build');
+  assert.equal(find('cleared').assignee, undefined);
+  assert.deepEqual(sent.filter((s) => s.includes(' cleared:')), ['post ops cleared: bo accepted it into Build'], 'the channel still hears it; Ann no longer does');
+
+  // Bo accepts and names Bea: both entries are announced, and Bea hears she has it.
+  await rt.handle('bo', { t: 'pipeline', op: 'accept', id: 'named', assignee: 'bea' });
+  assert.equal(find('named').assignee, 'bea');
+  assert.deepEqual(find('named').timeline.map((e) => e.kind), ['handoff', 'accepted', 'assigned']);
+  assert.deepEqual(sent.filter((s) => s.includes(' named:')), [
+    'post ops named: bo accepted it into Build',
+    'dm bea named: bo accepted it into Build',
+    'dm bea named: bo assigned it to bea',
+  ]);
+
+  // Naming yourself: no DM about your own doing.
+  await rt.handle('bo', { t: 'pipeline', op: 'accept', id: 'self', assignee: 'bo' });
+  assert.equal(find('self').assignee, 'bo');
+  assert.deepEqual(sent.filter((s) => s.includes(' self:')), ['post ops self: bo accepted it into Build']);
+
+  // Someone who isn't on Build is ignored (and Ann is still cleared).
+  await rt.handle('bo', { t: 'pipeline', op: 'accept', id: 'outsider', assignee: 'quinn' });
+  assert.equal(find('outsider').stageId, 'build');
+  assert.equal(find('outsider').assignee, undefined);
+  assert.deepEqual(find('outsider').timeline.map((e) => e.kind), ['handoff', 'accepted']);
+  assert.equal(sent.some((s) => s.startsWith('dm quinn')), false);
+});
+
+test('a reorder can’t make a waiting handoff skip a stage; a rename still saves', async () => {
+  const { rt, db, find } = await acceptRig();
+  assert.ok(find('named').handoff?.from, 'stored handoffs carry where they came from');
+  const [design, build, qa] = db.pipelines[0].stages;
+  assert.match(String(await rt.handle('boss', { t: 'pipeline', op: 'update', id: 'p', stages: [design, qa, build] })), /Accept or take back the handoff into Build first/);
+  assert.deepEqual(db.pipelines[0].stages.map((s) => s.id), ['design', 'build', 'qa'], 'nothing changed');
+  assert.equal(await rt.handle('boss', { t: 'pipeline', op: 'update', id: 'p', name: 'Line two' }), undefined);
+  assert.equal(db.pipelines[0].name, 'Line two');
+  assert.equal(await rt.handle('boss', { t: 'pipeline', op: 'update', id: 'p', stages: [design, build, { ...qa, name: 'Testing' }] }), undefined, 'same order, renamed stage');
+  assert.equal(db.pipelines[0].stages[2].name, 'Testing');
+  // Once nothing is waiting, any order is fine.
+  for (const i of db.workItems) i.handoff = undefined;
+  assert.equal(await rt.handle('boss', { t: 'pipeline', op: 'update', id: 'p', stages: [design, qa, build] }), undefined);
+  assert.deepEqual(db.pipelines[0].stages.map((s) => s.id), ['design', 'qa', 'build']);
+});

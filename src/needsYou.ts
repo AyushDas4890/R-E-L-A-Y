@@ -3,6 +3,7 @@
 // else stays in the ordinary feeds. Pure, so the Activity view and its tests share it.
 import type { Decision } from './decisions.ts';
 import { stageOf, waitingFor, type Actor, type PipelineState } from './pipelines.ts';
+import { dayText } from './pipelineView.ts';
 import { mentionsUser } from './premium.ts';
 import type { Channel, InboxItem, Message, UserGroup } from './types.ts';
 
@@ -45,17 +46,17 @@ export function needsYou(x: NeedsInput): Need[] {
       out.push({ key: `handoff-${item.id}`, kind: 'handoff', title: item.title, detail: `Waiting for your team to accept it into ${stageOf(p, item.handoff.to)?.name ?? 'the next stage'} (${p.name})`, at: item.handoff.at, target });
     }
     if (item.assignee !== x.me) continue;
-    if (item.due && item.due < x.today) out.push({ key: `overdue-${item.id}`, kind: 'overdue', title: item.title, detail: `Yours, due ${item.due} · ${where}`, at: Date.parse(item.due), target });
+    if (item.due && item.due < x.today) out.push({ key: `overdue-${item.id}`, kind: 'overdue', title: item.title, detail: `Yours, due ${dayText(item.due)} · ${where}`, at: Date.parse(item.due), target });
     else if (item.due === x.today) out.push({ key: `today-${item.id}`, kind: 'dueToday', title: item.title, detail: `Yours, due today · ${where}`, at: Date.parse(item.due), target });
     if (item.blocked) out.push({ key: `blocked-${item.id}`, kind: 'blocked', title: item.title, detail: `Yours, blocked: “${item.blocked.reason}” · ${where}`, at: item.blocked.at, target });
     const last = item.timeline.at(-1);
-    if (last?.kind === 'ready' && x.now - last.at < READY_FOR_MS) out.push({ key: `ready-${item.id}`, kind: 'ready', title: item.title, detail: `Ready: everything it waited on is finished · ${where}`, at: last.at, target });
+    if (last?.kind === 'ready' && x.now - last.at < READY_FOR_MS) out.push({ key: `ready-${item.id}`, kind: 'ready', title: item.title, detail: `Ready: everything it needed first is finished · ${where}`, at: last.at, target });
   }
   for (const d of x.decisions) {
     if (d.status !== 'open' || d.owner !== x.me || !d.due || d.due > x.today || !Object.hasOwn(x.channels, d.channelId)) continue;
     const target: NeedTarget = { kind: 'decision', id: d.id };
     out.push(d.due < x.today
-      ? { key: `decision-${d.id}`, kind: 'overdue', title: d.title, detail: `Your decision to carry out, due ${d.due}`, at: Date.parse(d.due), target }
+      ? { key: `decision-${d.id}`, kind: 'overdue', title: d.title, detail: `Your decision to carry out, due ${dayText(d.due)}`, at: Date.parse(d.due), target }
       : { key: `decision-${d.id}`, kind: 'dueToday', title: d.title, detail: 'Your decision to carry out, due today', at: Date.parse(d.due), target });
   }
   // Unread mentions (one row per conversation, the newest first) and unread DMs. Bots' own updates are covered

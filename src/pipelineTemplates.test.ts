@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { draftFrom, PIPELINE_TEMPLATES, teamFor } from './pipelineTemplates.ts';
+import { draftFrom, matchTeam, PIPELINE_TEMPLATES, teamFor, templateStages } from './pipelineTemplates.ts';
 
 const options = [
   { value: 'space:general', label: 'Company (space)' },
@@ -26,4 +26,16 @@ test('every template is a valid pipeline: 2 to 12 named stages', () => {
     assert.ok(t.stages.length >= 2 && t.stages.length <= 12, t.id);
     assert.ok(t.stages.every((s) => s.name.trim()), t.id);
   }
+});
+
+test('the redesigned set-up asks for a team when no name matches, instead of guessing', () => {
+  const product = PIPELINE_TEMPLATES.find((t) => t.id === 'product')!;
+  assert.equal(matchTeam({ name: 'Setup', checklist: [], team: ['ops'] }, options), '');
+  assert.equal(matchTeam(product.stages[0], options), 'space:design');
+  assert.deepEqual(templateStages(product, options).map((s) => [s.team, s.matched]), [['space:design', true], ['group:eng', true], ['', false], ['', false]]);
+  assert.deepEqual(templateStages(product, options)[0].checklist, ['Specs written', 'Design reviewed'], 'one check per entry');
+});
+
+test('every template says in one line why you would pick it', () => {
+  for (const t of PIPELINE_TEMPLATES) assert.ok(t.why.trim().endsWith('.'), t.id);
 });

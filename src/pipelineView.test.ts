@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actorFromSnapshot, columnsOf, daysOnStage, dropOn, durationText, flowOf, enteredStageAt, handoffsForSpace, itemFromMessage, matchesText, overdue, passes, teamFromValue, teamName, teamValue, timelineText } from './pipelineView.ts';
+import { actorFromSnapshot, columnsOf, dayText, daysOnStage, dropOn, dueText, durationText, flowOf, enteredStageAt, handoffsForSpace, itemFlags, itemFromMessage, itemState, matchesText, nextStep, overdue, passes, rowActions, sentBackOf, shows, teamFromValue, teamName, teamValue, timelineText, type RowAction } from './pipelineView.ts';
 import type { Pipeline, WorkItem } from './pipelines.ts';
 import type { Snapshot, Teamspace, User } from './types.ts';
 
@@ -188,4 +188,120 @@ test('next step says plainly what happens next, and whose move it is', async () 
   assert.equal(nextStep(line, { ...base, state: 'done' } as WorkItem, onA, team).tone, 'done');
   const boss = { id: 'boss', on: () => false, manages: true, uploads: true };
   assert.equal(nextStep(line, sent, boss, team).mine, false, 'a manager is not told it is their turn');
+});
+
+// --- The redesign's helpers (docs/specs/2026-12-pipelines-redesign.md, section 2) ---
+
+const three: Pipeline = { ...p, stages: [
+  { id: 'a', name: 'Design', team: { kind: 'group', id: 'g1' }, checklist: ['Mockups', 'Specs'] },
+  { id: 'b', name: 'Build', team: { kind: 'group', id: 'g2' }, checklist: [] },
+  { id: 'c', name: 'QA', team: { kind: 'group', id: 'g3' }, checklist: [] },
+] };
+const on = (id: string, ...groups: string[]) => ({ id, on: (t: { id: string }) => groups.includes(t.id), manages: false, uploads: true });
+const designer = on('ann', 'g1');
+const builder = on('bo', 'g2');
+const boss = { ...on('boss'), manages: true };
+const handed = { kind: 'handoff' as const, from: 'a', to: 'b', note: '', at: 1, by: 'ann' };
+const returned = { kind: 'returned' as const, stageId: 'a', note: 'Missing specs', at: 2, by: 'bo' };
+
+test('sent back: the latest move is a return, until it moves again', () => {
+  const back = item('s', { stageId: 'a', timeline: [{ kind: 'created', stageId: 'a', at: 0, by: 'ann' }, handed, returned, { kind: 'blocked', reason: 'x', at: 3, by: 'ann' }] });
+  assert.deepEqual(sentBackOf(back, three), { by: 'bo', note: 'Missing specs', at: 2, stageName: 'Build' });
+  assert.equal(sentBackOf(back)!.stageName, 'the next stage', 'without the pipeline the stage has no name');
+  assert.equal(sentBackOf({ ...back, timeline: [...back.timeline, { ...handed, at: 4 }] }, three), null, 'handed off again');
+  assert.equal(sentBackOf({ ...back, timeline: [...back.timeline, { kind: 'moved', stageId: 'a', note: 'x', at: 4, by: 'boss' }] }, three), null, 'moved by a manager');
+  assert.equal(sentBackOf({ ...back, timeline: [{ kind: 'blocked', reason: 'x', at: 3, by: 'ann' }] }, three), null, 'the return fell off the capped timeline');
+  assert.equal(sentBackOf({ ...back, timeline: [returned] }, three)!.stageName, 'the next stage', 'its handoff fell off');
+  assert.equal(sentBackOf({ ...back, state: 'done' }, three), null);
+  assert.equal(sentBackOf({ ...back, handoff: { from: 'a', to: 'b', by: 'ann', note: '', at: 5 } }, three), null);
+});
+
+test('an item shows one state, the same everywhere', () => {
+  const st = (over: Partial<WorkItem>, a = designer) => itemState(three, item('x', { stageId: 'a', ...over }), a);
+  const waiting = { handoff: { from: 'a', to: 'b', by: 'ann', note: '', at: 1 } };
+  assert.deepEqual(st(waiting, builder), { kind: 'toAccept', text: 'To accept', color: 'blue' });
+  assert.deepEqual(st(waiting, boss), { kind: 'toAccept', text: 'To accept', color: 'blue' }, 'a manager can accept it too');
+  assert.deepEqual(st(waiting), { kind: 'waiting', text: 'Waiting for Build to accept', color: 'gray' });
+  assert.deepEqual(st({ timeline: [handed, returned] }), { kind: 'sentBack', text: 'Sent back', color: 'orange' });
+  assert.deepEqual(st({ checks: { a: [{ text: 'Mockups', done: true }, { text: 'Specs', done: true }] } }), { kind: 'ready', text: 'Ready to hand off', color: 'default' });
+  assert.equal(st({ stageId: 'c' }).text, 'Ready to finish', 'the last stage, with no checks');
+  assert.deepEqual(st({ checks: { a: [{ text: 'Mockups', done: true }, { text: 'Specs', done: false }] } }), { kind: 'inProgress', text: 'In progress · 1 of 2', color: 'gray' });
+  assert.equal(st({}).text, 'In progress · 0 of 2', 'checks not copied yet come from the stage');
+  assert.deepEqual(st({ blocked: { by: 'ann', reason: 'Paint', at: 1 }, timeline: [handed, returned] }), { kind: 'blocked', text: 'Blocked', color: 'red' }, 'blocked replaces the rest');
+  assert.deepEqual(st({ state: 'done', blocked: { by: 'ann', reason: 'old', at: 1 } }), { kind: 'done', text: 'Done', color: 'green' });
+  assert.deepEqual(itemFlags(item('x', { due: '2026-01-01', openDeps: 2 }), '2026-02-01').map((f) => f.text), ['Overdue', 'Needs 2 first']);
+  assert.deepEqual(itemFlags(item('x', { due: '2026-03-01', openDeps: 0 }), '2026-02-01'), []);
+});
+
+test('next step: a sent-back item keeps its reason in front of the team; accepting can send back', () => {
+  const team = () => 'Team';
+  const back = item('s', { stageId: 'a', timeline: [handed, returned] });
+  assert.deepEqual(nextStep(three, back, designer, team), { text: 'Sent back by Build: “Missing specs”. Fix it, then hand it to Build again', mine: true, tone: 'action', action: 'checklist' });
+  const fixed = { ...back, checks: { a: [{ text: 'Mockups', done: true }, { text: 'Specs', done: true }] } };
+  assert.equal(nextStep(three, fixed, designer, team).action, 'handoff');
+  assert.equal(nextStep(three, back, builder, team).text, 'With Design (Team)', 'only the team on the stage is told');
+  const waiting = item('w', { handoff: { from: 'a', to: 'b', by: 'ann', note: '', at: 1 } });
+  assert.equal(nextStep(three, waiting, builder, team).text, 'Your team’s turn: accept it, or send it back to Design with a reason');
+});
+
+test('the timeline says sent back, took back and needs first', () => {
+  const name = (id: string) => id.toUpperCase();
+  assert.equal(timelineText({ kind: 'returned', stageId: 's1', note: 'No specs', at: 0, by: 'dan' }, name, p), 'DAN sent it back to Design: “No specs”');
+  assert.equal(timelineText({ kind: 'withdrawn', stageId: 's1', at: 0, by: 'ann' }, name, p), 'ANN took back the handoff');
+  assert.equal(timelineText({ kind: 'waits', count: 2, at: 0, by: 'ann' }, name, p), 'ANN said it needs 2 other items first');
+  assert.equal(timelineText({ kind: 'waits', count: 1, at: 0, by: 'ann' }, name, p), 'ANN said it needs another item first');
+  assert.equal(timelineText({ kind: 'waits', count: 0, at: 0, by: 'ann' }, name, p), 'ANN said it no longer needs anything first');
+  assert.equal(timelineText({ kind: 'ready', at: 0, by: 'ann' }, name, p), 'Everything it needed first is finished, so it can go ahead');
+});
+
+test('a row’s actions are only the ones that apply, with the reason when refused', () => {
+  const labels = (xs: RowAction[]) => xs.map((x) => (x.kind === 'divider' ? '—' : x.disabledReason ? `${x.label} (${x.disabledReason})` : x.label));
+  const fresh = item('x', { stageId: 'a' });
+  assert.deepEqual(labels(rowActions(three, fresh, designer)), ['Hand off to Build (Tick 2 more checks first)', 'Mark blocked…', 'Open']);
+  const oneLeft = item('x', { stageId: 'a', checks: { a: [{ text: 'Mockups', done: true }, { text: 'Specs', done: false }] } });
+  assert.equal(labels(rowActions(three, oneLeft, designer))[0], 'Hand off to Build (Tick 1 more check first)');
+  assert.deepEqual(labels(rowActions(three, item('x', { stageId: 'c' }), on('q', 'g3'))), ['Finish', 'Mark blocked…', 'Open']);
+  assert.deepEqual(labels(rowActions(three, fresh, builder)), ['Open'], 'not your stage: nothing but Open');
+  assert.deepEqual(labels(rowActions(three, item('x', { stageId: 'b', blocked: { by: 'bo', reason: 'x', at: 1 } }), builder)), ['Hand off to QA (Unblock the item before handing it on.)', 'Unblock', 'Open']);
+  const waiting = item('w', { stageId: 'a', checks: { a: [{ text: 'Mockups', done: true }, { text: 'Specs', done: true }] }, handoff: { from: 'a', to: 'b', by: 'ann', note: '', at: 1 } });
+  assert.deepEqual(labels(rowActions(three, waiting, builder)), ['Accept', 'Send back…', 'Open']);
+  assert.deepEqual(labels(rowActions(three, waiting, designer)), ['Hand off to Build (A handoff is already waiting to be accepted.)', 'Take back…', 'Mark blocked…', 'Open']);
+  // A manager who is also on the receiving team can answer it, take it back (managers act for any team) and move it.
+  const bossOnBuild = { ...on('boss', 'g2'), manages: true };
+  const all = labels(rowActions(three, waiting, bossOnBuild));
+  assert.ok(all.includes('Accept') && all.includes('Send back…') && all.includes('Take back…'), all.join(' | '));
+  assert.deepEqual(all.slice(-2), ['—', 'Move to another stage…']);
+  assert.equal(labels(rowActions(three, waiting, builder)).includes('Move to another stage…'), false, 'Move only for managers');
+  assert.deepEqual(labels(rowActions(three, item('d', { state: 'done' }), designer)), ['Open']);
+  assert.deepEqual(labels(rowActions({ ...three, archived: true }, fresh, boss)), ['Open']);
+});
+
+test('dates read as days, never as yyyy-mm-dd', () => {
+  assert.equal(dueText('2026-12-13', '2026-12-13'), '(today)');
+  assert.equal(dueText('2026-12-19', '2026-12-13'), '(in 6 days)');
+  assert.equal(dueText('2026-12-14', '2026-12-13'), '(in 1 day)');
+  assert.equal(dueText('2026-12-11', '2026-12-13'), '(2 days late)');
+  assert.equal(dueText('2026-12-12', '2026-12-13'), '(1 day late)');
+  assert.equal(dueText('2027-01-02', '2026-12-31'), '(in 2 days)', 'across a year');
+  assert.equal(dayText('2026-12-19'), 'Sat 19 Dec');
+  assert.equal(dayText('1970-01-12'), 'Mon 12 Jan');
+  assert.equal(dayText('not a date'), 'not a date');
+});
+
+test('the board’s Show choices count only active items, and have no "waiting"', () => {
+  const dan = actorFromSnapshot(snap('dan'));
+  const all = [
+    item('h', { handoff: { from: 's1', to: 's2', by: 'ann', note: '', at: 1 } }),
+    item('d', { stageId: 's2' }),
+    item('m', { assignee: 'dan' }),
+    item('b', { blocked: { by: 'ann', reason: 'Parts', at: 1 } }),
+    item('l', { due: '2026-01-01' }),
+    item('f', { stageId: 's2', state: 'done', assignee: 'dan', due: '2026-01-01' }),
+  ];
+  const ids = (f: Parameters<typeof shows>[0]) => all.filter((i) => shows(f, p, i, dan, '2026-02-01')).map((i) => i.id);
+  assert.deepEqual(ids('everything'), ['h', 'd', 'm', 'b', 'l']);
+  assert.deepEqual(ids('mine'), ['m'], 'finished work isn’t counted');
+  assert.deepEqual(ids('teams'), ['d']);
+  assert.deepEqual(ids('blocked'), ['b']);
+  assert.deepEqual(ids('overdue'), ['l']);
 });

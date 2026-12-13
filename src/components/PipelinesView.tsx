@@ -32,6 +32,7 @@ import { promptDialog } from '../dialogs.ts';
 import { checksAt, LIMITS, openDeps, progressOf, sees, stageIndex, stageOf, waitingFor, type Pipeline, type PipelineEvent, type Stage, type WorkItem } from '../pipelines.ts';
 import { actorFromSnapshot, BOARD_FILTERS, columnsOf, daysOnStage, dropOn, durationText, flowOf, handoffsForSpace, matchesText, nextStep, overdue, passes, teamFromValue, teamName, teamOptions, teamValue, timelineText, type BoardFilter, type DropTarget, type NextStep, type StageFlow } from '../pipelineView.ts';
 import { healthOf, HEALTH_KINDS, type HealthKind } from '../workHealth.ts';
+import { onTeam } from '../pipelineSetup.ts';
 import { draftFrom, PIPELINE_TEMPLATES } from '../pipelineTemplates.ts';
 import { Icon } from './Icon.tsx';
 import { FormDialog } from './ui/FormDialog.tsx';
@@ -182,9 +183,9 @@ function FlowCard({ pipeline, items }: { pipeline: Pipeline; items: WorkItem[] }
 // of what needs someone, worst first (src/workHealth.ts).
 function HealthPanel({ onOpen }: { onOpen: (id: string) => void }) {
   const { snap } = useRelayCtx();
-  const h = healthOf(snap.pipelines, Date.now(), today());
+  const h = healthOf(snap.pipelines, Date.now(), today(), { onTeam: onTeam(snap) });
   const [kind, setKind] = useState<HealthKind | 'all'>('all');
-  const rows = h.rows.filter((r) => kind === 'all' || r.kind === kind);
+  const rows = h.rows.filter((r) => kind === 'all' || r.kinds.includes(kind));
   const flagged = new Set(h.rows.map((r) => r.item.id)).size;
   const cell = (n: number) => <Text weight={n ? 'semibold' : undefined} type={n ? undefined : 'supporting'}>{n}</Text>;
   const data = h.pipelines.map((x) => ({ ...x, key: x.pipeline.id }));

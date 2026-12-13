@@ -180,7 +180,9 @@ function receiving(p: Pipeline, item: WorkItem, a: Actor): Verdict {
   return yes;
 }
 
-export function accept(p: Pipeline, item: WorkItem, a: Actor, now: number): Verdict {
+// Accepting can also say who is on it now, in the same step: `owner.to` assigns that person, `owner.clear`
+// drops an assignee who isn't on the receiving team. Without `owner` (the board's preview) the assignee stays.
+export function accept(p: Pipeline, item: WorkItem, a: Actor, now: number, owner?: { clear: boolean; to?: string }): Verdict {
   const r = receiving(p, item, a);
   if (!r.ok || !item.handoff) return r;
   const to = item.handoff.to;
@@ -188,6 +190,12 @@ export function accept(p: Pipeline, item: WorkItem, a: Actor, now: number): Verd
   item.handoff = undefined;
   item.checks = { ...item.checks, [to]: checksAt(p, item, to) };
   touch(item, now, { kind: 'accepted', stageId: to, at: now, by: a.id });
+  if (owner?.to) {
+    item.assignee = owner.to;
+    touch(item, now, { kind: 'assigned', to: owner.to, at: now, by: a.id });
+  } else if (owner?.clear) {
+    item.assignee = undefined;
+  }
   return yes;
 }
 
@@ -468,11 +476,16 @@ export function cleanItems(raw: unknown, pipelines: Pipeline[]): WorkItem[] {
   });
 }
 
-// A stage can't go while items sit in it or wait for it, so nothing is left on a stage that isn't there.
+// A stage can't go while items sit in it or wait for it, so nothing is left on a stage that isn't there. Stages
+// can be reordered, as long as every waiting handoff still goes to the stage right after the one it came from.
 export function stagesChange(p: Pipeline, next: Stage[], items: WorkItem[]): Verdict {
   const keep = new Set(next.map((s) => s.id));
   const stranded = items.filter((i) => i.pipelineId === p.id && i.state === 'active' && (!keep.has(i.stageId) || (i.handoff && !keep.has(i.handoff.to))));
   if (stranded.length) return no(`Move the ${stranded.length === 1 ? 'item' : `${stranded.length} items`} off a removed stage first.`);
+  // A new order can't leave a handoff waiting for a stage that is no longer the next one after its sender.
+  const idx = new Map(next.map((s, i) => [s.id, i]));
+  const skipped = items.find((i) => i.pipelineId === p.id && i.state === 'active' && i.handoff && idx.get(i.handoff.to) !== (idx.get(i.handoff.from) ?? -9) + 1);
+  if (skipped) return no(`Accept or take back the handoff into ${next[idx.get(skipped.handoff!.to)!]?.name ?? 'that stage'} first.`);
   return yes;
 }
 
