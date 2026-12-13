@@ -6,13 +6,12 @@ import { channelLabel, RichText, timeLabel } from '../format.tsx';
 import { mentionsUser } from '../premium.ts';
 import { Avatar } from './Avatar.tsx';
 import { Icon } from './Icon.tsx';
-import { Dialog } from '@astryxdesign/core/Dialog';
 import { VStack } from '@astryxdesign/core/VStack';
 import { HStack } from '@astryxdesign/core/HStack';
-import { Heading } from '@astryxdesign/core/Heading';
 import { Text } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
+import { FormDialog } from './ui/FormDialog.tsx';
 
 type ActivityTab = 'all' | 'mentions' | 'threads' | 'dms';
 
@@ -142,10 +141,9 @@ function NewGroup({ onClose }: { onClose: () => void }) {
   const ok = picked.size >= 2 && picked.size <= GROUP_MAX - 1;
   const start = () => { if (ok) { send({ t: 'openGroupDM', userIds: [...picked] }); onClose(); } };
   return (
-    <Dialog isOpen onOpenChange={(o) => { if (!o) onClose(); }} width={440} purpose="form" padding={6} aria-label="New group conversation">
+    <FormDialog title="New group" width={440} onClose={onClose}>
       <VStack gap={4}>
         <VStack gap={1}>
-          <Heading level={2}>New group</Heading>
           <Text type="supporting">Pick two to seven of your connections. Only the people you pick can read it.</Text>
         </VStack>
         {people.length < 2
@@ -156,7 +154,7 @@ function NewGroup({ onClose }: { onClose: () => void }) {
           <Button variant="primary" label={ok ? `Start group of ${picked.size + 1}` : 'Start group'} isDisabled={!ok} onClick={start} />
         </HStack>
       </VStack>
-    </Dialog>
+    </FormDialog>
   );
 }
 

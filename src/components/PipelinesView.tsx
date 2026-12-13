@@ -19,8 +19,8 @@ import { ClickableCard } from '@astryxdesign/core/ClickableCard';
 import { Card } from '@astryxdesign/core/Card';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
-import { Layout, LayoutContent } from '@astryxdesign/core/Layout';
-import { Dialog } from '@astryxdesign/core/Dialog';
+import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Link } from '@astryxdesign/core/Link';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
@@ -34,6 +34,7 @@ import { actorFromSnapshot, BOARD_FILTERS, columnsOf, daysOnStage, dropOn, durat
 import { healthOf, HEALTH_KINDS, type HealthKind } from '../workHealth.ts';
 import { draftFrom, PIPELINE_TEMPLATES } from '../pipelineTemplates.ts';
 import { Icon } from './Icon.tsx';
+import { FormDialog } from './ui/FormDialog.tsx';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const readFile = (f: File) => new Promise<string>((ok, fail) => {
@@ -617,9 +618,8 @@ function AskDialog({ ask, onClose }: { ask: Ask; onClose: () => void }) {
     onClose();
   };
   return (
-    <Dialog isOpen onOpenChange={(o) => { if (!o) onClose(); }} width={480} purpose="form" padding={6} aria-label={ask.title}>
+    <FormDialog title={ask.title} onClose={onClose}>
       <VStack gap={4}>
-        <Heading level={2}>{ask.title}</Heading>
         {ask.message && <Text type="supporting">{ask.message}</Text>}
         <TextInput label={ask.label} placeholder={ask.placeholder} value={text} onChange={setText} onEnter={ok} />
         <HStack gap={2} justify="end">
@@ -627,7 +627,7 @@ function AskDialog({ ask, onClose }: { ask: Ask; onClose: () => void }) {
           <Button variant="primary" label={ask.confirmLabel} isDisabled={!!problem} onClick={ok} />
         </HStack>
       </VStack>
-    </Dialog>
+    </FormDialog>
   );
 }
 
@@ -660,10 +660,23 @@ function PipelineDialog({ initial, onCreate, onClose }: { initial: Pipeline | nu
     send(initial ? { t: 'pipeline', op: 'update', id: initial.id, name: name.trim(), stages: out, channelId: channel } : { t: 'pipeline', op: 'create', name: name.trim(), stages: out, channelId: channel });
     onClose();
   };
+  // A long form: the header (with the close button) and the buttons stay put while the middle scrolls.
   return (
-    <Dialog isOpen onOpenChange={(o) => { if (!o) onClose(); }} width={720} purpose="form" padding={6} aria-label={initial ? `Edit ${initial.name}` : 'New pipeline'}>
+    <Dialog isOpen onOpenChange={(o) => { if (!o) onClose(); }} width={720} maxHeight="88dvh" purpose="form" aria-label={initial ? `Edit ${initial.name}` : 'New pipeline'}>
+      <Layout
+        header={<DialogHeader title={initial ? `Edit ${initial.name}` : 'New pipeline'} onOpenChange={(o) => { if (!o) onClose(); }} hasDivider />}
+        footer={
+          <LayoutFooter hasDivider>
+            <HStack gap={2} hAlign="end" width="100%">
+              {initial && <Button variant="ghost" label="Archive pipeline" onClick={() => { send({ t: 'pipeline', op: 'archive', id: initial.id, archived: true }); onClose(); }} />}
+              <Button variant="ghost" label="Cancel" onClick={onClose} />
+              <Button variant="primary" label={initial ? 'Save' : 'Create pipeline'} isDisabled={!ready} onClick={save} />
+            </HStack>
+          </LayoutFooter>
+        }
+        content={
+      <LayoutContent>
       <VStack gap={4}>
-        <Heading level={2}>{initial ? `Edit ${initial.name}` : 'New pipeline'}</Heading>
         {!initial && (
           <Selector label="Start from" options={PIPELINE_TEMPLATES.map((t) => ({ value: t.id, label: t.name }))} value={template} onChange={pickTemplate}
             description={`${PIPELINE_TEMPLATES.find((t) => t.id === template)?.description ?? ''} Stages go to the teams named like them; change anything below.`} />
@@ -687,12 +700,10 @@ function PipelineDialog({ initial, onCreate, onClose }: { initial: Pipeline | nu
           </HStack>
         </VStack>
         {options.length === 0 && <Banner status="warning" title="No teams yet" description="Create a teamspace or a user group first; each stage needs one." />}
-        <HStack gap={2} hAlign="end">
-          {initial && <Button variant="ghost" label="Archive pipeline" onClick={() => { send({ t: 'pipeline', op: 'archive', id: initial.id, archived: true }); onClose(); }} />}
-          <Button variant="ghost" label="Cancel" onClick={onClose} />
-          <Button variant="primary" label={initial ? 'Save' : 'Create pipeline'} isDisabled={!ready} onClick={save} />
-        </HStack>
       </VStack>
+      </LayoutContent>
+        }
+      />
     </Dialog>
   );
 }

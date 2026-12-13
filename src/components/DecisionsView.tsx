@@ -13,7 +13,6 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { DateInput } from '@astryxdesign/core/DateInput';
 import { Card } from '@astryxdesign/core/Card';
-import { Dialog } from '@astryxdesign/core/Dialog';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Collapsible } from '@astryxdesign/core/Collapsible';
@@ -29,6 +28,7 @@ import { itemFromMessage } from '../pipelineView.ts';
 import { isAdmin } from '../premium.ts';
 import type { Channel, Message, Snapshot } from '../types.ts';
 import { Icon } from './Icon.tsx';
+import { FormDialog } from './ui/FormDialog.tsx';
 
 const today = () => new Date().toISOString().slice(0, 10);
 type DateValue = ComponentProps<typeof DateInput>['value'];
@@ -163,9 +163,8 @@ export function RecordDecision({ message, onClose }: { message?: Message; onClos
     onClose();
   };
   return (
-    <Dialog isOpen onOpenChange={(o) => { if (!o) onClose(); }} width={480} purpose="form" padding={6} aria-label="Record a decision">
+    <FormDialog title="Record a decision" onClose={onClose}>
       <VStack gap={4}>
-        <Heading level={2}>Record a decision</Heading>
         <Text type="supporting">{message ? 'The message is kept with it, and a reply under the message says it was recorded.' : 'It belongs to a conversation: everyone in it can see the decision.'}</Text>
         {!message && <Selector label="Conversation" options={channels.map((c) => ({ value: c.id, label: `#${c.name}` }))} value={channelId} onChange={setChannelId} />}
         <TextArea label="What was decided" value={title} rows={2} onChange={setTitle} description={problem && title ? problem : undefined} />
@@ -176,6 +175,6 @@ export function RecordDecision({ message, onClose }: { message?: Message; onClos
           <Button variant="primary" label="Record" isDisabled={!!problem} onClick={record} />
         </HStack>
       </VStack>
-    </Dialog>
+    </FormDialog>
   );
 }

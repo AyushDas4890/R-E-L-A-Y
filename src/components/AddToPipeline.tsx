@@ -1,10 +1,8 @@
 // Turns a chat message into a work item: pick a pipeline you can start items in and check the title. The server
 // records which message it came from and replies under it with a link to the item (server/pipelineRuntime.ts).
 import { useState } from 'react';
-import { Dialog } from '@astryxdesign/core/Dialog';
 import { VStack } from '@astryxdesign/core/VStack';
 import { HStack } from '@astryxdesign/core/HStack';
-import { Heading } from '@astryxdesign/core/Heading';
 import { Text } from '@astryxdesign/core/Text';
 import { Selector } from '@astryxdesign/core/Selector';
 import { TextInput } from '@astryxdesign/core/TextInput';
@@ -13,6 +11,7 @@ import { useRelayCtx } from '../ctx.ts';
 import { LIMITS, type Pipeline } from '../pipelines.ts';
 import { itemFromMessage } from '../pipelineView.ts';
 import type { Message } from '../types.ts';
+import { FormDialog } from './ui/FormDialog.tsx';
 
 export function AddToPipeline({ message, pipelines, onClose }: { message: Message; pipelines: Pipeline[]; onClose: () => void }) {
   const { snap, send } = useRelayCtx();
@@ -28,9 +27,8 @@ export function AddToPipeline({ message, pipelines, onClose }: { message: Messag
   };
   if (!pipeline) return null;
   return (
-    <Dialog isOpen onOpenChange={(o) => { if (!o) onClose(); }} width={480} purpose="form" padding={6} aria-label="Add to a pipeline">
+    <FormDialog title="Add to a pipeline" onClose={onClose}>
       <VStack gap={4}>
-        <Heading level={2}>Add to a pipeline</Heading>
         <Text type="supporting">It starts in {pipeline.stages[0].name}. The message becomes its notes, and a reply under the message links to it.</Text>
         {pipelines.length > 1 && <Selector label="Pipeline" options={pipelines.map((p) => ({ value: p.id, label: p.name }))} value={pipeline.id} onChange={setPipelineId} />}
         <TextInput label="Title" value={title} onChange={setTitle} onEnter={add} description={problem || undefined} />
@@ -39,6 +37,6 @@ export function AddToPipeline({ message, pipelines, onClose }: { message: Messag
           <Button variant="primary" label="Add" isDisabled={!!problem} onClick={add} />
         </HStack>
       </VStack>
-    </Dialog>
+    </FormDialog>
   );
 }

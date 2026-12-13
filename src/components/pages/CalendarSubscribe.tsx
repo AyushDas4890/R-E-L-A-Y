@@ -1,15 +1,14 @@
 // "Subscribe": a private link that shows this calendar in Google Calendar, Outlook or Apple Calendar
 // (server/ics.ts). Read-only there; changes are made in Relay. Resetting the link stops the old one at once.
 import { useEffect, useState } from 'react';
-import { Dialog } from '@astryxdesign/core/Dialog';
 import { VStack } from '@astryxdesign/core/VStack';
 import { HStack } from '@astryxdesign/core/HStack';
-import { Heading } from '@astryxdesign/core/Heading';
 import { Text } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { useRelayCtx } from '../../ctx.ts';
 import { confirmDialog } from '../../dialogs.ts';
+import { FormDialog } from '../ui/FormDialog.tsx';
 
 export function CalendarSubscribe({ onClose }: { onClose: () => void }) {
   const { send, listen } = useRelayCtx();
@@ -25,10 +24,9 @@ export function CalendarSubscribe({ onClose }: { onClose: () => void }) {
     if (await confirmDialog({ title: 'Make a new link?', message: 'Calendars subscribed to the old link stop updating. You’ll need to add the new one.', confirmLabel: 'Make a new link', danger: true })) send({ t: 'calendarLink', reset: true });
   };
   return (
-    <Dialog isOpen onOpenChange={(o) => { if (!o) onClose(); }} width={520} purpose="form" padding={6} aria-label="Subscribe to this calendar">
+    <FormDialog title="See this calendar in another app" width={520} onClose={onClose}>
       <VStack gap={4}>
         <VStack gap={1}>
-          <Heading level={2}>See this calendar in another app</Heading>
           <Text type="supporting">Copy your private link and add it as a calendar “from URL” in Google Calendar, Outlook or Apple Calendar. It shows the dated items you can open in this workspace and refreshes about every hour. Anyone with the link can read it, so keep it to yourself.</Text>
         </VStack>
         <TextInput label="Your calendar link" isReadOnly value={url || 'Making your link…'} onChange={() => undefined} />
@@ -40,6 +38,6 @@ export function CalendarSubscribe({ onClose }: { onClose: () => void }) {
           </HStack>
         </HStack>
       </VStack>
-    </Dialog>
+    </FormDialog>
   );
 }
