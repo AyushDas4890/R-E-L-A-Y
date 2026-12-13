@@ -1,5 +1,6 @@
 import { useEffect, useState, useMemo } from 'react';
 import { useRelayCtx } from '../ctx.ts';
+import { currentSubscription, disablePush, enablePush, pushKey, pushSupported } from '../pushClient.ts';
 import type { Appearance } from '../appearance.ts';
 import { AppearanceSettings } from './Appearance.tsx';
 import { Avatar } from './Avatar.tsx';
@@ -357,6 +358,7 @@ export function UserSettings({ onClose, appearance, onSignOut, initialTab = 'acc
                   </label>
                 </div>
 
+                <PushRow />
                 {typeof window !== 'undefined' && 'Notification' in window && (
                   <div className="discord-setting-row">
                     <div>
@@ -450,6 +452,43 @@ export function UserSettings({ onClose, appearance, onSignOut, initialTab = 'acc
           </div>
         )}
       </main>
+    </div>
+  );
+}
+
+// Notifications on this phone or computer while Relay is closed (server/push.ts). Shown only when the server
+// has push turned on and the browser supports it.
+function PushRow() {
+  const { send } = useRelayCtx();
+  const [state, setState] = useState<'loading' | 'off' | 'on' | 'denied' | 'unavailable'>('loading');
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      if (!pushSupported() || !(await pushKey())) return live && setState('unavailable');
+      const sub = await currentSubscription();
+      if (live) setState(Notification.permission === 'denied' ? 'denied' : sub ? 'on' : 'off');
+    })();
+    return () => { live = false; };
+  }, []);
+  if (state === 'unavailable' || state === 'loading') return null;
+  const toggle = async (on: boolean) => {
+    if (on) setState(await enablePush(send).then((r) => (r === 'on' ? 'on' : r === 'denied' ? 'denied' : 'off')));
+    else { await disablePush(send); setState('off'); }
+  };
+  return (
+    <div className="discord-setting-row">
+      <div>
+        <div className="discord-setting-label">Notifications on this device</div>
+        <div className="discord-setting-desc">
+          {state === 'denied'
+            ? 'Your browser blocks notifications from Relay. Allow them in the browser’s site settings, then turn this on.'
+            : 'Get mentions and direct messages on this phone or computer when Relay isn’t open. On a phone, add Relay to your home screen first.'}
+        </div>
+      </div>
+      <label className="discord-switch">
+        <input type="checkbox" checked={state === 'on'} disabled={state === 'denied'} onChange={(e) => void toggle(e.target.checked)} />
+        <span className="discord-slider" />
+      </label>
     </div>
   );
 }

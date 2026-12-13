@@ -796,6 +796,9 @@ export type ClientEvent =
   | { t: 'openGroupDM'; userIds: string[] }
   // The private calendar subscription link (server/ics.ts); reset makes a new one and stops the old.
   | { t: 'calendarLink'; reset?: boolean }
+  // Push notifications (server/push.ts): this browser's subscription, or the end of it.
+  | { t: 'pushSubscribe'; sub: unknown }
+  | { t: 'pushUnsubscribe'; endpoint: string }
   | { t: 'formSubmit'; id: string; values: Record<string, PropValue> }
   | { t: 'rowButton'; id: string; rowId: string; prop: string }
   | { t: 'pageUpload'; id: string; blockId: string; file: FileAttachment }

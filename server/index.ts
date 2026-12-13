@@ -78,6 +78,7 @@ import { createPageRuntime } from './pageRuntime.ts';
 import { buildExport } from './exportData.ts';
 import { NOT_FOUND_HTML, publishHeaders, renderPublished } from './publish.ts';
 import { toICS } from './ics.ts';
+import { addSub, cleanSub, createPusher, mayPush, pushPayload, type PushSub } from './push.ts';
 import { MAX_FORM_BODY, formBusyHtml, formClosedHtml, formHeaders, parseAnswers, renderForm, renderThanks } from './publicForm.ts';
 import { createPageStore, type PagesIndex, type PageStore } from './pageStore.ts';
 import { isTrashed } from './pages.ts';
@@ -92,6 +93,7 @@ const dataDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path
 const dataFile = path.join(dataDir, 'db.json');
 const distDir = path.join(root, 'dist');
 const ice = createIce(process.env);
+const pusher = createPusher(process.env);
 if (ice.fixed.length) console.warn('TURN_USERNAME / TURN_CREDENTIAL: everyone who was ever in a huddle knows this relay password. Set TURN_SECRET, or use Cloudflare, so that each person gets one that ends.');
 // Says in the log whether the settings work, before anyone needs them in a call.
 if (ice.personal) void ice.issue().then((grant) => {
@@ -131,6 +133,8 @@ interface DB {
   invites: Invite[];
   starred: Record<string, string[]>;
   prefs: Record<string, UserPrefs>;
+  // Each person's browsers that take push notifications in this workspace (server/push.ts).
+  pushSubs: Record<string, PushSub[]>;
   removed: string[];
   // Built-in and custom roles (src/roles.ts). Filled by normalize().
   roles: RoleDef[];
@@ -167,6 +171,7 @@ function seed(name = 'Relay HQ', createdBy?: string, inviteOnly = false): DB {
     mk('design', 'design', 'Pixels, prototypes, and polish'),
   ];
   const db: DB = {
+    pushSubs: {},
     users: {
       [BOT_ID]: {
         id: BOT_ID,
@@ -261,6 +266,7 @@ const WELCOME_BATCH_MS = 10 * 60_000;
 function normalize(stored: Partial<DB> & Pick<DB, 'users' | 'channels' | 'messages'>): DB {
   // Databases written before newer features lack some fields; fill defaults.
   const db: DB = {
+    pushSubs: {},
     canvases: {},
     workflows: [],
     scheduled: [],
@@ -298,6 +304,7 @@ function normalize(stored: Partial<DB> & Pick<DB, 'users' | 'channels' | 'messag
   db.termsAccepted = table(db.termsAccepted);
   db.starred = table(db.starred);
   db.prefs = table(db.prefs);
+  db.pushSubs = table(db.pushSubs);
   return db;
 }
 
@@ -651,7 +658,26 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     persist();
     runWorkflows(message);
     queueEmails(message, ch);
+    sendPushes(message, ch);
     return message;
+  }
+
+  // Someone with no Relay tab open hears about a mention or a DM on their phone or desktop straight away.
+  function sendPushes(m: Message, ch: Channel): void {
+    if (!pusher.on) return;
+    const now = Date.now();
+    for (const uid of recipients(m, ch, db.users, db.groups, canSee)) {
+      const subs = db.pushSubs[uid];
+      if (!subs?.length || outside.isOnline(uid) || !mayPush(db.users[uid], cleanPrefs(db.prefs[uid]), ch.id, now)) continue;
+      const payload = pushPayload(m, ch, db.users, id);
+      for (const sub of subs) {
+        void pusher.send(sub, payload).then((alive) => {
+          if (alive) return;
+          db.pushSubs[uid] = (db.pushSubs[uid] ?? []).filter((s) => s.endpoint !== sub.endpoint);
+          persist();
+        });
+      }
+    }
   }
 
   // People who are away hear about mentions and DMs by email, in one batch a couple of minutes later.
@@ -1230,6 +1256,19 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
           leaveHuddle(userId, ch.id);
           resendInit(userId);
         }
+        persist();
+        return;
+      }
+      case 'pushSubscribe': {
+        const sub = cleanSub(ev.sub, Date.now());
+        if (!sub) return;
+        db.pushSubs[userId] = addSub(db.pushSubs[userId] ?? [], sub);
+        persist();
+        return;
+      }
+      case 'pushUnsubscribe': {
+        if (typeof ev.endpoint !== 'string') return;
+        db.pushSubs[userId] = (db.pushSubs[userId] ?? []).filter((s) => s.endpoint !== ev.endpoint);
         persist();
         return;
       }
@@ -2202,6 +2241,12 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/healthz') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ ok: true, workspaces: runtimes.size }));
+    return;
+  }
+  // The public half of the push key, for browsers to subscribe with; 404 while push is off.
+  if (url.pathname === '/api/push-key' && req.method === 'GET') {
+    res.writeHead(pusher.on ? 200 : 404, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify(pusher.on ? { key: pusher.publicKey } : { key: null }));
     return;
   }
   // Which ways to sign in the page should offer: providers are on only when their keys are set.

@@ -6,6 +6,9 @@ import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { AstryxRoot } from './astryxRoot.tsx';
 import { DialogHost } from './components/DialogHost.tsx';
+import { registerServiceWorker } from './pushClient.ts';
+
+registerServiceWorker();
 import '@astryxdesign/core/reset.css';
 import '@astryxdesign/core/astryx.css';
 import './styles.css';

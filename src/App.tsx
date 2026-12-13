@@ -203,6 +203,15 @@ export default function App() {
       }),
     [listen],
   );
+  // ?channel=<id> links (a push notification) open that conversation once the workspace has loaded.
+  const channelLink = useRef(params.get('channel'));
+  useEffect(() => {
+    if (!snap || !channelLink.current) return;
+    const id = channelLink.current;
+    channelLink.current = null;
+    if (snap.channels[id]) setTimeout(() => openChannel(id), 0);
+  }, [snap?.workspace.id]);
+
   // ?p=<page id> links open that page once the workspace has loaded.
   const deepLink = useRef(params.get('p'));
   useEffect(() => {

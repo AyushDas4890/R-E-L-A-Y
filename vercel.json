@@ -8,6 +8,7 @@
     { "source": "/cal/:file", "destination": "https://relay-server-m7b5.onrender.com/cal/:file" },
     { "source": "/api/auth/:path*", "destination": "https://relay-server-m7b5.onrender.com/api/auth/:path*" },
     { "source": "/api/sign-in-options", "destination": "https://relay-server-m7b5.onrender.com/api/sign-in-options" },
+    { "source": "/api/push-key", "destination": "https://relay-server-m7b5.onrender.com/api/push-key" },
     { "source": "/(.*)", "destination": "/index.html" }
   ],
   "headers": [
