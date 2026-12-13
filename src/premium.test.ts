@@ -148,3 +148,14 @@ test('huddle notes only for a huddle that lasted two minutes or where something 
   assert.equal(huddleWorthNoting('c1', 0, 60_000, [said(30_000)], 'bot'), true, 'short, but someone wrote');
   assert.equal(huddleWorthNoting('c1', 0, 60_000, [said(30_000, { userId: 'bot' }), said(30_000, { system: true }), said(30_000, { channelId: 'c2' }), said(90_000)], 'bot'), false, 'bots, system lines, other channels and later messages don’t count');
 });
+
+test('a workflow keyword counts only as a word of its own', async () => {
+  const { keywordHit } = await import('./premium.ts');
+  assert.equal(keywordHit('!it my laptop is dead', '!it'), true);
+  assert.equal(keywordHit('help (!IT), please', '!it'), true);
+  assert.equal(keywordHit('see the !items list', '!it'), false);
+  assert.equal(keywordHit('we passed the audit', 'audit'), true);
+  assert.equal(keywordHit('auditors are here', 'audit'), false);
+  assert.equal(keywordHit('ping !standup', '!standup'), true);
+  assert.equal(keywordHit('anything', '  '), false);
+});

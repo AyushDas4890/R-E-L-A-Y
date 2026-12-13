@@ -71,6 +71,21 @@ export function mentionList(userIds: string[]): string {
   return tags.length < 2 ? (tags[0] ?? '') : `${tags.slice(0, -1).join(', ')} and ${tags[tags.length - 1]}`;
 }
 
+// Whether a message uses a workflow's keyword: as a word of its own, in any case. "!it" answers "!it help" and
+// "(!IT)", never "!items" or "audit".
+export function keywordHit(text: string, keyword: string): boolean {
+  const k = keyword.trim().toLowerCase();
+  if (!k) return false;
+  const lower = text.toLowerCase();
+  const word = /[\p{L}\p{N}_]/u;
+  for (let at = lower.indexOf(k); at !== -1; at = lower.indexOf(k, at + 1)) {
+    const before = lower[at - 1], after = lower[at + k.length];
+    const startsWord = word.test(k[0]), endsWord = word.test(k[k.length - 1]);
+    if ((!startsWord || !before || !word.test(before)) && (!endsWord || !after || !word.test(after))) return true;
+  }
+  return false;
+}
+
 export function fillWorkflow(text: string, vars: { userId?: string; userIds?: string[]; channel?: string }): string {
   const who = vars.userIds?.length ? mentionList(vars.userIds) : vars.userId ? `<@${vars.userId}>` : 'there';
   return text

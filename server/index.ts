@@ -37,6 +37,7 @@ import {
   dailyRecap,
   explainTerm,
   fillWorkflow,
+  keywordHit,
   huddleNote,
   huddleWorthNoting,
   INVITE_MS,
@@ -722,7 +723,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       if (!wf.enabled || wf.trigger.type !== 'keyword') continue;
       const { keyword, channelId } = wf.trigger;
       if (channelId !== 'any' && channelId !== message.channelId) continue;
-      if (!message.text.toLowerCase().includes(keyword.toLowerCase()) || !workflowMayPost(wf, db.channels[message.channelId])) continue;
+      if (!keywordHit(message.text, keyword) || !workflowMayPost(wf, db.channels[message.channelId])) continue;
       const vars = { userId: message.userId, channel: db.channels[message.channelId]?.name };
       postMessage(message.channelId, BOT_ID, fillWorkflow(workflowReply(wf, message.text), vars), { threadId: message.threadId ?? message.id });
     }
