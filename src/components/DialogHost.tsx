@@ -15,6 +15,7 @@ export function DialogHost() {
           {state.toasts.map((t) => (
             <div key={t.id} className={`toast ${t.tone}`}>
               <span>{t.message}</span>
+              {t.action && <button type="button" className="ghost-btn" onClick={() => { dialogs.dismissToast(t.id); t.action!.onClick(); }}>{t.action.label}</button>}
               <button className="icon-btn" aria-label="Dismiss" onClick={() => dialogs.dismissToast(t.id)}>×</button>
             </div>
           ))}

@@ -34,7 +34,6 @@ import { PipelinesView } from './components/PipelinesView.tsx';
 import { DecisionsView } from './components/DecisionsView.tsx';
 import { MyTasksView } from './components/MyTasksView.tsx';
 import { WhiteboardView } from './components/board/WhiteboardView.tsx';
-import { handoffsForSpace } from './pipelineView.ts';
 import { InviteModal, WorkspaceTile } from './components/Workspaces.tsx';
 import { canPost, isAdmin } from './premium.ts';
 import { keepWorkspaceLink } from './session.ts';
@@ -92,7 +91,7 @@ export default function App() {
   const [resetting, setResetting] = useState(false);
   useEffect(() => { setResetting(siteRoute === 'reset'); }, [siteRoute]);
   const session = token ? { token, invite } : null;
-  const { snap, typing, error, authError, analytics, workspaces, atHome, home, connections, found, lastWorkspace, connected, online, epoch, send, listen, clearError, switchWorkspace, goHome } = useRelay(session);
+  const { snap, typing, error, authError, analytics, workspaces, atHome, home, connections, found, lastWorkspace, connected, online, epoch, send, listen, clearError, switchWorkspace, goHome } = useRelay(session, { openPipelineItem: (id) => openPipelineItem(id) });
   const calls = useHuddleCalls(send, listen, online, snap ? `${snap.workspace.id}:${snap.me}` : '');
   const leave = () => {
     void signOut();
@@ -110,8 +109,6 @@ export default function App() {
   const view = place.view;
   const [panel, setPanel] = useState<Panel>(null);
   const [modal, setModal] = useState<Modal>(null);
-  // A space's Handoffs row opens Pipelines on the handoffs waiting for that space.
-  const [handoffSpace, setHandoffSpace] = useState<string | null>(null);
   const [menu, setMenu] = useState<Menu>(null);
   const appearance = useAppearance();
   // On phones the sidebar is a full sheet, so the collapsed icon rail only applies on wider screens.
@@ -410,7 +407,7 @@ export default function App() {
   const openThread = (id: string | null) => setPanel(id ? { kind: 'thread', id } : null);
   const togglePanel = (kind: 'canvas' | 'list' | 'details') => setPanel(panel?.kind === kind ? null : { kind });
 
-  const openPipelineItem = (id: string) => { setHandoffSpace(null); setPipelineItem(id); showView('pipelines'); };
+  const openPipelineItem = (id: string) => { setPipelineItem(id); showView('pipelines'); };
   const openDecision = (id: string) => { setDecisionShown(id); showView('decisions'); };
   const ctx = { snap, send, typing, openThread, openChannel, openPipelineItem, openDecision, messagePerson: (userId: string) => void dmWith(userId), analytics, calls, listen, online, epoch, connections };
   const admin = isAdmin(me);
@@ -532,18 +529,6 @@ export default function App() {
   const rail = sideCollapsed && !phone;
   let dmUnread = 0;
   for (const c of dms) if (levels.levelOf(c.id) !== 'mute') dmUnread += unread[c.id]?.count ?? 0;
-  // Each space's tree ends with its Handoffs: the pipeline items waiting for one of its stages to accept them.
-  const spaceHandoffs = (spaceId: string) => {
-    const n = handoffsForSpace(snap.pipelines, spaceId).length;
-    const here = view === 'pipelines' && handoffSpace === spaceId;
-    return (
-      <button type="button" className={`side-item ${here ? 'active' : ''}`} onClick={() => { setHandoffSpace(spaceId); showView('pipelines'); }}>
-        <span className="hash"><Icon n="route" size={13} /></span>
-        <span className="label">Handoffs</span>
-        {n > 0 && <span className="count">{n}</span>}
-      </button>
-    );
-  };
   const company = companyRows({
     admin: may('viewAnalytics'),
     updates: totalUnread + snap.inbox.filter((i) => !i.read).length,
@@ -554,10 +539,7 @@ export default function App() {
     decisionsDue: (snap.decisions ?? []).filter((d) => d.status === 'open' && d.owner === snap.me && !!d.due && d.due <= new Date().toISOString().slice(0, 10)).length,
   });
   const activeRow: CompanyRow | null = (['home', 'tasks', 'activity', 'dms', 'directory', 'huddles', 'saved', 'calendar', 'workflows', 'pipelines', 'decisions'] as const).find((v) => v === view) ?? null;
-  const pickRow = (id: CompanyRow) => {
-    if (id === 'pipelines') setHandoffSpace(null);
-    return id === 'analytics' ? openAdmin() : showView(id);
-  };
+  const pickRow = (id: CompanyRow) => (id === 'analytics' ? openAdmin() : showView(id));
   const createWorkspace = async () => {
     setMenu(null);
     const name = await promptDialog({ title: 'Create a workspace', message: 'A private space for your company. Only people you invite can join.', label: 'Workspace name', placeholder: 'Acme Inc', confirmLabel: 'Create', validate: (v) => (v.trim().length > 40 ? 'Use 40 characters or fewer.' : '') });
@@ -674,7 +656,7 @@ export default function App() {
             {rail ? (
               <RailSpaces spaces={snap.teamspaces} onNew={() => setModal('spaces')} onPick={() => setSideCollapsed(false)} />
             ) : (
-            <PageTree nodes={snap.pages} favorites={snap.pageFavorites} teamspaces={snap.teamspaces} me={snap.me} current={view === 'page' ? place.page ?? null : null} send={send} onOpen={openPage} onCreate={createPage} onLibrary={() => showView('library')} onManageSpaces={() => setModal('spaces')} extraSpaceRows={spaceHandoffs} between={<>
+            <PageTree nodes={snap.pages} favorites={snap.pageFavorites} teamspaces={snap.teamspaces} me={snap.me} current={view === 'page' ? place.page ?? null : null} send={send} onOpen={openPage} onCreate={createPage} onLibrary={() => showView('library')} onManageSpaces={() => setModal('spaces')} between={<>
 
             {section('starred', 'Favorites')}
             {!collapsed.starred && starred.map((c) => sidebarItem(c, 'starred'))}
@@ -758,7 +740,7 @@ export default function App() {
             : view === 'workflows' ? <WorkflowsView />
             : view === 'tasks' ? <MyTasksView onOpenPage={openPage} />
             : view === 'decisions' ? <DecisionsView openDecision={decisionShown} onOpened={() => setDecisionShown(null)} />
-            : view === 'pipelines' ? <PipelinesView spaceFilter={handoffSpace} onClearFilter={() => setHandoffSpace(null)} openItem={pipelineItem} onOpened={() => setPipelineItem(null)} />
+            : view === 'pipelines' ? <PipelinesView openItem={pipelineItem} onOpened={() => setPipelineItem(null)} onOpenAdmin={openAdmin} />
             : view === 'activity' ? <InboxView onOpen={openPage} />
             : view === 'saved' ? <SavedView />
             : view === 'dms' ? <DmsView onNew={() => showView('directory')} />

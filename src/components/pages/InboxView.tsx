@@ -8,7 +8,7 @@ import { actorFromSnapshot } from '../../pipelineView.ts';
 import { ActivityView } from '../Views.tsx';
 
 const NEED_LABEL: Record<NeedKind, string> = {
-  handoff: 'Waiting on you', overdue: 'Overdue', blocked: 'Blocked', dueToday: 'Due today', ready: 'Ready', mention: 'Mention', dm: 'Message', page: 'Page',
+  handoff: 'Your team to accept', overdue: 'Overdue', blocked: 'Blocked', dueToday: 'Due today', ready: 'Ready', mention: 'Mention', dm: 'Message', page: 'Page',
 };
 
 const VERB: Record<InboxItem['kind'], string> = {

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actorFromSnapshot, columnsOf, dayText, daysOnStage, dropOn, dueText, durationText, flowOf, enteredStageAt, handoffsForSpace, itemFlags, itemFromMessage, itemState, matchesText, nextStep, overdue, passes, rowActions, sentBackOf, shows, teamFromValue, teamName, teamValue, timelineText, type RowAction } from './pipelineView.ts';
+import { actorFromSnapshot, dayText, dropOn, dueText, durationText, flowOf, enteredStageAt, itemFlags, itemFromMessage, itemState, matchesText, nextStep, overdue, rowActions, sentBackOf, shows, teamFromValue, teamName, teamValue, timelineText, type RowAction } from './pipelineView.ts';
 import type { Pipeline, WorkItem } from './pipelines.ts';
 import type { Snapshot, Teamspace, User } from './types.ts';
 
@@ -42,17 +42,6 @@ test('teams have names and round-trip through a picker value', () => {
   assert.equal(teamFromValue('channel:x'), null);
 });
 
-test('the board has a column per stage, and a space sees the handoffs waiting for it', () => {
-  const items = [item('a'), item('b', { stageId: 's2', updatedAt: 5 }), item('c', { state: 'done' }), item('d', { handoff: { from: 's1', to: 's2', by: 'ann', note: '', at: 1 } })];
-  const board = columnsOf(p, items);
-  assert.deepEqual(board.columns.map((c) => c.items.map((i) => i.id)), [['a', 'd'], ['b']]);
-  assert.deepEqual(board.done.map((i) => i.id), ['c']);
-  const state = { pipelines: [p], items, waiting: 0 };
-  assert.deepEqual(handoffsForSpace(state, 'dev').map((h) => h.item.id), ['d']);
-  assert.deepEqual(handoffsForSpace(state, 'general'), []);
-  assert.deepEqual(handoffsForSpace({ ...state, pipelines: [{ ...p, archived: true }] }, 'dev'), []);
-});
-
 test('the timeline reads as sentences, and overdue means active and past due', () => {
   const name = (id: string) => id.toUpperCase();
   assert.equal(timelineText({ kind: 'handoff', from: 's1', to: 's2', note: 'Specs inside', at: 0, by: 'ann' }, name, p), 'ANN handed it from Design to Development: “Specs inside”');
@@ -63,22 +52,7 @@ test('the timeline reads as sentences, and overdue means active and past due', (
   assert.equal(overdue(item('x'), '2026-02-01'), false);
 });
 
-test('the board filters find what needs you, what is stuck and what is late', () => {
-  const dan = actorFromSnapshot(snap('dan'));
-  const handed = item('h', { handoff: { from: 's1', to: 's2', by: 'ann', note: '', at: 1 } });
-  const onDev = item('d', { stageId: 's2' });
-  const mine = item('m', { assignee: 'dan' });
-  const stuck = item('b', { blocked: { by: 'ann', reason: 'Parts', at: 1 } });
-  const late = item('l', { due: '2026-01-01' });
-  const finished = item('f', { stageId: 's2', state: 'done', assignee: 'dan', blocked: { by: 'ann', reason: 'old', at: 1 } });
-  const all = [handed, onDev, mine, stuck, late, finished];
-  const ids = (f: Parameters<typeof passes>[0]) => all.filter((i) => passes(f, p, i, dan, '2026-02-01')).map((i) => i.id);
-  assert.deepEqual(ids('all'), ['h', 'd', 'm', 'b', 'l', 'f']);
-  assert.deepEqual(ids('mine'), ['m', 'f'], 'your finished work still counts as yours');
-  assert.deepEqual(ids('teams'), ['d'], 'active items on a stage your team owns');
-  assert.deepEqual(ids('waiting'), ['h'], 'a handoff to your team');
-  assert.deepEqual(ids('blocked'), ['b'], 'a finished item is not stuck');
-  assert.deepEqual(ids('overdue'), ['l']);
+test('finding an item matches its title or notes', () => {
   assert.equal(matchesText(item('Door handle', { notes: 'chrome finish' }), 'CHROME'), true);
   assert.equal(matchesText(item('Door handle'), 'seat'), false);
   assert.equal(matchesText(item('Door handle'), '  '), true);
@@ -95,9 +69,7 @@ test('days on a stage count from when the item arrived there', () => {
     ],
   });
   assert.equal(enteredStageAt(it), 2 * day);
-  assert.equal(daysOnStage(it, 5 * day + 10), 3);
   assert.equal(enteredStageAt(item('y', { stageId: 's2', createdAt: 7, timeline: [] })), 7, 'an item whose arrival dropped off the timeline counts from when it was made');
-  assert.equal(daysOnStage(item('z', { createdAt: 10 * day }), 0), 0, 'never negative when clocks disagree');
 });
 
 test('a chat message becomes an item: names for mentions, the first line for a title', () => {
@@ -301,7 +273,7 @@ test('the board’s Show choices count only active items, and have no "waiting"'
   const ids = (f: Parameters<typeof shows>[0]) => all.filter((i) => shows(f, p, i, dan, '2026-02-01')).map((i) => i.id);
   assert.deepEqual(ids('everything'), ['h', 'd', 'm', 'b', 'l']);
   assert.deepEqual(ids('mine'), ['m'], 'finished work isn’t counted');
-  assert.deepEqual(ids('teams'), ['d']);
+  assert.deepEqual(ids('teams'), ['h', 'd'], 'a handoff waiting for your team counts as on your team’s stage');
   assert.deepEqual(ids('blocked'), ['b']);
   assert.deepEqual(ids('overdue'), ['l']);
 });

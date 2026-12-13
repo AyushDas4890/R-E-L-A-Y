@@ -1,8 +1,8 @@
 // What the pipeline board needs from a snapshot, worked out without React: who you are on which team (to show
-// only the buttons the server would allow), the board's columns, the handoffs waiting for a space, and the
+// only the buttons the server would allow), each item's state and next step, the Show filters, and the
 // timeline in words. The server decides everything (server/pipelineRuntime.ts).
 import type { Snapshot } from './types.ts';
-import { handoff, LIMITS, stageIndex, stageOf, waitingFor, type Actor, type Pipeline, type PipelineState, type TeamRef, type TimelineEntry, type WorkItem } from './pipelines.ts';
+import { handoff, LIMITS, stageIndex, stageOf, waitingFor, type Actor, type Pipeline, type TeamRef, type TimelineEntry, type WorkItem } from './pipelines.ts';
 
 type Ctx = Pick<Snapshot, 'me' | 'users' | 'groups' | 'teamspaces' | 'myPermissions'>;
 
@@ -38,26 +38,6 @@ export function teamFromValue(v: string): TeamRef | null {
   return (kind === 'space' || kind === 'group') && id ? { kind, id } : null;
 }
 
-// The board: a column per stage with the active items in it, then the finished ones.
-export function columnsOf(p: Pipeline, items: WorkItem[]): { columns: { stage: Pipeline['stages'][number]; items: WorkItem[] }[]; done: WorkItem[] } {
-  const mine = items.filter((i) => i.pipelineId === p.id).sort((a, b) => b.updatedAt - a.updatedAt);
-  return {
-    columns: p.stages.map((stage) => ({ stage, items: mine.filter((i) => i.state === 'active' && i.stageId === stage.id) })),
-    done: mine.filter((i) => i.state === 'done'),
-  };
-}
-
-// Handoffs waiting for a stage owned by this space: the space's "Handoffs" row in the sidebar.
-export function handoffsForSpace(state: PipelineState, spaceId: string): { pipeline: Pipeline; item: WorkItem }[] {
-  const out: { pipeline: Pipeline; item: WorkItem }[] = [];
-  for (const item of state.items) {
-    const pipeline = state.pipelines.find((p) => p.id === item.pipelineId);
-    const to = pipeline && item.handoff ? stageOf(pipeline, item.handoff.to) : undefined;
-    if (pipeline && !pipeline.archived && to?.team.kind === 'space' && to.team.id === spaceId) out.push({ pipeline, item });
-  }
-  return out;
-}
-
 export function timelineText(e: TimelineEntry, nameOf: (userId: string) => string, p: Pipeline): string {
   const who = nameOf(e.by);
   const stage = (id: string) => stageOf(p, id)?.name ?? 'a removed stage';
@@ -82,32 +62,6 @@ export function timelineText(e: TimelineEntry, nameOf: (userId: string) => strin
 // A due date that has passed shows as overdue until the item is done.
 export const overdue = (item: WorkItem, today: string): boolean => item.state === 'active' && !!item.due && item.due < today;
 
-// The board's filters: what needs you, what is stuck, what is late.
-export type BoardFilter = 'all' | 'mine' | 'teams' | 'waiting' | 'blocked' | 'overdue';
-export const BOARD_FILTERS: { value: BoardFilter; label: string }[] = [
-  { value: 'all', label: 'All' },
-  { value: 'mine', label: 'Assigned to me' },
-  { value: 'teams', label: 'My teams' },
-  { value: 'waiting', label: 'Waiting for my team' },
-  { value: 'blocked', label: 'Blocked' },
-  { value: 'overdue', label: 'Overdue' },
-];
-
-export function passes(filter: BoardFilter, p: Pipeline, item: WorkItem, a: Actor, today: string): boolean {
-  const active = item.state === 'active';
-  switch (filter) {
-    case 'all': return true;
-    case 'mine': return item.assignee === a.id;
-    case 'teams': {
-      const stage = stageOf(p, item.stageId);
-      return active && !!stage && a.on(stage.team);
-    }
-    case 'waiting': return waitingFor(p, item, a);
-    case 'blocked': return active && !!item.blocked;
-    case 'overdue': return overdue(item, today);
-  }
-}
-
 export const matchesText = (item: WorkItem, query: string): boolean => {
   const q = query.trim().toLowerCase();
   return !q || item.title.toLowerCase().includes(q) || item.notes.toLowerCase().includes(q);
@@ -122,8 +76,6 @@ export function enteredStageAt(item: WorkItem): number {
   }
   return item.createdAt;
 }
-
-export const daysOnStage = (item: WorkItem, now: number): number => Math.max(0, Math.floor((now - enteredStageAt(item)) / 86_400_000));
 
 // A work item from a chat message: mentions read as names, the first line (without formatting) is the title,
 // and the whole message becomes the notes.
@@ -403,8 +355,10 @@ export function shows(filter: ShowFilter, p: Pipeline, item: WorkItem, a: Actor,
     case 'everything': return true;
     case 'mine': return item.assignee === a.id;
     case 'teams': {
+      // An item waiting to be accepted sits at the receiving team's door, so it counts for them too.
       const stage = stageOf(p, item.stageId);
-      return !!stage && a.on(stage.team);
+      const to = item.handoff ? stageOf(p, item.handoff.to) : undefined;
+      return (!!stage && a.on(stage.team)) || (!!to && a.on(to.team));
     }
     case 'blocked': return !!item.blocked;
     case 'overdue': return overdue(item, today);

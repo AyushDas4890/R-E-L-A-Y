@@ -9,6 +9,8 @@ import { forgetUnsent, sendParked } from './unsent.ts';
 import { pictures } from './pictures.ts';
 import type { Analytics, ClientEvent, ConnectionsState, HomeItem, PersonHit, ServerEvent, Snapshot, WorkspaceSummary } from './types.ts';
 import { toast } from './dialogs.ts';
+import type { PipelineNewsKind, PipelineState } from './pipelines.ts';
+import { sentBackOf } from './pipelineView.ts';
 
 interface State {
   snap: Snapshot | null;
@@ -241,8 +243,35 @@ export function useAuthToken(): { token: string | null; ready: boolean; signOut:
   return { token, ready, signOut };
 }
 
-export function useRelay(session: Session | null) {
+// The toast for a pipeline update, with the item's title. `state` is the newest pipelines push, which the
+// server sends before the news, so it already shows the change. A sent-back toast names the stage that sent it
+// back; a ready toast names the finished item it needed, when this person can see it.
+export function pipelineNewsText(ev: { kind: PipelineNewsKind; itemId: string; title: string; stage: string }, state: PipelineState | null): string {
+  const title = `“${ev.title}”`;
+  const item = state?.items.find((i) => i.id === ev.itemId);
+  const p = item && state?.pipelines.find((x) => x.id === item.pipelineId);
+  switch (ev.kind) {
+    case 'handoff': return `${title} is waiting for ${ev.stage} to accept.`;
+    case 'returned': {
+      const back = item && p ? sentBackOf(item, p) : null;
+      return back && back.stageName !== 'the next stage' ? `${back.stageName} sent ${title} back.` : `${title} was sent back to ${ev.stage}.`;
+    }
+    case 'finished': return `${title} is done.`;
+    case 'ready': {
+      const finishedAt = (id: string) => state?.items.find((i) => i.id === id && i.state === 'done');
+      const done = (item?.waitsOn ?? []).map(finishedAt).filter((i) => !!i).sort((x, y) => y!.updatedAt - x!.updatedAt)[0];
+      return done ? `“${done.title}” is done, so ${title} can go ahead.` : `${title} can go ahead: everything it needed first is done.`;
+    }
+  }
+}
+
+export function useRelay(session: Session | null, opts: { openPipelineItem?: (itemId: string) => void } = {}) {
   const [state, dispatch] = useReducer(reduce, EMPTY);
+  // A toast's "Open" goes through the newest opener App gave, and its text reads the newest pipelines push
+  // (kept here as it arrives, ahead of React's render).
+  const openPipelineItem = useRef(opts.openPipelineItem);
+  openPipelineItem.current = opts.openPipelineItem;
+  const pipelines = useRef<PipelineState | null>(null);
   const [connected, setConnected] = useState(false);
   // In a workspace, so what is sent now arrives. (`connected` is true a moment earlier, before sign-in is done.)
   const [online, setOnline] = useState(false);
@@ -317,9 +346,8 @@ export function useRelay(session: Session | null) {
         else if (ev.t === 'connectionNews') {
           toast(ev.kind === 'request' ? `${ev.person.name} (@${ev.person.handle}) wants to connect. See Connections on Home.` : `${ev.person.name} accepted your request. You can message each other now.`);
         } else if (ev.t === 'pipelineNews') {
-          toast(ev.kind === 'handoff' ? `“${ev.title}” is waiting for ${ev.stage} to accept it. See Pipelines.`
-            : ev.kind === 'returned' ? `“${ev.title}” was returned to ${ev.stage}.`
-              : ev.kind === 'ready' ? `“${ev.title}” is ready: everything it waited on is finished.` : `“${ev.title}” is finished.`);
+          const itemId = ev.itemId;
+          toast(pipelineNewsText(ev, pipelines.current), 'info', 8000, { label: 'Open', onClick: () => openPipelineItem.current?.(itemId) });
         } else if (ev.t === 'error' && ev.code === 'no-workspace') {
           // Not in any workspace (yet): Home, where they can start a company workspace or join one.
           target.current = 'home';
@@ -346,6 +374,8 @@ export function useRelay(session: Session | null) {
             for (const again of outbox.again(here)) ws.send(JSON.stringify(again));
             if (here) sendParked((parked) => ws.send(JSON.stringify(outbox.pack(parked, here))));
           }
+          if (ev.t === 'init') pipelines.current = ev.snapshot.pipelines ?? null;
+          else if (ev.t === 'pipelines') pipelines.current = ev;
           dispatch({ ev });
         }
       };

@@ -31,10 +31,17 @@ export interface QueuedDialog {
   resolve: (value: boolean | string | null) => void;
 }
 
+// A button on a toast, like "Open" on a pipeline update. Pressing it also dismisses the toast.
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 export interface Toast {
   id: number;
   message: string;
   tone: 'info' | 'error';
+  action?: ToastAction;
 }
 
 export interface DialogState {
@@ -71,9 +78,9 @@ export function createDialogStore(timer: (fn: () => void, ms: number) => unknown
       set({ ...state, dialogs: state.dialogs.filter((x) => x.id !== id) });
       d.resolve(d.request.kind === 'confirm' ? value === true : typeof value === 'string' ? value : null);
     },
-    toast(message: string, tone: Toast['tone'] = 'info', ms = 5000) {
+    toast(message: string, tone: Toast['tone'] = 'info', ms = 5000, action?: ToastAction) {
       const id = nextId++;
-      set({ ...state, toasts: [...state.toasts.slice(-2), { id, message, tone }] });
+      set({ ...state, toasts: [...state.toasts.slice(-2), { id, message, tone, ...(action ? { action } : {}) }] });
       timer(() => set({ ...state, toasts: state.toasts.filter((t) => t.id !== id) }), ms);
     },
     dismissToast(id: number) {

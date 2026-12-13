@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { draftFrom, matchTeam, PIPELINE_TEMPLATES, teamFor, templateStages } from './pipelineTemplates.ts';
+import { matchTeam, PIPELINE_TEMPLATES, templateStages } from './pipelineTemplates.ts';
 
 const options = [
   { value: 'space:general', label: 'Company (space)' },
@@ -10,15 +10,12 @@ const options = [
   { value: 'space:mkt', label: 'Marketing (space)' },
 ];
 
-test('each stage goes to the team named like it, or the first team', () => {
-  const product = PIPELINE_TEMPLATES.find((t) => t.id === 'product')!;
-  assert.deepEqual(draftFrom(product, options).map((s) => s.team), ['space:design', 'group:eng', 'space:general', 'space:general']);
-  assert.equal(draftFrom(product, options)[0].checklist, 'Specs written, Design reviewed');
+test('each stage goes to the team named like it, and an unmatched stage gets no team', () => {
   const content = PIPELINE_TEMPLATES.find((t) => t.id === 'content')!;
-  assert.deepEqual(draftFrom(content, options).map((s) => s.team), ['space:mkt', 'space:mkt', 'space:general', 'space:mkt']);
+  assert.deepEqual(templateStages(content, options).map((s) => s.team), ['space:mkt', 'space:mkt', '', 'space:mkt']);
   // Whole words only: "ops" doesn't pick DevOps.
-  assert.equal(teamFor({ name: 'Setup', checklist: [], team: ['ops'] }, options), 'space:general');
-  assert.equal(teamFor({ name: 'X', checklist: [] }, []), '');
+  assert.equal(matchTeam({ name: 'Setup', checklist: [], team: ['ops'] }, options), '');
+  assert.equal(matchTeam({ name: 'X', checklist: [] }, []), '');
 });
 
 test('every template is a valid pipeline: 2 to 12 named stages', () => {

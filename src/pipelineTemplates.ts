@@ -1,7 +1,6 @@
 // Ready-made pipelines, so setting one up is a pick rather than a blank form: common lines of work with stages
-// and checklists. Each stage goes to the team whose name matches it (a "Design" space for a Design stage); the
-// current dialog falls back to the first team (`teamFor`), the redesigned one asks for a pick (`matchTeam`).
-// Everything stays editable before it is created.
+// and checklists. Each stage goes to the team whose name matches it (a "Design" space for a Design stage); a stage
+// that matches no team gets none, and set-up asks for a pick (`matchTeam`). Everything stays editable before it is created.
 // `why`: one line on when to pick it, shown in set-up next to the stage strip.
 export interface PipelineTemplate { id: string; name: string; description: string; why: string; stages: { name: string; checklist: string[]; team?: string[] }[] }
 
@@ -49,7 +48,6 @@ export const PIPELINE_TEMPLATES: PipelineTemplate[] = [
 ];
 
 export interface TeamOption { value: string; label: string }
-export interface StageDraft { name: string; team: string; checklist: string }
 
 // Words of a name, without the "(space)" or "(group)" the team picker adds.
 const words = (s: string) => s.toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
@@ -65,18 +63,9 @@ export function matchTeam(stage: PipelineTemplate['stages'][number], options: Te
   return close?.value ?? '';
 }
 
-// The current set-up dialog's choice: the matched team, otherwise the first team.
-export function teamFor(stage: PipelineTemplate['stages'][number], options: TeamOption[]): string {
-  return matchTeam(stage, options) || (options[0]?.value ?? '');
-}
-
 // A template's stages for the redesigned set-up: the matched team or '' (with whether it matched), and the
 // checklist one check per entry, so a check can hold a comma.
 export interface TemplateStage { name: string; team: string; matched: boolean; checklist: string[] }
 export function templateStages(t: PipelineTemplate, options: TeamOption[]): TemplateStage[] {
   return t.stages.map((s) => { const team = matchTeam(s, options); return { name: s.name, team, matched: !!team, checklist: [...s.checklist] }; });
-}
-
-export function draftFrom(t: PipelineTemplate, options: TeamOption[]): StageDraft[] {
-  return t.stages.map((s) => ({ name: s.name, team: teamFor(s, options), checklist: s.checklist.join(', ') }));
 }

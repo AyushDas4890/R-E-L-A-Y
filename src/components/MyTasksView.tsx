@@ -87,7 +87,10 @@ export function MyTasksView({ onOpenPage }: { onOpenPage: (id: string) => void }
             {g.tasks.map((t) => (
               <ListItem key={t.key} itemKey={t.key} label={t.title}
                 description={`${KIND[t.target.kind]} · ${t.where}${t.due ? ` · due ${dueText(t.due)}` : ''}`}
-                startContent={canTick(t) ? <CheckboxInput label={`Mark “${t.title}” done`} isLabelHidden value={false} onChange={() => tick(t)} /> : undefined}
+                startContent={canTick(t) ? <CheckboxInput label={`Mark “${t.title}” done`} isLabelHidden value={false} onChange={() => tick(t)} />
+                  // A pipeline item finishes on its last stage, with its checklist, so it can't be ticked off here.
+                  : t.target.kind === 'item' ? <CheckboxInput label={`Mark “${t.title}” done`} isLabelHidden value={false} isDisabled disabledMessage="Finish it from the pipeline" />
+                    : undefined}
                 endContent={<Button size="sm" variant="ghost" label="Open" onClick={() => open(t)} />} />
             ))}
           </List>
