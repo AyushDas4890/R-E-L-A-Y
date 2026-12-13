@@ -25,6 +25,8 @@ export interface PagesIndex {
   // When each repeating row template next makes a row (src/recurrence.ts). The template holds the rule; this list
   // only says which databases to look in, so nothing has to load every database to find out.
   repeats: RepeatEntry[];
+  // Calendar subscription links (server/ics.ts): token -> the person whose calendar it shows.
+  calendarLinks: Record<string, string>;
 }
 
 export interface RepeatEntry { db: string; template: string; at: number }
@@ -37,7 +39,7 @@ export interface PageStore {
   removeBody(id: string): Promise<void>;
 }
 
-export const emptyIndex = (): PagesIndex => ({ v: 1, pages: {}, favorites: {}, teamspaces: {}, inbox: {}, reminders: [], repeats: [] });
+export const emptyIndex = (): PagesIndex => ({ v: 1, pages: {}, favorites: {}, teamspaces: {}, inbox: {}, reminders: [], repeats: [], calendarLinks: {} });
 export const emptyBody = (id: string): PageBody => ({ id, version: 0, blocks: [] });
 
 // Page ids are made by the server (uuids). Anything else never reaches a file name or a row id.
@@ -64,7 +66,7 @@ export function createPageStore(workspaceId: string, dataDir: string): PageStore
   return {
     async loadIndex() {
       const raw = (await indexStore.load()) as Partial<PagesIndex>;
-      return { v: 1, pages: raw.pages ?? {}, favorites: raw.favorites ?? {}, teamspaces: raw.teamspaces ?? {}, inbox: raw.inbox ?? {}, reminders: raw.reminders ?? [], repeats: Array.isArray(raw.repeats) ? raw.repeats : [] };
+      return { v: 1, pages: raw.pages ?? {}, favorites: raw.favorites ?? {}, teamspaces: raw.teamspaces ?? {}, inbox: raw.inbox ?? {}, reminders: raw.reminders ?? [], repeats: Array.isArray(raw.repeats) ? raw.repeats : [], calendarLinks: raw.calendarLinks && typeof raw.calendarLinks === 'object' ? raw.calendarLinks : {} };
     },
     saveIndex: (index) => indexStore.save(index),
     async loadBody(id) {

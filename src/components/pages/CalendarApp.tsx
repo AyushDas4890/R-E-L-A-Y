@@ -8,6 +8,7 @@ import { addDay, buildSpan, clock, daysBetween, endAt, hasTime, lanes, localeFir
 import { SOURCES, sourceItems } from '../../calendarSources.ts';
 import { channelLabel } from '../../format.tsx';
 import type { CalendarDb, CalendarItem, DateValue } from '../../types.ts';
+import { CalendarSubscribe } from './CalendarSubscribe.tsx';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const FIRST_DAY = localeFirstDay(typeof navigator === 'undefined' ? 'en-US' : navigator.language);
@@ -26,6 +27,7 @@ interface Draft { item?: CalendarItem; dbId: string; title: string; f: SpanInput
 
 export function CalendarApp({ onOpen, onPipelineItem }: { onOpen: (id: string) => void; onPipelineItem: (id: string) => void }) {
   const { send, listen, snap, openChannel } = useRelayCtx();
+  const [subscribing, setSubscribing] = useState(false);
   const [items, setItems] = useState<CalendarItem[] | null>(null);
   const [dbs, setDbs] = useState<CalendarDb[]>([]);
   const [view, setView] = useState<View>('month');
@@ -394,9 +396,11 @@ export function CalendarApp({ onOpen, onPipelineItem }: { onOpen: (id: string) =
           <button className="icon-btn" aria-label={`Previous ${view}`} onClick={() => go(-1)}>‹</button>
           <button className="ghost-btn" onClick={() => { setAnchor(today()); setSelected(today()); }}>Today</button>
           <button className="icon-btn" aria-label={`Next ${view}`} onClick={() => go(1)}>›</button>
+          <button className="ghost-btn" onClick={() => setSubscribing(true)}>Subscribe</button>
           {editable.length > 0 && <button className="primary" onClick={() => openNew(selected)}>+ New event</button>}
         </span>
       </header>
+      {subscribing && <CalendarSubscribe onClose={() => setSubscribing(false)} />}
       {filters.length > 1 && (
         <div className="cal-filters" role="group" aria-label="Shown on the calendar">
           {filters.map((d) => (

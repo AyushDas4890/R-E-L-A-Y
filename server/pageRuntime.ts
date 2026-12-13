@@ -608,6 +608,7 @@ export function createPageRuntime(deps: PageDeps) {
     // For tests: run the repeating templates now instead of waiting for the clock.
     runRepeats: () => dbRt.runRepeats(),
     publicForm: (token: string) => dbRt.publicForm(token),
+    calendarByLink: (token: string) => dbRt.calendarByLink(token),
     submitPublicForm: (token: string, values: Record<string, PropValue>) => dbRt.submitPublicForm(token, values),
     handle,
     flush,

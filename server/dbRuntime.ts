@@ -14,7 +14,7 @@ import { dueDay, nextRun } from '../src/recurrence.ts';
 
 const DB_EVENTS = new Set<string>([
   'dbCreate', 'dbGet', 'dbClose', 'dbSchema', 'dbView', 'rowCreate', 'rowUpdate', 'rowRemove', 'rowMove', 'dbTemplate',
-  'dbAutomation', 'dbForm', 'dbLock', 'dbSubItems', 'formSubmit', 'rowButton', 'calendarFeed', 'myTasks',
+  'dbAutomation', 'dbForm', 'dbLock', 'dbSubItems', 'formSubmit', 'rowButton', 'calendarFeed', 'calendarLink', 'myTasks',
 ]);
 const MAX_INITIAL_ROWS = 500;
 const MAX_FEED = 2000;
@@ -30,7 +30,7 @@ interface Open { page: Page; body: PageBody; db: DbData }
 // Rows made from a public form name no one: "Someone outside" in the app.
 export const FORM_AUTHOR = 'form';
 
-export function createDbRuntime(core: Core): Handler & { runRepeats: () => Promise<void>; publicForm: (token: string) => Promise<{ page: Page; db: DbData } | null>; submitPublicForm: (token: string, values: Record<string, PropValue>) => Promise<string | null> } {
+export function createDbRuntime(core: Core): Handler & { runRepeats: () => Promise<void>; publicForm: (token: string) => Promise<{ page: Page; db: DbData } | null>; submitPublicForm: (token: string, values: Record<string, PropValue>) => Promise<string | null>; calendarByLink: (token: string) => Promise<CalendarItem[] | null> } {
   const { index } = core;
 
   async function openDb(ws: WebSocket, userId: string, id: unknown, level: 'view' | 'edit-content' | 'edit' | 'full', opts: { live?: boolean } = {}): Promise<Open | null> {
@@ -593,29 +593,19 @@ export function createDbRuntime(core: Core): Handler & { runRepeats: () => Promi
         return true;
       }
       case 'calendarFeed': {
-        const items: CalendarItem[] = [];
-        const dbs: CalendarDb[] = [];
-        for (const page of Object.values(index.pages)) {
-          if (page.kind !== 'database' || items.length >= MAX_FEED) continue;
-          const node = nodeFor(index.pages, page, who, core.spaces());
-          if (!node) continue;
-          const db = (await core.bodyOf(page.id)).db;
-          if (!db) continue;
-          // Same bar as rowUpdate and rowCreate, and not in the trash or locked out.
-          const canEdit = atLeast(node.level, 'edit-content') && page.trashedAt === undefined;
-          const title = db.props.find((x) => x.type === 'title');
-          const firstDate = db.props.find((x) => x.type === 'date');
-          if (title && firstDate) dbs.push({ id: page.id, title: page.title || 'Untitled', titleProp: title.id, dateProp: firstDate.id, canEdit });
-          for (const p of db.props.filter((x) => x.type === 'date')) {
-            for (const r of db.rows) {
-              const v = r.props[p.id];
-              if (r.trashedAt !== undefined || !v || typeof v !== 'object' || Array.isArray(v)) continue;
-              items.push({ rowId: r.id, dbId: page.id, dbTitle: page.title || 'Untitled', title: titleOfRow(db, r) || 'Untitled', start: v.start, ...(v.end ? { end: v.end } : {}), prop: p.name, propId: p.id, canEdit });
-              if (items.length >= MAX_FEED) break;
-            }
-          }
-        }
+        const { items, dbs } = await calendarFor(userId);
         core.sendUser(userId, { t: 'calendarFeed', items, dbs });
+        return true;
+      }
+      case 'calendarLink': {
+        const mine = Object.entries(index.calendarLinks).filter(([, uid]) => uid === userId).map(([t]) => t);
+        if (ev.reset === true || !mine.length) {
+          for (const t of mine) delete index.calendarLinks[t];
+          index.calendarLinks[`${core.deps.workspaceId}.${randomBytes(18).toString('base64url')}`] = userId;
+          core.touchIndex();
+        }
+        const token = Object.entries(index.calendarLinks).find(([, uid]) => uid === userId)![0];
+        core.deps.send(ws, { t: 'calendarLink', token });
         return true;
       }
       case 'myTasks': {
@@ -649,6 +639,35 @@ export function createDbRuntime(core: Core): Handler & { runRepeats: () => Promi
     }
     return true;
   };
+  // Every dated row this person can open, for the calendar app and the subscription link.
+  async function calendarFor(userId: string): Promise<{ items: CalendarItem[]; dbs: CalendarDb[] }> {
+    const who = core.deps.who(userId);
+    const items: CalendarItem[] = [];
+    const dbs: CalendarDb[] = [];
+    if (!who) return { items, dbs };
+    for (const page of Object.values(index.pages)) {
+      if (page.kind !== 'database' || items.length >= MAX_FEED) continue;
+      const node = nodeFor(index.pages, page, who, core.spaces());
+      if (!node) continue;
+      const db = (await core.bodyOf(page.id)).db;
+      if (!db) continue;
+      // Same bar as rowUpdate and rowCreate, and not in the trash or locked out.
+      const canEdit = atLeast(node.level, 'edit-content') && page.trashedAt === undefined;
+      const title = db.props.find((x) => x.type === 'title');
+      const firstDate = db.props.find((x) => x.type === 'date');
+      if (title && firstDate) dbs.push({ id: page.id, title: page.title || 'Untitled', titleProp: title.id, dateProp: firstDate.id, canEdit });
+      for (const p of db.props.filter((x) => x.type === 'date')) {
+        for (const r of db.rows) {
+          const v = r.props[p.id];
+          if (r.trashedAt !== undefined || !v || typeof v !== 'object' || Array.isArray(v)) continue;
+          items.push({ rowId: r.id, dbId: page.id, dbTitle: page.title || 'Untitled', title: titleOfRow(db, r) || 'Untitled', start: v.start, ...(v.end ? { end: v.end } : {}), prop: p.name, propId: p.id, canEdit });
+          if (items.length >= MAX_FEED) break;
+        }
+      }
+    }
+    return { items, dbs };
+  }
+
   // ---- Public forms (server/publicForm.ts) ----
   const formPage = (token: string): Page | undefined =>
     Object.values(index.pages).find((p) => p.kind === 'database' && p.formLink?.token === token && p.trashedAt === undefined);
@@ -671,5 +690,13 @@ export function createDbRuntime(core: Core): Handler & { runRepeats: () => Promi
     return null;
   }
 
-  return Object.assign(handler, { runRepeats, publicForm, submitPublicForm });
+  // The calendar behind a subscription link, or null when the link is gone or its owner can't sign in.
+  async function calendarByLink(token: string): Promise<CalendarItem[] | null> {
+    const userId = Object.hasOwn(index.calendarLinks, token) ? index.calendarLinks[token] : undefined;
+    const who = userId ? core.deps.who(userId) : undefined;
+    if (!userId || !who || who.inactive) return null;
+    return (await calendarFor(userId)).items;
+  }
+
+  return Object.assign(handler, { runRepeats, publicForm, submitPublicForm, calendarByLink });
 }

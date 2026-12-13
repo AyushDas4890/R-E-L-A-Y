@@ -794,6 +794,8 @@ export type ClientEvent =
   | { t: 'dbSubItems'; id: string; on: boolean }
   | { t: 'myTasks' }
   | { t: 'openGroupDM'; userIds: string[] }
+  // The private calendar subscription link (server/ics.ts); reset makes a new one and stops the old.
+  | { t: 'calendarLink'; reset?: boolean }
   | { t: 'formSubmit'; id: string; values: Record<string, PropValue> }
   | { t: 'rowButton'; id: string; rowId: string; prop: string }
   | { t: 'pageUpload'; id: string; blockId: string; file: FileAttachment }
@@ -897,6 +899,7 @@ export type ServerEvent =
   | { t: 'dbDelta'; id: string; delta: DbDelta; by: string }
   | { t: 'myTasks'; rows: MyRowTask[] }
   | { t: 'groupDMOpened'; channelId: string }
+  | { t: 'calendarLink'; token: string }
   | { t: 'comments'; id: string; comments: PageComment[] }
   | { t: 'suggestions'; id: string; suggestions: Suggestion[] }
   | { t: 'pageUploaded'; id: string; blockId: string; url: string; name: string }

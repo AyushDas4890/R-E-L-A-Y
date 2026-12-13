@@ -77,6 +77,7 @@ import { cleanPrefs, mergeImport, visiblePrefs, withDnd, withEmail, withLevel, w
 import { createPageRuntime } from './pageRuntime.ts';
 import { buildExport } from './exportData.ts';
 import { NOT_FOUND_HTML, publishHeaders, renderPublished } from './publish.ts';
+import { toICS } from './ics.ts';
 import { MAX_FORM_BODY, formBusyHtml, formClosedHtml, formHeaders, parseAnswers, renderForm, renderThanks } from './publicForm.ts';
 import { createPageStore, type PagesIndex, type PageStore } from './pageStore.ts';
 import { isTrashed } from './pages.ts';
@@ -2047,7 +2048,13 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     return renderThanks(found.page, found.db, siteName);
   }
 
-  return { id, db, join, handle, leave, summary, flush, stop, isPublished, renderPublic, formPage, setHandle, closeDoors, onboardingFacts, dmPairs, isMember: (userId: string) => !!db.users[userId] && !db.users[userId].inactive, hasInvite: (code?: string) => validateInvite(code, db.invites) };
+  // The .ics text behind someone's calendar subscription link (server/ics.ts).
+  async function calendarIcs(token: string): Promise<string | null> {
+    const items = await pages.calendarByLink(token);
+    return items ? toICS(items, { name: `${db.meta.name} · Relay`, now: Date.now() }) : null;
+  }
+
+  return { id, db, join, handle, leave, summary, flush, stop, isPublished, renderPublic, formPage, calendarIcs, setHandle, closeDoors, onboardingFacts, dmPairs, isMember: (userId: string) => !!db.users[userId] && !db.users[userId].inactive, hasInvite: (code?: string) => validateInvite(code, db.invites) };
 }
 
 const mime: Record<string, string> = {
@@ -2130,6 +2137,22 @@ async function serveForm(req: http.IncomingMessage, res: http.ServerResponse, ra
   send(html ? 200 : 404, html ?? formClosedHtml(siteName));
 }
 
+// /cal/<token>.ics: someone's calendar, for Google Calendar, Outlook or Apple Calendar to subscribe to. The token
+// is the only key, so it is long and can be reset from the calendar; nothing is cached.
+async function serveCalendar(req: http.IncomingMessage, res: http.ServerResponse, raw: string): Promise<void> {
+  const token = raw.replace(/\.ics$/, '');
+  const ok = /^[A-Za-z0-9_.-]{1,120}$/.test(token) && publicLimit(callerOf(req));
+  const rt = ok ? runtimes.get(token.split('.')[0] ?? '') : undefined;
+  const ics = rt && (req.method === 'GET' || req.method === 'HEAD') ? await rt.calendarIcs(token) : null;
+  if (!ics) {
+    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+    res.end('This calendar link has ended. Copy a new one from Relay.');
+    return;
+  }
+  res.writeHead(200, { 'content-type': 'text/calendar; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
+  res.end(req.method === 'HEAD' ? undefined : ics);
+}
+
 // Pictures, sound and video come from this server and, after a redirect from it, from storage.
 const pictureSources = [...(links.address ? [new URL(links.address).origin] : []), ...supabaseSources(process.env.SUPABASE_URL).slice(0, 1)];
 
@@ -2200,6 +2223,10 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname.startsWith('/p/')) {
     void servePublished(req, res, url.pathname.slice(3));
+    return;
+  }
+  if (url.pathname.startsWith('/cal/')) {
+    void serveCalendar(req, res, url.pathname.slice(5)).catch(() => res.destroy());
     return;
   }
   if (url.pathname.startsWith('/form/')) {
