@@ -4,7 +4,7 @@
 // the same core.
 import { randomUUID } from 'node:crypto';
 import type { WebSocket } from 'ws';
-import type { Block, ClientEvent, InboxItem, Page, PageLevel, PageMeta, PageNode, ServerEvent, Teamspace } from '../src/types.ts';
+import type { Block, ClientEvent, InboxItem, Page, PageLevel, PageMeta, PageNode, ServerEvent, PropValue, Teamspace } from '../src/types.ts';
 import {
   MAX_OPS, MAX_OPS_BYTES, GENERAL, applyKeeping, applyOps, atLeast, canMove, cleanCover, cleanIcon, cleanTitle, cloneBlocks, getPage,
   MAX_PAGES, isTrashed, levelFor, newPage, nextOrder, nodeFor, orderAfter, parentFor, spaceAllows, subtree, visibleNodes, type PageBody, type Spaces,
@@ -607,6 +607,8 @@ export function createPageRuntime(deps: PageDeps) {
     stop: () => clearInterval(tick),
     // For tests: run the repeating templates now instead of waiting for the clock.
     runRepeats: () => dbRt.runRepeats(),
+    publicForm: (token: string) => dbRt.publicForm(token),
+    submitPublicForm: (token: string, values: Record<string, PropValue>) => dbRt.submitPublicForm(token, values),
     handle,
     flush,
     drop,

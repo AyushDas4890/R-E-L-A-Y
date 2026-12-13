@@ -77,6 +77,7 @@ import { cleanPrefs, mergeImport, visiblePrefs, withDnd, withEmail, withLevel, w
 import { createPageRuntime } from './pageRuntime.ts';
 import { buildExport } from './exportData.ts';
 import { NOT_FOUND_HTML, publishHeaders, renderPublished } from './publish.ts';
+import { MAX_FORM_BODY, formBusyHtml, formClosedHtml, formHeaders, parseAnswers, renderForm, renderThanks } from './publicForm.ts';
 import { createPageStore, type PagesIndex, type PageStore } from './pageStore.ts';
 import { isTrashed } from './pages.ts';
 import { callerOf, costOf, createBucket, createLimiter, createTally, pathOf, table } from './guards.ts';
@@ -2032,7 +2033,21 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
   // This workspace's part of someone's Home checklist (server/onboarding.ts).
   const onboardingFacts = (userId: string) => factsFor(userId, db, pages.teamspacesFor(userId).filter((s) => s.kind !== 'default'));
 
-  return { id, db, join, handle, leave, summary, flush, stop, isPublished, renderPublic, setHandle, closeDoors, onboardingFacts, dmPairs, isMember: (userId: string) => !!db.users[userId] && !db.users[userId].inactive, hasInvite: (code?: string) => validateInvite(code, db.invites) };
+  // A public form page, or what happened to an answer posted to it (server/publicForm.ts).
+  async function formPage(token: string, posted?: URLSearchParams): Promise<string | null> {
+    const found = await pages.publicForm(token);
+    if (!found) return null;
+    const siteName = db.meta.name;
+    if (!posted) return renderForm(found.page, found.db, { siteName });
+    const parsed = parseAnswers(found.db, posted);
+    if (parsed.trap) return renderThanks(found.page, found.db, siteName);
+    if (parsed.error || !parsed.values) return renderForm(found.page, found.db, { siteName, error: parsed.error, body: posted });
+    const failed = await pages.submitPublicForm(token, parsed.values);
+    if (failed) return renderForm(found.page, found.db, { siteName, error: failed, body: posted });
+    return renderThanks(found.page, found.db, siteName);
+  }
+
+  return { id, db, join, handle, leave, summary, flush, stop, isPublished, renderPublic, formPage, setHandle, closeDoors, onboardingFacts, dmPairs, isMember: (userId: string) => !!db.users[userId] && !db.users[userId].inactive, hasInvite: (code?: string) => validateInvite(code, db.invites) };
 }
 
 const mime: Record<string, string> = {
@@ -2077,6 +2092,42 @@ async function servePublished(req: http.IncomingMessage, res: http.ServerRespons
   const html = /^[A-Za-z0-9_.-]{1,120}$/.test(token) && rt ? await renderOnce(rt, token) : null;
   res.writeHead(html ? 200 : 404, publishHeaders(pictureSources));
   res.end(req.method === 'HEAD' ? undefined : html ?? NOT_FOUND_HTML);
+}
+
+// /form/<token>: a database form anyone with the link may answer (server/publicForm.ts). GET shows it; POST
+// sends an answer. Answers are limited per caller and per form, so a link that leaks can't flood a database.
+const formAnswerLimit = createLimiter(10, 10 * 60_000);
+const formDailyLimit = createLimiter(300, 24 * 3_600_000);
+async function serveForm(req: http.IncomingMessage, res: http.ServerResponse, rawToken: string): Promise<void> {
+  let token = '';
+  try {
+    token = decodeURIComponent(rawToken);
+  } catch { /* not a token */ }
+  const rt = /^[A-Za-z0-9_.-]{1,120}$/.test(token) ? runtimes.get(token.split('.')[0] ?? '') : undefined;
+  const siteName = rt?.db.meta.name ?? 'Relay';
+  const send = (status: number, html: string, extra: Record<string, string> = {}) => {
+    res.writeHead(status, { ...formHeaders, ...extra });
+    res.end(req.method === 'HEAD' ? undefined : html);
+  };
+  if (req.method === 'POST') {
+    const caller = callerOf(req);
+    if (!formAnswerLimit(caller) || !formDailyLimit(token)) return send(429, formBusyHtml(siteName), { 'retry-after': '600' });
+    const type = String(req.headers['content-type'] ?? '');
+    if (!type.startsWith('application/x-www-form-urlencoded')) return send(415, formClosedHtml(siteName));
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of req) {
+      size += (chunk as Buffer).length;
+      if (size > MAX_FORM_BODY) return send(413, formClosedHtml(siteName));
+      chunks.push(chunk as Buffer);
+    }
+    const html = rt ? await rt.formPage(token, new URLSearchParams(Buffer.concat(chunks).toString('utf8'))) : null;
+    return send(html ? 200 : 404, html ?? formClosedHtml(siteName));
+  }
+  if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, formClosedHtml(siteName), { allow: 'GET, HEAD, POST' });
+  if (!publicLimit(callerOf(req))) return send(429, formClosedHtml(siteName), { 'retry-after': '60' });
+  const html = rt ? await rt.formPage(token) : null;
+  send(html ? 200 : 404, html ?? formClosedHtml(siteName));
 }
 
 // Pictures, sound and video come from this server and, after a redirect from it, from storage.
@@ -2149,6 +2200,10 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname.startsWith('/p/')) {
     void servePublished(req, res, url.pathname.slice(3));
+    return;
+  }
+  if (url.pathname.startsWith('/form/')) {
+    void serveForm(req, res, url.pathname.slice(6)).catch(() => res.destroy());
     return;
   }
   if (url.pathname.startsWith('/f/') || url.pathname === '/img') {

@@ -1,5 +1,6 @@
 // Database events: creating a database, its properties and views, its rows, forms, templates and
 // automations. The rules live in databases.ts; this wires them to sockets and keeps two-way relations in step.
+import { randomBytes } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import type { CalendarDb, CalendarItem, ClientEvent, DbData, DbDelta, MyRowTask, Page, PropValue, Row, Property, SchemaOp, ViewOp } from '../src/types.ts';
 import {
@@ -26,7 +27,10 @@ export const titleOfRow = (db: DbData | undefined, row: Row): string => {
 
 interface Open { page: Page; body: PageBody; db: DbData }
 
-export function createDbRuntime(core: Core): Handler & { runRepeats: () => Promise<void> } {
+// Rows made from a public form name no one: "Someone outside" in the app.
+export const FORM_AUTHOR = 'form';
+
+export function createDbRuntime(core: Core): Handler & { runRepeats: () => Promise<void>; publicForm: (token: string) => Promise<{ page: Page; db: DbData } | null>; submitPublicForm: (token: string, values: Record<string, PropValue>) => Promise<string | null> } {
   const { index } = core;
 
   async function openDb(ws: WebSocket, userId: string, id: unknown, level: 'view' | 'edit-content' | 'edit' | 'full', opts: { live?: boolean } = {}): Promise<Open | null> {
@@ -516,6 +520,12 @@ export function createDbRuntime(core: Core): Handler & { runRepeats: () => Promi
         const o = await openDb(ws, userId, ev.id, 'full');
         if (!o) return true;
         o.db.form = cleanForm(o.db, ev.patch, o.db.form);
+        if (typeof ev.patch?.public === 'boolean' && ev.patch.public !== !!o.page.formLink) {
+          if (ev.patch.public) o.page.formLink = { token: `${core.deps.workspaceId}.${randomBytes(18).toString('base64url')}`, at: core.now() };
+          else delete o.page.formLink;
+          core.deps.audit(userId, ev.patch.public ? 'form.public' : 'form.private', o.page.title || 'Untitled');
+          core.broadcastToOpen(o.page.id, (uid) => ({ t: 'pageMeta', page: core.metaOf(o.page, uid) }));
+        }
         changed(o, userId, { form: o.db.form });
         return true;
       }
@@ -639,5 +649,27 @@ export function createDbRuntime(core: Core): Handler & { runRepeats: () => Promi
     }
     return true;
   };
-  return Object.assign(handler, { runRepeats });
+  // ---- Public forms (server/publicForm.ts) ----
+  const formPage = (token: string): Page | undefined =>
+    Object.values(index.pages).find((p) => p.kind === 'database' && p.formLink?.token === token && p.trashedAt === undefined);
+  async function publicForm(token: string): Promise<{ page: Page; db: DbData } | null> {
+    const page = formPage(token);
+    const db = page ? (await core.bodyOf(page.id)).db : undefined;
+    return page && db?.form.enabled ? { page, db } : null;
+  }
+  // An answer from someone outside: a new row in the name of the form, automations as for any new row.
+  async function submitPublicForm(token: string, values: Record<string, PropValue>): Promise<string | null> {
+    const page = formPage(token);
+    const body = page ? await core.bodyOf(page.id) : undefined;
+    if (!page || !body?.db?.form.enabled) return 'This form isn’t open.';
+    const o: Open = { page, body, db: body.db };
+    const row = newRow(o.db, values, { id: FORM_AUTHOR }, core.newId(), core.now());
+    if (typeof row === 'string') return row;
+    o.db.rows.push(row);
+    await runAutomations(o, row, { kind: 'rowAdded' }, FORM_AUTHOR);
+    changed(o, FORM_AUTHOR, { rows: [row] });
+    return null;
+  }
+
+  return Object.assign(handler, { runRepeats, publicForm, submitPublicForm });
 }

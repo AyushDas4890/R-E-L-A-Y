@@ -679,6 +679,8 @@ export interface Page {
   source?: string;
   // Read-only public link.
   publish?: { token: string; at: number; duplicate: boolean };
+  // A database's form, open to anyone with this link, signed in or not (server/publicForm.ts).
+  formLink?: { token: string; at: number };
   verified?: { by: string; until: number };
 }
 
@@ -786,7 +788,8 @@ export type ClientEvent =
   | { t: 'rowMove'; id: string; rowId: string; after: string | null }
   | { t: 'dbTemplate'; id: string; op: { op: 'set'; template: { id?: string; name: string; props: Record<string, PropValue>; blocks?: Block[]; repeat?: Partial<Repeat> | null } } | { op: 'remove'; templateId: string } }
   | { t: 'dbAutomation'; id: string; op: { op: 'set'; automation: Omit<Automation, 'id'> & { id?: string } } | { op: 'remove'; automationId: string } }
-  | { t: 'dbForm'; id: string; patch: Partial<FormConfig> }
+  // public: turn the anyone-with-the-link address on or off.
+  | { t: 'dbForm'; id: string; patch: Partial<FormConfig> & { public?: boolean } }
   | { t: 'dbLock'; id: string; locked: boolean }
   | { t: 'dbSubItems'; id: string; on: boolean }
   | { t: 'myTasks' }

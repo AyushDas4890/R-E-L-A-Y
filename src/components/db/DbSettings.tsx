@@ -110,10 +110,12 @@ function FormSettings({ api, db, manage }: { api: DatabaseApi; db: DbData; manag
   const [title, setTitle] = useState(f.title);
   const [description, setDescription] = useState(f.description);
   const [submit, setSubmit] = useState(f.submitLabel);
+  const [linkCopied, setLinkCopied] = useState(false);
   if (!id) return null;
   const askable = db.props.filter((p) => !['formula', 'rollup', 'createdTime', 'createdBy', 'editedTime', 'editedBy', 'button', 'id'].includes(p.type));
-  const patch = (p: Partial<DbData['form']>) => send({ t: 'dbForm', id, patch: p });
+  const patch = (p: Partial<DbData['form']> & { public?: boolean }) => send({ t: 'dbForm', id, patch: p });
   if (!manage) return <p className="muted db-note">Only people with full access can change the form.</p>;
+  const link = api.meta?.formLink ? `${location.origin}/form/${api.meta.formLink.token}` : '';
   return (
     <div>
       <label className="db-switch"><span>Accept answers through a form</span><input type="checkbox" checked={f.enabled} onChange={(e) => patch({ enabled: e.target.checked, ...(e.target.checked && f.fields.length === 0 ? { fields: askable.slice(0, 5).map((p) => p.id), required: [askable[0].id] } : {}) })} /></label>
@@ -131,6 +133,18 @@ function FormSettings({ api, db, manage }: { api: DatabaseApi; db: DbData; manag
         );
       })}
       <p className="muted db-note">People who can open this database can fill in the form. Answers become new rows.</p>
+      {f.enabled && (
+        <>
+          <label className="db-switch"><span>Anyone with the link can answer, without an account</span><input type="checkbox" checked={!!link} onChange={(e) => patch({ public: e.target.checked })} /></label>
+          {link && (
+            <div className="db-row-btns">
+              <input readOnly value={link} aria-label="Public form link" onFocus={(e) => e.currentTarget.select()} />
+              <button onClick={() => { void navigator.clipboard?.writeText(link).then(() => setLinkCopied(true)); }}>{linkCopied ? 'Copied' : 'Copy link'}</button>
+            </div>
+          )}
+          {link && <p className="muted db-note">Only the questions a stranger can answer are shown (not people, relations or files). Turn this off to close the link at once.</p>}
+        </>
+      )}
     </div>
   );
 }
