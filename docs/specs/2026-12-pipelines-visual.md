@@ -29,7 +29,7 @@ The directions were written from assumptions. These are the facts in the repo, a
 
 **2. Cascade.** `src/layers.css` puts Astryx in `@layer astryx-base, astryx-theme`. Unlayered app CSS beats every Astryx rule, including hover and selected states. So:
 - `pipelines.css` stays **unlayered**;
-- it never sets a property Astryx uses for interaction feedback on the same element. The row rail uses `box-shadow`. The Item root uses `background-color` and `background-image` for hover and press, and `outline` for focus (`utils/focusOutline.stylex.js`), so the two never collide.
+- it avoids properties Astryx uses for interaction feedback on the same element where it can. The Item root uses `background-color` and `background-image` for hover and press, and `outline` for focus (`utils/focusOutline.stylex.js`). **Correction (review round 2):** the row rail's `box-shadow` DOES collide. ListItem paints a travelling row opaque with `box-shadow: inset 0 0 0 100vmax var(--color-background-surface)` (private `--_travelling-surface`, `privateAttributes/travelling.stylex.js`) and, in `hasDividers` lists, draws hover and press overlays over the divider with `box-shadow` (`press.stylex.js`, `overDividers`). The unlayered rail replaced all of them, so a row sliding in `animatedLayout` became see-through. `pipelines.css` section D.2 now restates each of those shadows after the rail; it depends on those private hooks.
 
 **3. Inline styles beat the stylesheet.** `Board.tsx` sets `style={columnStyle(line)}` and `style={red}` / `style={{ color: … }}`. Any stylesheet rule for those elements silently loses. **They must be deleted** and replaced by classes and data attributes (section 4.4).
 
@@ -1023,3 +1023,22 @@ The builder must still look at both themes, as in the checks in section 10.
 
 - **"<Stage> team" section titles.** These are the Selector section titles in ItemDrawer.tsx:343 and NewItemDialog.tsx:43, plus ItemDrawer's local `teamText` at line 68. They still build "<Stage> team" without `teamNoun`, so a stage named "Design team" reads "Design team team". This is copy and behaviour, so it was not changed here.
 - **Behaviour spec 3.1 says the "Your team" Token is accent; the code uses `default`.** Left as the code has it. Under theme-neutral, accent is monochrome anyway.
+
+---
+
+## 13. Build addendum (review round 2): what the build does beyond sections 4 and 5
+
+Recorded so the spec matches the code. The owner may drop any of these.
+
+- **Row rail and Astryx shadows (D.2).** See the correction in section 0. The rail rule now lists the rail first, then `var(--_travelling-surface, 0 0 transparent)`; hover, press and `data-astryx-press` states in `hasDividers` lists restate Astryx's divider overlay; a `[data-astryx-travelling]` rule restates the opaque surface explicitly. Re-check on any Astryx upgrade.
+- **Commit ring (motion #8) is inset.** Card clips its overflow (`overflow: clip`), so an outer ring was invisible. The ring now shrinks inward from `inset 0 0 0 var(--spacing-2)` and fades. The reduced-motion fallback (inset outline fade) is unchanged.
+- **Drop line is always reserved** in every wide column when dragging is possible (fine pointer, wide layout), not only while dragging. Rendering it on `dragstart` moved the dragged row under the pointer. Cost: one empty `--spacing-5` line under each wide column header.
+- **Refused drop dims only the column body** (`.pl-col[data-drop='no'] > :not(:first-child)`), so the red refusal reason in the header stays at full contrast.
+- **How it works discs are 16px.** Astryx fixes a custom Step indicator box at `--spacing-4` and indents the description by that box plus the label gap; a 24px box pushes the label 8px past its description. The disc shrinks to the box inside `.pl-how`, and the Done row's disc matches and lines up with the Step indicators.
+- **`ItemRow` has an `endMark` prop.** Your turn's Overdue Token renders there, outside `.pl-verbs`, so the narrow verb reflow (bug 1) only ever stretches buttons. This changes the end-slot structure section 4 calls exact.
+- **`NeedsFirst` takes an `animatedLayout` prop** (the drawer body's handle, section 4.7), although section 4.14 said "no change".
+- **The drawer status Card uses `elevation="low"`,** and `.pl-status` restates `--shadow-low` beside its rail, with a faint gradient wash of the state colour and a box-shadow transition (none under Reduce Motion).
+- **Extra one-shot motion:** `.pl-stagewrap > .pl-stagecard` rises in the Set-up dialog, and `.pl-entry` fades in the New item dialog. Both have reduced-motion fallbacks (fade, or nothing).
+- **Open owner decisions (not changed by the builder):**
+  1. `RAIL.dueSoon = 'info'` (section 4) draws a blue rail beside a yellow "Due soon" Token, while blue means "To accept" elsewhere. Should it be `neutral` (or another tone)?
+  2. Commit f6cb3ce added the string "All clear" and re-sorted Needs attention so problem pipelines come first. Neither is in behaviour spec section 3. Keep or revert?

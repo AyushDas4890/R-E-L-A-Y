@@ -179,8 +179,9 @@
 @keyframes pl-slide-prev { from { opacity: 0; transform: translateX(calc(var(--spacing-2) * -1)); } }
 @keyframes pl-arrive     { from { background-color: color-mix(in oklab, var(--color-info) 16%, transparent); } }
 @keyframes pl-commit {
-  from { box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-success) 45%, transparent); opacity: 1; }
-  to   { box-shadow: 0 0 0 var(--spacing-2) color-mix(in oklab, var(--color-success) 0%, transparent); opacity: 0; }
+  /* Inset, because Card clips its overflow: an outer ring would be cut off entirely. */
+  from { box-shadow: inset 0 0 0 var(--spacing-2) color-mix(in oklab, var(--color-success) 45%, transparent); opacity: 1; }
+  to   { box-shadow: inset 0 0 0 0 color-mix(in oklab, var(--color-success) 0%, transparent); opacity: 0; }
 }
 @keyframes pl-settle     { from { scale: 0.7; } } /* the `scale` property, so it never fights a positioning transform */
 @keyframes pl-grow       { from { transform: scaleX(0); } }
@@ -231,8 +232,20 @@
 /* ---------- 2. How it works ---------- */
 .pl-lead { max-inline-size: 62ch; }
 
-/* The route ends in Done: the green disc sits under the Stepper's discs, as one more stop on the line. */
-.pl-how-done { padding-inline-start: var(--spacing-1); }
+/* Inside the Stepper the disc is a custom Step indicator, and Astryx fixes that box at --spacing-4 (16px) and
+   indents the step's description by exactly that box plus the label gap. Growing the box would push the label
+   8px past its description, so the disc shrinks to the box instead (measured in the browser). */
+.pl-how .astryx-step-indicator > .pl-disc,
+.pl-how-done > .pl-disc {
+  inline-size: var(--spacing-4);
+  block-size: var(--spacing-4);
+  font-size: var(--font-size-xs);
+}
+
+/* The route ends in Done: the green disc sits under the Stepper's discs, as one more stop on the line. The
+   indent matches a Step's: its progress bar (--spacing-1), the bar gap (--spacing-0-5), then the label column's
+   inline padding (--spacing-2); the HStack's gap 2 then lines "Done" up with the stage labels. */
+.pl-how-done { padding-inline-start: calc(var(--spacing-1) + var(--spacing-0-5) + var(--spacing-2)); }
 
 /* "How fast work moves": one bar per stage, its fill a share of the longest usual stay, in the stage's hue. */
 .pl-bar {
@@ -304,9 +317,11 @@
   background: color-mix(in oklab, var(--pl-tint) 55%, var(--pl-surface, var(--color-background-card)));
   box-shadow: inset 0 0 0 calc(var(--border-width) * 2) var(--pl-ink);
 }
-.pl-col[data-drop='no'] { opacity: 0.55; }
+/* Only the body dims: the header (first child) holds the red refusal reason, which must stay at full contrast. */
+.pl-col[data-drop='no'] > :not(:first-child) { opacity: 0.55; }
 
-/* The reserved drop line: present in every column while dragging, filled only in the hovered one. */
+/* The reserved drop line: always present in every wide column where dragging is possible (so dragstart changes
+   no layout), filled only in the hovered one. */
 .pl-dropline { min-block-size: var(--spacing-5); }
 .pl-dropline[data-refused] { color: var(--color-text-error); }
 
@@ -353,13 +368,59 @@
 
 /* ---------- 2. The state rail ----------
    A thin inset bar on the row's inline start, coloured by --pl-state (section A: data-state on the row, or a
-   caller's data-tone). box-shadow only: Astryx paints hover and press with background-color/-image and focus
-   with outline, and a selected row with background-color, so the rail never collides with them. States with no
-   colour (in progress, waiting) keep a transparent rail. No transition here: this file is unlayered, so a
-   transition shorthand on the row would replace Astryx's own row transitions. */
-.pl-row[data-state],
-.pl-row[data-tone] {
-  box-shadow: inset var(--pl-rail) 0 0 0 var(--pl-state, transparent);
+   caller's data-tone). States with no colour (in progress, waiting) keep a transparent rail.
+
+   It DOES share box-shadow with Astryx's ListItem, and this file is unlayered, so a bare rail would replace every
+   layered row shadow. Each Astryx shadow is therefore restated after the rail (the rail is first, so it paints on
+   top):
+   - the travelling surface: while animatedLayout slides a row across others, Astryx paints it opaque with
+     `inset 0 0 0 100vmax var(--color-background-surface)`, exposed as --_travelling-surface;
+   - the hasDividers hover / press overlays, which cover the divider above the row (not the first row; under a
+     coarse pointer Astryx draws the press on ::before instead, so there it is only the travelling surface).
+   --_travelling-surface and data-astryx-travelling / data-astryx-press are PRIVATE Astryx hooks
+   (privateAttributes/travelling.stylex.js and press.stylex.js, overDividers). Re-check these rules on an Astryx
+   upgrade. Every .pl-row lives in a hasDividers List (Board, Your turn, Needs attention).
+   No transition here: a transition shorthand on the row would replace Astryx's own row transitions. */
+.pl-row:is([data-state], [data-tone]) {
+  --pl-rail-shadow: inset var(--pl-rail) 0 0 0 var(--pl-state, transparent);
+  box-shadow: var(--pl-rail-shadow), var(--_travelling-surface, 0 0 transparent);
+}
+.pl-row:is([data-state], [data-tone]):not(:first-child):active {
+  box-shadow:
+    var(--pl-rail-shadow),
+    0 calc(-1 * var(--border-width)) 0 0 var(--color-overlay-pressed),
+    var(--_travelling-surface, 0 0 transparent);
+}
+.pl-row:is([data-state], [data-tone]):not(:first-child):is([data-astryx-press='on'], [data-astryx-press='fading']) {
+  box-shadow:
+    var(--pl-rail-shadow),
+    0 calc(-1 * var(--border-width)) 0 0 var(--_press-paint),
+    var(--_travelling-surface, 0 0 transparent);
+}
+@media (hover: hover) {
+  .pl-row:is([data-state], [data-tone]):not(:first-child):hover {
+    box-shadow:
+      var(--pl-rail-shadow),
+      0 calc(-1 * var(--border-width)) 0 0 var(--color-overlay-hover),
+      var(--_travelling-surface, 0 0 transparent);
+  }
+  .pl-row:is([data-state], [data-tone]):not(:first-child):hover:active {
+    box-shadow:
+      var(--pl-rail-shadow),
+      0 calc(-1 * var(--border-width)) 0 0 var(--color-overlay-pressed),
+      var(--_travelling-surface, 0 0 transparent);
+  }
+}
+@media (pointer: coarse) {
+  .pl-row:is([data-state], [data-tone]):not(:first-child):active,
+  .pl-row:is([data-state], [data-tone]):not(:first-child):is([data-astryx-press='on'], [data-astryx-press='fading']) {
+    box-shadow: var(--pl-rail-shadow), var(--_travelling-surface, 0 0 transparent);
+  }
+}
+/* Belt and braces: a travelling row stays opaque even if the private variable is renamed (Astryx's own rule
+   wins over hover and press too). */
+.pl-row:is([data-state], [data-tone])[data-astryx-travelling]:not([aria-selected='true'], [aria-current='true']) {
+  box-shadow: var(--pl-rail-shadow), inset 0 0 0 100vmax var(--color-background-surface);
 }
 
 /* Long words and URLs in titles and notes wrap instead of forcing a sideways scroll. */
@@ -412,8 +473,9 @@
 
 /* ---------- 6. Forced colours: system colours drop the inset shadow, so coloured rails become a border ---------- */
 @media (forced-colors: active) {
-  .pl-row[data-state],
-  .pl-row[data-tone] {
+  .pl-row:is([data-state], [data-tone]),
+  .pl-row:is([data-state], [data-tone]):not(:first-child):is(:hover, :active, [data-astryx-press]),
+  .pl-row:is([data-state], [data-tone])[data-astryx-travelling] {
     box-shadow: none;
     border-inline-start: var(--pl-rail) solid CanvasText;
   }

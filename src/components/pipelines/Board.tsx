@@ -194,9 +194,10 @@ export function Board({ ctx, pipeline, stageId, show: showProp }: BoardProps) {
     if (d.action === 'accept') return { text: 'Drop to accept', ok: true };
     return { text: 'Drop to move here (manager)', ok: true };
   };
-  // While anything is dragged, every column holds one reserved line under its header, so moving across columns
-  // never pushes rows down; only the hovered column fills it. The column's look comes from data-drop (pipelines.css).
-  const dropSlot = (line: { text: string; ok: boolean } | null) => (dragging ? (
+  // Wherever dragging is possible (wide layout, fine pointer), every column always holds one reserved line under
+  // its header, so neither dragstart nor moving across columns changes layout; only the hovered column fills it.
+  // (Rendering it on dragstart moved the dragged row under the pointer.) The column's look comes from data-drop.
+  const dropSlot = (line: { text: string; ok: boolean } | null) => (canDrag ? (
     <Text size="sm" weight="semibold" className="pl-dropline" color={line?.ok ? 'accent' : undefined}
       data-refused={dataFlag(!!line && !line.ok)}>{line?.text ?? ''}</Text>
   ) : null);
