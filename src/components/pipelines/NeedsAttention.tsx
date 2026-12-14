@@ -45,7 +45,7 @@ const RAIL: Record<HealthKind, 'info' | 'orange' | 'error' | 'neutral'> = {
   dueSoon: 'info',
 };
 
-const needText = (n: number) => `${n} ${n === 1 ? 'needs' : 'need'} attention`;
+const needText = (n: number) => (n === 0 ? 'All clear' : `${n} ${n === 1 ? 'needs' : 'need'} attention`);
 
 // "Pipeline · Stage · Team · Sam", then the worst reason as a token and the others as muted text.
 function RowDescription({ ctx, row }: { ctx: PipelineCtx; row: HealthRow }) {
@@ -110,7 +110,7 @@ export function NeedsAttention({ ctx }: NeedsAttentionProps) {
       {health.pipelines.length >= 2 && (
         <VStack gap={1}>
           <List hasDividers density="compact">
-            {health.pipelines.map((x) => (
+            {[...health.pipelines].sort((p, q) => q.flagged - p.flagged).map((x) => (
               <ListItem
                 key={x.pipeline.id}
                 itemKey={x.pipeline.id}
