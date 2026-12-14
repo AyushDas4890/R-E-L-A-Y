@@ -23,6 +23,9 @@
    which may render through Astryx's modal outlet, outside .pl-root). A mark rendered outside both falls back
    to its var() defaults. */
 
+/* ---------- 0. The page scrolls itself, like the other views (main clips its children). ---------- */
+.pl-root { flex: 1; min-block-size: 0; overflow-y: auto; }
+
 /* ---------- 1. Shared variables ---------- */
 .pl-root,
 .pl-sheet {
