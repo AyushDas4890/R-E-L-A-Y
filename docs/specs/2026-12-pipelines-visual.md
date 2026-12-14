@@ -48,7 +48,8 @@ ListItem spreads `restProps` onto the `li`, so `data-*` attributes reach it. Boa
 
 Never target the hashed `x…` StyleX classes.
 
-**6. className support.** These all take `className` and `data-*`: Card, List, ListItem, Stack/HStack/VStack/StackItem, Text, Badge, Collapsible and Step.
+**6. className support.** These all take `className` and `data-*`: Card, List, ListItem, Stack/HStack/VStack, StackItem (`npx astryx component StackItem`: `as`, `className`, `style`, `ref`, optional `children`), Text, Badge (`BadgeProps extends BaseProps`), Collapsible and Step.
+- A selected Item paints `background-color: var(--color-accent-muted)` (atomic class `xgcxg3y` in astryx.css), not a box-shadow, so the inset row rail never erases the selected state.
 - The direction that said "Card takes no className" was wrong.
 - Drawer and Dialog content may render through Astryx's modal outlet, so drawer and dialog rules **must not depend on `.pl-root`**. They are scoped by `.pl-sheet`, a class on the first VStack inside each sheet.
 
@@ -232,7 +233,7 @@ The rules for this file:
 |---|---|---|
 | `StageDisc({ index, done?, mine? })` | `<HStack as="span" className={\`pl-disc ${hueClass(done ? 'done' : index)}\`} data-mine={mine \|\| undefined} hAlign="center" vAlign="center" aria-hidden>`. The children are `<Text type="inherit">{index + 1}</Text>`, or `<AxIcon icon="check" />` when done. | Board column headers (wide and narrow), How it works Step `indicator`, set-up stage cards, New item dialog |
 | `StageRail({ count, current, workAt })` | `<HStack className="pl-rail" gap={0.5} vAlign="center" aria-hidden>` holding `count + 1` children `<StackItem as="span" size="fill" className={\`pl-rail__seg ${hueClass(i or 'done')}\`} data-current={i === current \|\| undefined} data-work={workAt.has(i) \|\| undefined} />`. | Narrow Board only |
-| `StageMini({ count, lit?, dormant? })` | `<HStack as="span" className="pl-mini" gap={1} vAlign="center" aria-hidden data-dormant={dormant \|\| undefined}>` holding `count` dots `<StackItem as="span" className={\`pl-dot ${hueClass(i)}\`} data-dim={lit != null && i !== lit \|\| undefined} />` and a final `pl-dot pl-hue-done`. | Set-up template rows (startContent), Needs attention pipeline rows (startContent), Archived rows (startContent, `dormant`), New item dialog (`lit={0}`) |
+| `StageMini({ count, lit?, dormant? })` | `<HStack as="span" className="pl-mini" gap={1} vAlign="center" aria-hidden data-dormant={dormant \|\| undefined}>` holding `min(count, 8)` dots (it is decorative; 8 stage dots plus Done stay under 7rem) `<StackItem as="span" className={\`pl-dot ${hueClass(i)}\`} data-dim={lit != null && i !== lit \|\| undefined} />` and a final `pl-dot pl-hue-done`. | Set-up template rows (startContent), Needs attention pipeline rows (startContent), Archived rows (startContent, `dormant`), New item dialog (`lit={0}`) |
 | `CheckMeter({ done, total })` | `<HStack className="pl-segs" gap={0.5} aria-hidden>` holding `total` children `<StackItem as="span" size="fill" className="pl-seg" data-done={i < done \|\| undefined} />`. Renders nothing when `total === 0`. | Drawer checklist |
 | `LineGlyph({ lit = 1, tone? })` | Inline `<svg className="pl-glyph" viewBox="0 0 64 16" aria-hidden focusable="false">`. Contents: `<line className="pl-glyph__line" x1="6" y1="8" x2="58" y2="8" />`, then three `<circle r="5" cy="8" cx={6, 32, 58}>`, each with class `pl-glyph__disc pl-hue-{teal,purple,pink}` and `data-dim` when not `lit`. `tone="success"` swaps every disc to `pl-hue-done`, and `tone="dormant"` sets `data-dormant` on the svg. No colour attributes: all colours come from classes. | The `icon` of every EmptyState in the feature |
 
@@ -363,7 +364,8 @@ Everything else is unchanged: the description, tokens, menu, click guard and dra
 </HStack>
 ```
 
-   With `TONE = { toAccept: 'info', sentBack: 'orange', ready: 'accent', blocked: 'error', working: 'neutral', waiting: 'neutral' }`. Use the real section ids from `src/yourTurn.ts`, mapping by meaning.
+   With `const TONE: Record<Exclude<TurnSection['id'], 'finished'>, string> = { toAccept: 'info', sentBack: 'orange', ready: 'accent', blocked: 'error', working: 'neutral', waitingOthers: 'neutral' };`. These are the real ids from `src/yourTurn.ts` lines 23-29.
+   "Finished this week" stays a Collapsible with no tick.
 3. Every `List` gets `className="pl-list"` and `animatedLayout={layout}`, from `useAnimatedLayout({ containerRef })` on the root VStack, so accepted rows collapse out and the rest glide.
 4. Verb Buttons (Accept, Send back, Open, Hand off / Finish, Unblock, Take back): `size={ctx.isNarrow ? 'md' : 'sm'}`, which gives a 44 px-class target on phones. Labels, variants and tooltips are unchanged.
 5. Empty states:
@@ -373,11 +375,13 @@ Everything else is unchanged: the description, tokens, menu, click guard and dra
 
 ### 4.7 `src/components/pipelines/ItemDrawer.tsx` (bug 2 and bug 3 fixes live here)
 
-**Scope class.** In `ItemDrawer`, the content root `<VStack gap={5}>` inside `LayoutContent` becomes `<VStack gap={5} className="pl-sheet">`.
+**Scope class.** In `ItemDrawer`, the content root `<VStack gap={5}>` inside `LayoutContent` becomes `<VStack gap={5} className="pl-sheet pl-drawer-body">`.
+
+**Reduced motion.** `const reduced = useMediaQuery('(prefers-reduced-motion: reduce)');` in `ItemBody`, from `@astryxdesign/core/hooks`. The scroll code below uses it.
 
 **Bug 3, drawer opens scrolled so the status card's top is clipped.**
 
-Confirmed cause, from reading the code:
+Most likely cause, inferred from reading the code (not yet reproduced in a browser; the builder check below confirms it):
 - The Drawer is keyed by `drawerShown.seq` (PipelinesView.tsx:298), so a fresh open starts at the top.
 - But switching items **inside** the drawer keeps the same `LayoutContent`. This covers Needs first and Needed by rows, `switchTo`, `back`, and the `shownFor !== itemId` reset at lines 78-83.
 - Its `scrollTop` survives the switch. Someone who scrolled down to "Needs first" and clicked a row gets the next item opened mid-body, with the status card clipped above.
@@ -507,29 +511,34 @@ The order is unchanged except that the confirmation now shares the Token row's c
 4. Add a final non-Step row after the Stepper:
    `<HStack gap={2} vAlign="center" className="pl-how-done"><StageDisc index={0} done /><Text type="supporting">Done</Text></HStack>`.
    It is decorative; the sentence "…moves to Done." already exists, so give the HStack `aria-hidden`.
-5. "What the buttons do": unchanged, except the Card gets `className="pl-verbs-card"`. The CSS gives the verb labels a fixed minimum column so the sentences align at wide widths.
-6. "How fast work moves": each ListItem's description becomes
+5. "What the buttons do": unchanged.
+6. "How fast work moves": change the map to `flow.stages.map((f) => …)` with
+   - `const longest = Math.max(0, ...flow.stages.map((x) => x.stay ?? 0));` computed once above the List;
+   - per row: `const index = p.stages.findIndex((s) => s.id === f.stage.id);`, `const share = longest > 0 && f.stay !== null ? Math.min(1, f.stay / longest) : 0;`, `const top = longest > 0 && f.stay === longest;`.
+   `StageFlow.stay` (src/pipelineView.ts:121) is the usual time on the stage, the same number `flowRow` prints as "usually N days here".
+
+   Each ListItem's description becomes
 
    ```tsx
    <VStack as="span" gap={1}>
      <Text type="supporting">{flowRow(f)}</Text>
      <StackItem as="span" className={`pl-bar ${hueClass(index)}`} aria-hidden>
-       <StackItem as="span" className="pl-bar__fill" data-top={f === slowest || undefined}
+       <StackItem as="span" className="pl-bar__fill" data-top={top || undefined}
          style={{ '--pl-share': String(share) } as CSSProperties} />
      </StackItem>
    </VStack>
    ```
 
-   - `share = avgDays / maxAvgDays`, clamped to 0..1.
    - The custom property is data, not styling.
-   - Skip the bar when no stage has data.
+   - Render the bar only when `longest > 0` and `f.stay !== null`; otherwise the row is text only, as today.
+   - Import `type CSSProperties` from 'react'.
 
 ### 4.11 `src/components/pipelines/PipelineSetup.tsx`
 
 1. The Dialog's first content VStack gets `className="pl-sheet"`.
 2. Template List rows: `startContent={<StageMini count={templateStages(t).length} />}`; "Start from scratch": `<StageMini count={2} lit={-1} />`. The descriptions and the why line are unchanged.
 3. Stage Card: `<Card className={\`pl-stagecard ${hueClass(i)}\`}>`. Its header row's `<Text type="label">{\`Stage ${i + 1}\`}</Text>` is preceded by `<StageDisc index={i} />`.
-4. Reduced motion, at line 182: `behavior: reduced ? 'auto' : 'smooth'`.
+4. Reduced motion: declare `const reduced = useMediaQuery('(prefers-reduced-motion: reduce)');`, then at line 182 use `behavior: reduced ? 'auto' : 'smooth'`.
 
 ### 4.12 `src/components/pipelines/NewItemDialog.tsx`
 
@@ -538,7 +547,7 @@ The order is unchanged except that the confirmation now shares the Token row's c
 
 ### 4.13 `src/components/pipelines/ArchivedPipelines.tsx`
 
-- Rows get `startContent={<StageMini count={p.stages.length} dormant />}`.
+- Rows get `startContent={ctx.isNarrow ? undefined : <StageMini count={p.stages.length} dormant />}`. It is hidden at narrow so the name keeps its width next to "Restore".
 - The empty state gets `icon={<LineGlyph lit={-1} tone="dormant" />}`.
 
 ### 4.14 `NeedsFirst.tsx`, `usePipelineRequest.ts`
@@ -582,7 +591,7 @@ No change. NeedsFirst rows are plain ListItems; they inherit nothing from `.pl-r
 
 /* ---------- 2. Frame ---------- */
 .pl-tab { animation: pl-rise var(--duration-medium) var(--ease-entrance); }
-.pl-count { font-variant-numeric: tabular-nums; animation: pl-tick var(--duration-fast) var(--ease-entrance); }
+.pl-count { display: inline-block; font-variant-numeric: tabular-nums; animation: pl-tick var(--duration-fast) var(--ease-entrance); }
 .pl-trouble { color: var(--color-text-error); }
 
 /* ---------- 3. Rows (shared by Board, Your turn, Needs attention) ---------- */
@@ -597,8 +606,8 @@ No change. NeedsFirst rows are plain ListItems; they inherit nothing from `.pl-r
 
 /* Bug 1: the row's verbs move to their own full-width line under the text when the list is narrow.
    DOM: li.pl-row > span(end slot) > .pl-end > .pl-verbs. Only rows that HAVE verbs reflow. */
-.pl-row:has(> * > .pl-end > .pl-verbs) { flex-wrap: wrap; row-gap: var(--spacing-2); }
 @container pl-list (inline-size < 30rem) {
+  .pl-row:has(> * > .pl-end > .pl-verbs) { flex-wrap: wrap; row-gap: var(--spacing-2); }
   .pl-row > :has(> .pl-end > .pl-verbs) { flex: 1 0 100%; margin-inline-start: 0; }
   .pl-row > * > .pl-end:has(> .pl-verbs) { flex: 1 1 auto; inline-size: 100%; }
   .pl-row .pl-verbs { flex: 1 1 auto; min-inline-size: 0; }
@@ -770,7 +779,7 @@ No change. NeedsFirst rows are plain ListItems; they inherit nothing from `.pl-r
 }
 .pl-seg[data-done] { background: var(--pl-ink); }
 
-.pl-sheet { container: pl-sheet / inline-size; }
+.pl-drawer-body { container: pl-sheet / inline-size; } /* drawer only: containment on a dialog body could collapse its width */
 @container pl-sheet (inline-size < 20rem) {
   .pl-panel-foot { flex-wrap: wrap; }
   .pl-panel-foot > * { flex: 1 1 100%; }
@@ -779,7 +788,6 @@ No change. NeedsFirst rows are plain ListItems; they inherit nothing from `.pl-r
 /* ---------- 8. How it works ---------- */
 .pl-lead { max-inline-size: 62ch; }
 .pl-how-done { padding-inline-start: var(--spacing-1); }
-.pl-verbs-card .astryx-item > button > :first-child { min-inline-size: calc(var(--spacing-12) * 2.5); }
 .pl-bar {
   display: block;
   block-size: var(--spacing-1-5);
@@ -822,9 +830,10 @@ No change. NeedsFirst rows are plain ListItems; they inherit nothing from `.pl-r
   from { box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-success) 45%, transparent); opacity: 1; }
   to   { box-shadow: 0 0 0 var(--spacing-2) color-mix(in oklab, var(--color-success) 0%, transparent); opacity: 0; }
 }
-@keyframes pl-settle     { from { transform: scale(0.7); } }
+@keyframes pl-settle     { from { scale: 0.7; } } /* the `scale` property, so it never fights a positioning transform on the on-track indicator */
 @keyframes pl-grow       { from { transform: scaleX(0); } }
 @keyframes pl-fade       { from { opacity: 0; } }
+@keyframes pl-fade-out   { to { opacity: 0; } }
 
 /* ---------- 11. Reduced motion: every movement becomes a short opacity fade or nothing ---------- */
 @media (prefers-reduced-motion: reduce) {
@@ -836,7 +845,11 @@ No change. NeedsFirst rows are plain ListItems; they inherit nothing from `.pl-r
   .pl-rail__seg { transition-property: background-color; }
   .pl-rail__seg[data-current] { transform: none; block-size: var(--spacing-2); }
   .pl-swap > *, .pl-swap[data-showing='confirm'] > * { transform: none; }
-  /* Kept on purpose: .pl-row[data-fresh] (a colour fade, no movement) and .pl-commit (a fading ring, no movement). */
+  .pl-commit {
+    animation: pl-fade-out var(--duration-medium) linear forwards;
+    box-shadow: inset 0 0 0 calc(var(--border-width) * 2) color-mix(in oklab, var(--color-success) 45%, transparent);
+  }
+  /* Kept on purpose: .pl-row[data-fresh] (a colour fade, no movement). */
 }
 
 /* ---------- 12. Forced colours: decorative fills drop out, rails stay visible ---------- */
@@ -849,8 +862,7 @@ No change. NeedsFirst rows are plain ListItems; they inherit nothing from `.pl-r
 
 Notes for the builder:
 - `stroke-width: 2` is in SVG user units (viewBox 64×16), not px.
-- `translateY(40%)`, `scale(0.7)`, `scaleY(2)` and `opacity` are unitless or percentages.
-- `.pl-verbs-card .astryx-item > button > :first-child` targets the label span, the first child of the row's invisible button (section 0.4). If doctor or review objects, drop that one rule; it is cosmetic.
+- `translateY(40%)`, `scale: 0.7`, `scaleY(2)` and `opacity` are unitless or percentages.
 - `.pl-swap__b .astryx-icon` relies on the Icon's stable class (`themeProps('icon')`). If `AxIcon` is not an Astryx Icon, give it the success colour through its own prop instead.
 
 ---
@@ -866,7 +878,7 @@ Notes for the builder:
 | 5 | Drag over a column (fine pointer, wide only) | column background, inset ink ring, opacity; drop line appears in the reserved slot | fast / standard | instant colour change is fine; already only colour and opacity |
 | 6 | Narrow stage switch (`.pl-stage` keyed by stage, `data-dir`) | opacity plus translateX ±spacing-2 in the direction of travel; the rail's current segment scales and recolours | medium / entrance; rail fast / standard | opacity only; rail recolours, no scale |
 | 7 | Drawer panel opens or closes | card face or panel fades and rises by spacing-1 | fast / entrance | opacity only |
-| 8 | Action succeeds (panel `onDone`, Unblock) | `.pl-commit` success ring expands by spacing-2 and fades; confirmation layer swaps in place | ring slow / exit; swap fast / standard | ring kept (no movement); swap opacity only |
+| 8 | Action succeeds (panel `onDone`, Unblock) | `.pl-commit` success ring expands by spacing-2 and fades; confirmation layer swaps in place | ring slow / exit; swap fast / standard | a static inset success outline fades out (no growth); swap opacity only |
 | 9 | 4 s later | confirmation layer fades back to the state Tokens; height unchanged | fast / standard | opacity only |
 | 10 | Stepper's active step changes, or the drawer opens | active indicator settles from scale 0.7, ringed in stage ink; Astryx fills the track | medium / entrance | no scale |
 | 11 | A check is ticked | one meter segment recolours to stage ink | fast / standard | same (colour) |
@@ -973,7 +985,7 @@ The builder must still look at both themes, as in the checks in section 10.
    grep -nE "#[0-9a-fA-F]{3,8}\b|[0-9]px|[0-9]ms" src/components/pipelines/pipelines.css
    ```
    It must print nothing.
-5. Manual checks, in light and dark, at 1280 px and at 375 px:
+5. Manual checks at 1280 px and at 375 px, in the Relay themes `apple` and `apple-dark` (the page sits on Relay's own `--bg`, not an Astryx token, so check that the column surface still separates from it), plus any notebook look the app offers:
    - **Bug 1.** In a Board column and on a phone, Your turn "To accept" titles wrap normally (2 lines max), and Accept and Send back sit on their own full-width line underneath. A wide Your turn (≥ 30rem list) keeps the verbs at the end.
    - **Bug 2.** Hand off from the drawer. The confirmation appears where the state Tokens were. After 4 s it fades, and the primary button and helper text do not move by a single pixel. Check with DevTools Layout Shift regions.
    - **Bug 3.** Follow the Builder check in 4.7.
