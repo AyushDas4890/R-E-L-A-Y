@@ -27,13 +27,15 @@ import { Tab, TabList } from '@astryxdesign/core/TabList';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
+import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { LIMITS, type Stage, type TeamRef } from '../../pipelines.ts';
 import { teamFromValue, teamOptions, teamValue } from '../../pipelineView.ts';
 import { canSave, memberCount, peopleText, setupProblems, teamChoices, teamMembers, type DraftProblem } from '../../pipelineSetup.ts';
 import { PIPELINE_TEMPLATES, templateStages } from '../../pipelineTemplates.ts';
 import { createdPipelineId, NO_SAVE_ANSWER, usePipelineRequest } from './usePipelineRequest.ts';
-import { STORAGE_KEYS, teamNoun, type PipelineCtx, type PipelineSetupProps, type SetupDraftStored, type SetupSection } from './types.ts';
+import { hueClass, STORAGE_KEYS, teamNoun, type PipelineCtx, type PipelineSetupProps, type SetupDraftStored, type SetupSection } from './types.ts';
 import { Icon } from '../Icon.tsx';
+import { StageDisc, StageMini } from './StageMarks.tsx';
 
 const SECTIONS: { value: SetupSection; label: string }[] = [
   { value: 'basics', label: 'Basics' },
@@ -176,10 +178,14 @@ export function PipelineSetup({ ctx, mode, initial, section: startSection, stage
   }, [archive.status]);
 
   // Opened on a stage (How it works' "Edit stage", Needs attention's "Fix in set-up"): scroll to it once.
+  // Reduced motion jumps instead of gliding. Read through a ref, so a change of the setting never re-scrolls.
   const stageRefs = useRef(new Map<string, HTMLElement>());
+  const reduced = useMediaQuery('(prefers-reduced-motion: reduce)');
+  const reducedRef = useRef(reduced);
+  reducedRef.current = reduced;
   useEffect(() => {
     if (!stageId || (startSection ?? 'basics') !== 'stages') return;
-    const frame = requestAnimationFrame(() => stageRefs.current.get(stageId)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+    const frame = requestAnimationFrame(() => stageRefs.current.get(stageId)?.scrollIntoView({ block: 'start', behavior: reducedRef.current ? 'auto' : 'smooth' }));
     return () => cancelAnimationFrame(frame);
   }, [stageId, startSection]);
 
@@ -250,6 +256,7 @@ export function PipelineSetup({ ctx, mode, initial, section: startSection, stage
           <List hasDividers>
             {PIPELINE_TEMPLATES.map((t) => (
               <ListItem key={t.id} isSelected={templateId === t.id} onClick={() => pickTemplate(t.id)}
+                startContent={<StageMini count={t.stages.length} />}
                 label={t.name}
                 description={
                   <VStack gap={0.5}>
@@ -260,6 +267,7 @@ export function PipelineSetup({ ctx, mode, initial, section: startSection, stage
                 endContent={templateId === t.id ? <AxIcon icon="check" /> : undefined} />
             ))}
             <ListItem isSelected={templateId === null} onClick={() => pickTemplate(null)} label="Start from scratch: 2 empty stages"
+              startContent={<StageMini count={2} lit={-1} />}
               endContent={templateId === null ? <AxIcon icon="check" /> : undefined} />
           </List>
         </VStack>
@@ -299,11 +307,14 @@ export function PipelineSetup({ ctx, mode, initial, section: startSection, stage
       ? `A pipeline needs at least ${LIMITS.stagesMin} stages.`
       : on ? `${on === 1 ? '1 item is' : `${on} items are`} on ${label}. Move them to another stage first.` : null;
     return (
-      <VStack key={s.id} gap={2} ref={(el: HTMLElement | null) => { if (el) stageRefs.current.set(s.id, el); else stageRefs.current.delete(s.id); }}>
-        <Card>
+      <VStack key={s.id} gap={2} className="pl-stagewrap" ref={(el: HTMLElement | null) => { if (el) stageRefs.current.set(s.id, el); else stageRefs.current.delete(s.id); }}>
+        <Card className={`pl-stagecard ${hueClass(i)}`}>
           <VStack gap={3}>
             <HStack gap={2} hAlign="between" vAlign="center" wrap="wrap">
-              <Text type="label">{`Stage ${i + 1}`}</Text>
+              <HStack gap={2} vAlign="center">
+                <StageDisc index={i} />
+                <Text type="label">{`Stage ${i + 1}`}</Text>
+              </HStack>
               <HStack gap={1}>
                 <IconButton size="sm" variant="ghost" label="Move up" tooltip="Move up" icon={<AxIcon icon="arrowUp" />} isDisabled={i === 0} onClick={() => moveStage(i, -1)} />
                 <IconButton size="sm" variant="ghost" label="Move down" tooltip="Move down" icon={<AxIcon icon="arrowDown" />} isDisabled={i === stages.length - 1} onClick={() => moveStage(i, 1)} />
@@ -408,7 +419,7 @@ export function PipelineSetup({ ctx, mode, initial, section: startSection, stage
           header={<DialogHeader title={title} onOpenChange={close} hasDivider />}
           content={
             <LayoutContent>
-              <VStack gap={4}>
+              <VStack gap={4} className="pl-sheet">
                 {nav}
                 {archive.error && <Banner status="error" title={archive.error} />}
                 {section === 'basics' ? basics : section === 'stages' ? stagesSection : checkSection}

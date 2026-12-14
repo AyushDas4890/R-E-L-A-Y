@@ -15,6 +15,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { DateInput } from '@astryxdesign/core/DateInput';
 import { Collapsible } from '@astryxdesign/core/Collapsible';
+import { StageMini } from './StageMarks.tsx';
 import { LIMITS, type Pipeline, type PipelineEvent } from '../../pipelines.ts';
 import { permissionsOf } from '../../roles.ts';
 import { createdItemId, usePipelineRequest } from './usePipelineRequest.ts';
@@ -114,10 +115,16 @@ export function NewItemDialog({ ctx, pipelineId, fromTurn, onClose, onCreated }:
         }
         content={
           <LayoutContent>
-            <VStack gap={4}>
+            <VStack gap={4} className="pl-sheet">
               {req.error && <Banner status="error" title={req.error} />}
               {fromTurn && startable.length >= 2 && (
                 <Selector label="Pipeline" width="100%" options={startable.map((p) => ({ value: p.id, label: p.name }))} value={pickedId ?? undefined} onChange={pick} />
+              )}
+              {pipeline && (
+                // Where the item enters the line: stage 1 at full hue. Keyed by pipeline, so a change fades in.
+                <HStack key={pipeline.id} className="pl-entry">
+                  <StageMini count={pipeline.stages.length} lit={0} />
+                </HStack>
               )}
               <TextInput
                 label="What is it?"

@@ -140,7 +140,7 @@ export function ActionPanel({ ctx, pipeline, item, kind, moveTo, onCancel, onDon
     <Button variant={destructive ? 'destructive' : 'primary'} label={label} isLoading={busy} isDisabled={isDisabled} onClick={onClick} />
   );
   const footer = (main: ReturnType<typeof verb>, cancelLabel?: string) => (
-    <HStack gap={2} wrap="wrap" hAlign="end">
+    <HStack gap={2} wrap="wrap" hAlign="end" className="pl-panel-foot">
       {cancel(cancelLabel)}
       {main}
     </HStack>
@@ -151,9 +151,9 @@ export function ActionPanel({ ctx, pipeline, item, kind, moveTo, onCancel, onDon
   // A panel about a handoff that was already gone when it opened (a stale link): say so, and offer only Cancel.
   if (needsHandoff && !opened.hasHandoff) {
     return (
-      <VStack gap={3}>
+      <VStack gap={3} className="pl-panel">
         <Text>Nothing is waiting to be accepted any more.</Text>
-        <HStack gap={2} hAlign="end">{cancel()}</HStack>
+        <HStack gap={2} hAlign="end" className="pl-panel-foot">{cancel()}</HStack>
       </VStack>
     );
   }
@@ -170,7 +170,7 @@ export function ActionPanel({ ctx, pipeline, item, kind, moveTo, onCancel, onDon
       const names = [...open.map((i) => `“${i.title}”`), ...(hidden ? [`${hidden} ${hidden === 1 ? 'item' : 'items'} you can't see`] : [])];
       const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
       return (
-        <VStack gap={3}>
+        <VStack gap={3} className="pl-panel">
           <Heading level={3}>{`Hand off to ${next}`}</Heading>
           <Text>{`${next} will be asked to accept it. Until they do, you can take it back.`}</Text>
           {checks.length > 0 && checks.every((c) => c.done) && <Text type="supporting">{`All ${checks.length} ${checks.length === 1 ? 'check' : 'checks'} done`}</Text>}
@@ -186,7 +186,7 @@ export function ActionPanel({ ctx, pipeline, item, kind, moveTo, onCancel, onDon
       const reason = rowActions(pipeline, item, ctx.a).find((x) => x.kind === 'action' && x.id === 'finish');
       const refused = reason && reason.kind === 'action' ? reason.disabledReason : undefined;
       return (
-        <VStack gap={3}>
+        <VStack gap={3} className="pl-panel">
           <Heading level={3}>Finish this item?</Heading>
           <Text>It moves to Done. Items that need it first are told.</Text>
           {refused && !busy && req.status !== 'ok' && <Text type="supporting">{refused}</Text>}
@@ -202,7 +202,7 @@ export function ActionPanel({ ctx, pipeline, item, kind, moveTo, onCancel, onDon
         { value: LATER, label: 'Decide later' },
       ];
       return (
-        <VStack gap={3}>
+        <VStack gap={3} className="pl-panel">
           <Heading level={3}>{`Accept from ${opened.fromName}?`}</Heading>
           {opened.note.trim() && <Text>{`“${opened.note.trim()}”`}</Text>}
           <Text>{`It moves to ${opened.toName} and gets ${opened.toName}'s checklist.`}</Text>
@@ -214,7 +214,7 @@ export function ActionPanel({ ctx, pipeline, item, kind, moveTo, onCancel, onDon
     }
     case 'sendBack':
       return (
-        <VStack gap={3}>
+        <VStack gap={3} className="pl-panel">
           <Heading level={3}>{`Send back to ${opened.fromName}`}</Heading>
           <HStack gap={1} wrap="wrap">
             {QUICK_REASONS.map((r) => <Button key={r} size="sm" label={r} isDisabled={busy} onClick={() => setText(r)} />)}
@@ -227,7 +227,7 @@ export function ActionPanel({ ctx, pipeline, item, kind, moveTo, onCancel, onDon
       );
     case 'takeBack':
       return (
-        <VStack gap={3}>
+        <VStack gap={3} className="pl-panel">
           <Heading level={3}>{`Take it back from ${opened.toName}?`}</Heading>
           <Text>{`It stays with ${opened.fromName}.`}</Text>
           {refusal}
@@ -236,7 +236,7 @@ export function ActionPanel({ ctx, pipeline, item, kind, moveTo, onCancel, onDon
       );
     case 'block':
       return (
-        <VStack gap={3}>
+        <VStack gap={3} className="pl-panel">
           <Heading level={3}>Mark blocked</Heading>
           <TextArea label="What's stopping it?" isRequired value={text} rows={3} onChange={setText} />
           <Text type="supporting">Everyone sees this on the item.</Text>
@@ -248,7 +248,7 @@ export function ActionPanel({ ctx, pipeline, item, kind, moveTo, onCancel, onDon
       const done = item.state === 'done';
       const options = pipeline.stages.map((s) => ({ value: s.id, label: s.name, disabled: !done && s.id === item.stageId }));
       return (
-        <VStack gap={3}>
+        <VStack gap={3} className="pl-panel">
           <Heading level={3}>Move to another stage</Heading>
           <Selector label="Move to" placeholder="Pick a stage" options={options} value={target || undefined} width="100%" presentation="adaptive" onChange={(v: string) => setTarget(v)} />
           <Text type="supporting">This skips accepting. It's saved in the audit log.</Text>

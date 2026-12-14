@@ -14,11 +14,14 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { Icon as AxIcon } from '@astryxdesign/core/Icon';
 import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { List, ListItem } from '@astryxdesign/core/List';
+import type { AnimatedLayout } from '@astryxdesign/core/hooks';
 import { LIMITS, openDeps, stageOf, type WorkItem } from '../../pipelines.ts';
 import { usePipelineRequest } from './usePipelineRequest.ts';
 import type { NeedsFirstProps } from './types.ts';
 
-export function NeedsFirst({ ctx, item, canEdit, onOpenItem }: NeedsFirstProps) {
+// `animatedLayout` is the drawer body's handle (docs/specs/2026-12-pipelines-visual.md, section 4.7), so opening
+// this section glides the sections below it like the drawer's other Collapsibles.
+export function NeedsFirst({ ctx, item, canEdit, onOpenItem, animatedLayout }: NeedsFirstProps & { animatedLayout?: AnimatedLayout }) {
   const req = usePipelineRequest();
   const all = ctx.state.items;
   const live = new Set(ctx.live.map((p) => p.id));
@@ -49,7 +52,7 @@ export function NeedsFirst({ ctx, item, canEdit, onOpenItem }: NeedsFirstProps) 
   };
 
   return (
-    <Collapsible trigger={<Text type="large" weight="semibold">{`Needs first (${count})`}</Text>} defaultIsOpen={count > 0 || neededBy.length > 0}>
+    <Collapsible animatedLayout={animatedLayout} trigger={<Text type="large" weight="semibold">{`Needs first (${count})`}</Text>} defaultIsOpen={count > 0 || neededBy.length > 0}>
       <VStack gap={3}>
         <Text type="supporting">This item needs these done first. Its team is told when they're finished.</Text>
         {visible.length > 0 && (

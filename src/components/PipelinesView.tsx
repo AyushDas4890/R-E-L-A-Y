@@ -22,6 +22,7 @@ import type { ShowFilter } from '../pipelineView.ts';
 import { stageTeams, turnBadge, yourTurn } from '../yourTurn.ts';
 import { healthOf } from '../workHealth.ts';
 import { Icon } from './Icon.tsx';
+import { LineGlyph } from './pipelines/StageMarks.tsx';
 import { YourTurn } from './pipelines/YourTurn.tsx';
 import { Board } from './pipelines/Board.tsx';
 import { HowItWorks, MODEL_SENTENCE } from './pipelines/HowItWorks.tsx';
@@ -31,6 +32,7 @@ import { NewItemDialog } from './pipelines/NewItemDialog.tsx';
 import { PipelineSetup } from './pipelines/PipelineSetup.tsx';
 import { ArchivedPipelines } from './pipelines/ArchivedPipelines.tsx';
 import { makePipelineCtx, namesText, STORAGE_KEYS, type OpenBoard, type OpenItem, type OpenNewItem, type OpenSetup, type PanelKind, type PipelineTab, type SetupDraftStored, type SetupSection } from './pipelines/types.ts';
+import './pipelines/pipelines.css';
 
 const TABS: PipelineTab[] = ['turn', 'board', 'how', 'attention'];
 
@@ -252,7 +254,7 @@ export function PipelinesView({ openItem, onOpened, onOpenAdmin }: { openItem?: 
     // Nobody can see a live pipeline: say what pipelines are and who sets them up.
     const first = ctx.managers[0];
     body = isManager ? (
-      <EmptyState headingLevel={2} title="Move work between teams" description={MODEL_SENTENCE}
+      <EmptyState headingLevel={2} title="Move work between teams" description={MODEL_SENTENCE} icon={<LineGlyph lit={1} />}
         actions={(
           <HStack gap={3} vAlign="center" wrap="wrap">
             <Button variant="primary" label="Set up a pipeline" onClick={() => openSetup({ mode: 'new' })} />
@@ -260,7 +262,7 @@ export function PipelinesView({ openItem, onOpened, onOpenAdmin }: { openItem?: 
           </HStack>
         )} />
     ) : (
-      <EmptyState headingLevel={2} title="No pipelines yet"
+      <EmptyState headingLevel={2} title="No pipelines yet" icon={<LineGlyph lit={-1} tone="dormant" />}
         description={ctx.managers.length
           ? `Pipelines are set up by ${namesText(ctx.managers)}. Ask ${ctx.managers.length === 1 ? 'them' : 'one of them'} to set one up for your team.`
           : 'Pipelines are set up by a workspace admin. Ask one to set one up for your team.'}
@@ -276,12 +278,14 @@ export function PipelinesView({ openItem, onOpened, onOpenAdmin }: { openItem?: 
     body = (
       <VStack gap={4}>
         <TabList value={current} onChange={pickTab} layout={isNarrow ? 'fill' : 'hug'} hasDivider>
-          {shows('turn') && <Tab value="turn" label="Your turn" endContent={turnCount > 0 ? <Badge variant="info" label={turnCount} /> : undefined} />}
+          {shows('turn') && <Tab value="turn" label="Your turn" endContent={turnCount > 0 ? <Badge key={turnCount} className="pl-count" variant="info" label={turnCount} /> : undefined} />}
           <Tab value="board" label="Board" />
           <Tab value="how" label="How it works" />
-          {shows('attention') && <Tab value="attention" label="Needs attention" endContent={attentionCount > 0 ? <Badge variant="warning" label={attentionCount} /> : undefined} />}
+          {shows('attention') && <Tab value="attention" label="Needs attention" endContent={attentionCount > 0 ? <Badge key={attentionCount} className="pl-count" variant="warning" label={attentionCount} /> : undefined} />}
         </TabList>
-        {content}
+        <VStack key={current} className="pl-tab" gap={0}>
+          {content}
+        </VStack>
       </VStack>
     );
   }
@@ -290,7 +294,7 @@ export function PipelinesView({ openItem, onOpened, onOpenAdmin }: { openItem?: 
   const drawerShown = drawer && ctx.itemOf(drawer.id) ? drawer : null;
 
   return (
-    <VStack gap={4} padding={6}>
+    <VStack gap={4} padding={isNarrow ? 4 : 6} className="pl-root">
       {header}
       {body}
 

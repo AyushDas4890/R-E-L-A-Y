@@ -2,7 +2,10 @@
 // your teams have to do now, in fixed sections worked out by src/yourTurn.ts. Each item shows once, in the first
 // section it fits; empty sections are left out. With two or more stage teams, a "Teams" lens narrows it to one.
 // Every action that needs input opens the item drawer on its panel; only Unblock is sent straight away.
-import { useMemo, useState, type ReactNode } from 'react';
+// Visual layer (docs/specs/2026-12-pipelines-visual.md, section 4.6): a coloured tick before each section
+// title in that section's state colour, a count that ticks when it changes, lists that let accepted rows
+// collapse out and the rest glide (Astryx animatedLayout), and phone-sized verb buttons.
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { VStack } from '@astryxdesign/core/VStack';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
@@ -16,16 +19,32 @@ import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Skeleton } from '@astryxdesign/core/Skeleton';
 import { Timestamp } from '@astryxdesign/core/Timestamp';
+import { StackItem } from '@astryxdesign/core/Stack';
+import { useAnimatedLayout, type AnimatedLayout } from '@astryxdesign/core/hooks';
 import { stageIndex, stageOf, type Pipeline, type WorkItem } from '../../pipelines.ts';
 import { dueText, itemFlags, rowActions, teamValue } from '../../pipelineView.ts';
 import { stageTeams, yourTurn, type TurnMore, type TurnRow, type TurnSection } from '../../yourTurn.ts';
 import { ItemRow, ownerText } from './ItemRow.tsx';
+import { LineGlyph } from './StageMarks.tsx';
 import type { PipelineCtx, YourTurnProps } from './types.ts';
 
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
 const ALL = 'all';
+
+// Each section's tick colour: the state colour its rows carry (pipelines.css, data-tone).
+const TONE: Record<Exclude<TurnSection['id'], 'finished'>, string> = {
+  toAccept: 'info',
+  sentBack: 'orange',
+  ready: 'accent',
+  blocked: 'error',
+  working: 'neutral',
+  waitingOthers: 'neutral',
+};
+
+// Verb buttons are a full touch target on a phone.
+const verbSize = (ctx: PipelineCtx): 'sm' | 'md' => (ctx.isNarrow ? 'md' : 'sm');
 
 // A bare length of time for "Blocked 3d" and "Waiting for Build to accept · 5h".
 function spanText(ms: number): string {
@@ -62,9 +81,11 @@ function Line({ children }: { children: ReactNode }) {
   return <Text type="supporting" size="sm" maxLines={1}>{children}</Text>;
 }
 
-// A Your turn row: the shared ItemRow with this section's description and buttons. The buttons stay at the end
-// at every width: the row's label and description sit inside its own button, so a button there would nest
-// inside it and a tap would open the row as well. The title wraps to make room on a phone.
+// A Your turn row: the shared ItemRow with this section's description and buttons. The buttons live in the
+// row's end slot, never in the description: the row's label and description sit inside its own button, so a
+// button there would nest inside it and a tap would open the row as well. In a list narrower than 30rem
+// (phones) pipelines.css moves them to their own full-width line under the text. `end` is a non-button mark
+// (a Token) that stays at the end and never reflows.
 function TurnItem({ ctx, row, showPipeline, text, buttons, end }: {
   ctx: PipelineCtx;
   row: TurnRow;
@@ -73,8 +94,7 @@ function TurnItem({ ctx, row, showPipeline, text, buttons, end }: {
   buttons?: ReactNode;
   end?: ReactNode;
 }) {
-  const endActions = buttons || end ? <>{buttons}{end}</> : undefined;
-  return <ItemRow ctx={ctx} pipeline={row.pipeline} item={row.item} showPipeline={showPipeline} description={<Line>{text}</Line>} endActions={endActions} />;
+  return <ItemRow ctx={ctx} pipeline={row.pipeline} item={row.item} showPipeline={showPipeline} description={<Line>{text}</Line>} endActions={buttons} endMark={end} />;
 }
 
 function ToAcceptRow({ ctx, row, showPipeline }: { ctx: PipelineCtx; row: TurnRow; showPipeline: boolean }) {
@@ -84,8 +104,8 @@ function ToAcceptRow({ ctx, row, showPipeline }: { ctx: PipelineCtx; row: TurnRo
     <TurnItem ctx={ctx} row={row} showPipeline={showPipeline}
       text={<>{`From ${from} · `}<Timestamp value={iso(h.at)} format="relative_short" type="inherit" color="inherit" />{quoted(h.note)}</>}
       buttons={<>
-        <Button size="sm" variant="primary" label="Accept" onClick={() => ctx.openItem(row.item.id, 'accept')} />
-        <Button size="sm" label="Send back" onClick={() => ctx.openItem(row.item.id, 'sendBack')} />
+        <Button size={verbSize(ctx)} variant="primary" label="Accept" onClick={() => ctx.openItem(row.item.id, 'accept')} />
+        <Button size={verbSize(ctx)} label="Send back" onClick={() => ctx.openItem(row.item.id, 'sendBack')} />
       </>} />
   );
 }
@@ -95,7 +115,7 @@ function SentBackRow({ ctx, row, showPipeline }: { ctx: PipelineCtx; row: TurnRo
   return (
     <TurnItem ctx={ctx} row={row} showPipeline={showPipeline}
       text={<>{`${back.stageName} sent it back · `}<Timestamp value={iso(back.at)} format="relative_short" type="inherit" color="inherit" />{quoted(back.note)}</>}
-      buttons={<Button size="sm" label="Open" onClick={() => ctx.openItem(row.item.id)} />} />
+      buttons={<Button size={verbSize(ctx)} label="Open" onClick={() => ctx.openItem(row.item.id)} />} />
   );
 }
 
@@ -110,7 +130,7 @@ function ReadyRow({ ctx, row, showPipeline }: { ctx: PipelineCtx; row: TurnRow; 
   const text = total === 0 ? 'No checklist on this stage' : `All ${total} ${total === 1 ? 'check' : 'checks'} done`;
   return (
     <TurnItem ctx={ctx} row={row} showPipeline={showPipeline} text={text}
-      buttons={<Button size="sm" variant="primary" label={label} isDisabled={!!reason} tooltip={reason}
+      buttons={<Button size={verbSize(ctx)} variant="primary" label={label} isDisabled={!!reason} tooltip={reason}
         onClick={() => ctx.openItem(item.id, next ? 'handoff' : 'finish')} />} />
   );
 }
@@ -120,7 +140,7 @@ function BlockedRow({ ctx, row, showPipeline }: { ctx: PipelineCtx; row: TurnRow
   return (
     <TurnItem ctx={ctx} row={row} showPipeline={showPipeline}
       text={`Blocked ${spanText(ctx.now - b.at)}${quoted(b.reason)}`}
-      buttons={<Button size="sm" label="Unblock" onClick={() => ctx.send({ t: 'pipeline', op: 'block', id: row.item.id, reason: null })} />} />
+      buttons={<Button size={verbSize(ctx)} label="Unblock" onClick={() => ctx.send({ t: 'pipeline', op: 'block', id: row.item.id, reason: null })} />} />
   );
 }
 
@@ -148,7 +168,7 @@ function WaitingRow({ ctx, row, showPipeline }: { ctx: PipelineCtx; row: TurnRow
   return (
     <TurnItem ctx={ctx} row={row} showPipeline={showPipeline}
       text={`Waiting for ${to} to accept · ${spanText(ctx.now - h.at)}`}
-      buttons={<Button size="sm" label="Take back" onClick={() => ctx.openItem(row.item.id, 'takeBack')} />} />
+      buttons={<Button size={verbSize(ctx)} label="Take back" onClick={() => ctx.openItem(row.item.id, 'takeBack')} />} />
   );
 }
 
@@ -156,6 +176,7 @@ function WaitingRow({ ctx, row, showPipeline }: { ctx: PipelineCtx; row: TurnRow
 function MoreRow({ ctx, more, showPipeline }: { ctx: PipelineCtx; more: TurnMore; showPipeline: boolean }) {
   return (
     <ListItem
+      itemKey={`more ${more.pipeline.id} ${more.stage.id}`}
       label={`${more.count} more anyone can pick up in ${more.stage.name}`}
       description={showPipeline ? more.pipeline.name : undefined}
       onClick={() => ctx.openBoard(more.pipeline.id, { stageId: more.stage.id })}
@@ -172,14 +193,14 @@ const ROWS: Record<Exclude<TurnSection['id'], 'finished'>, typeof ToAcceptRow> =
   waitingOthers: WaitingRow,
 };
 
-function Section({ ctx, section, showPipeline }: { ctx: PipelineCtx; section: TurnSection; showPipeline: boolean }) {
+function Section({ ctx, section, showPipeline, layout }: { ctx: PipelineCtx; section: TurnSection; showPipeline: boolean; layout: AnimatedLayout }) {
   const count = section.rows.length + section.more.reduce((n, m) => n + m.count, 0);
   if (section.id === 'finished') {
     return (
       <Collapsible trigger={`${section.title} (${count})`} defaultIsOpen={false}>
         <VStack gap={1}>
           <Text type="supporting">{section.explainer}</Text>
-          <List hasDividers>
+          <List hasDividers className="pl-list" animatedLayout={layout}>
             {section.rows.map((r) => <ItemRow key={r.item.id} ctx={ctx} pipeline={r.pipeline} item={r.item} showPipeline={showPipeline} actions={[]} />)}
           </List>
         </VStack>
@@ -189,12 +210,13 @@ function Section({ ctx, section, showPipeline }: { ctx: PipelineCtx; section: Tu
   const Row = ROWS[section.id];
   return (
     <VStack gap={1}>
-      <HStack gap={1} vAlign="center">
+      <HStack gap={2} vAlign="center">
+        <StackItem as="span" className="pl-tick" data-tone={TONE[section.id]} aria-hidden />
         <Heading level={3}>{section.title}</Heading>
-        <Badge label={count} />
+        <Badge key={count} className="pl-count" label={count} />
       </HStack>
       <Text type="supporting">{section.explainer}</Text>
-      <List hasDividers>
+      <List hasDividers className="pl-list" animatedLayout={layout}>
         {section.rows.map((r) => <Row key={r.item.id} ctx={ctx} row={r} showPipeline={showPipeline} />)}
         {section.more.map((m) => <MoreRow key={`${m.pipeline.id} ${m.stage.id}`} ctx={ctx} more={m} showPipeline={showPipeline} />)}
       </List>
@@ -212,10 +234,13 @@ export function YourTurn({ ctx }: YourTurnProps) {
     [ctx.state, ctx.a, ctx.today, ctx.now, ctx.isEveryone, lens],
   );
   const showPipeline = ctx.live.length >= 2;
+  // The area whose rows and following content glide when a list changes (accept, unblock, a push).
+  const rootRef = useRef<HTMLElement>(null);
+  const layout = useAnimatedLayout({ containerRef: rootRef });
 
   if (!ctx.loaded) {
     return (
-      <VStack gap={2}>
+      <VStack gap={2} className="pl-turn">
         {[0, 1, 2, 3].map((i) => <Skeleton key={i} index={i} height="var(--spacing-12)" />)}
       </VStack>
     );
@@ -227,7 +252,7 @@ export function YourTurn({ ctx }: YourTurnProps) {
     const names = ctx.managers.map((m) => m.name);
     const ask = names.length ? `Ask ${orText(names)} (they manage pipelines)` : 'Ask a workspace admin';
     return (
-      <EmptyState headingLevel={2} title="You're not on any stage team yet"
+      <EmptyState headingLevel={2} icon={<LineGlyph lit={-1} tone="dormant" />} title="You're not on any stage team yet"
         description={`Each stage belongs to a team. ${ask} to add you, or to add your team to a stage.`} />
     );
   }
@@ -241,9 +266,9 @@ export function YourTurn({ ctx }: YourTurnProps) {
   if (!sections.length) {
     const named = orText((lens ? [lens] : teams).map((t) => ctx.teamLabel(t)));
     return (
-      <VStack gap={3}>
+      <VStack gap={3} className="pl-turn">
         {lensPicker}
-        <EmptyState headingLevel={2} title="Nothing needs your team right now"
+        <EmptyState headingLevel={2} icon={<LineGlyph lit={1} />} title="Nothing needs your team right now"
           description={`Items show up here when someone hands one to ${named}, or when your team has work in progress.`}
           actions={<Button label="Open the board" onClick={() => ctx.openBoard()} />} />
       </VStack>
@@ -251,9 +276,9 @@ export function YourTurn({ ctx }: YourTurnProps) {
   }
 
   return (
-    <VStack gap={4}>
+    <VStack gap={4} className="pl-turn" ref={rootRef}>
       {lensPicker}
-      {sections.map((s) => <Section key={s.id} ctx={ctx} section={s} showPipeline={showPipeline} />)}
+      {sections.map((s) => <Section key={s.id} ctx={ctx} section={s} showPipeline={showPipeline} layout={layout} />)}
     </VStack>
   );
 }

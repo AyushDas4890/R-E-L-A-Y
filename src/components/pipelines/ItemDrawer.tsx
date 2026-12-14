@@ -6,7 +6,7 @@
 //
 // Layout: the DrawerHeader (with its close button) sits in the Layout's header slot and everything else in one
 // LayoutContent, which scrolls on its own. So the close button stays in view however tall the body is.
-import { useEffect, useMemo, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
 import { Layout, LayoutContent } from '@astryxdesign/core/Layout';
 import { VStack } from '@astryxdesign/core/VStack';
@@ -34,18 +34,30 @@ import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { InfoTip } from '@astryxdesign/core/InfoTip';
 import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { List, ListItem } from '@astryxdesign/core/List';
+import { Icon as AxIcon } from '@astryxdesign/core/Icon';
+import { useAnimatedLayout, useAnnounce, useMediaQuery, type AnimatedLayout } from '@astryxdesign/core/hooks';
 import { checksAt, LIMITS, sees, stageIndex, stageOf, type Pipeline, type PipelineEvent, type TimelineEntry, type WorkItem } from '../../pipelines.ts';
-import { actorFromSnapshot, dueText, nextStep, rowActions, sentBackOf, timelineText, type RowActionId } from '../../pipelineView.ts';
+import { actorFromSnapshot, dueText, itemState, nextStep, rowActions, sentBackOf, timelineText, type ItemStateKind, type RowActionId } from '../../pipelineView.ts';
 import { Icon } from '../Icon.tsx';
 import { ActionPanel } from './ActionPanel.tsx';
 import { NeedsFirst } from './NeedsFirst.tsx';
 import { StateTokens } from './ItemRow.tsx';
 import { usePipelineRequest } from './usePipelineRequest.ts';
-import { panelFor, stageAt, type ItemDrawerProps, type PanelKind, type PipelineCtx } from './types.ts';
+import { CheckMeter, dataFlag } from './StageMarks.tsx';
+import { hueClass, panelFor, stageAt, type ItemDrawerProps, type PanelKind, type PipelineCtx } from './types.ts';
 
 const CONFIRM_MS = 4000;
 // The Selector sentinel for "Nobody yet" (a Selector value has to be a string).
 const NOBODY = '__nobody';
+
+// The status card's state rail and wash take the state Token's colour (pipelines.css, section E).
+const STATUS_TONE: Partial<Record<ItemStateKind, string>> = {
+  toAccept: 'info',
+  sentBack: 'orange',
+  blocked: 'error',
+  ready: 'accent',
+  done: 'success',
+};
 
 const readFile = (f: File) => new Promise<string>((ok, fail) => {
   const r = new FileReader();
@@ -81,6 +93,13 @@ export function ItemDrawer({ ctx, itemId, panel, onPanelChange, moveTo, onClose 
     setStack([]);
     setRenaming(false);
   }
+
+  // The body scrolls on its own. Every item switch inside the drawer (Needs first, Needed by, Back) starts it at
+  // the top before paint, so the status card is never left clipped above the scrollport.
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { bodyRef.current?.scrollTo({ top: 0 }); }, [current]);
+  // Opening or closing a section glides the content below it instead of jumping.
+  const layout = useAnimatedLayout({ containerRef: bodyRef });
 
   const item = ctx.itemOf(current);
   const pipeline = item ? ctx.pipelineOf(item.pipelineId) : undefined;
@@ -130,8 +149,8 @@ export function ItemDrawer({ ctx, itemId, panel, onPanelChange, moveTo, onClose 
           />
         }
         content={
-          <LayoutContent>
-            <VStack gap={5}>
+          <LayoutContent ref={bodyRef}>
+            <VStack gap={5} className="pl-sheet pl-drawer-body">
               {previous && <Link onClick={back}>{`Back to ${previous.title}`}</Link>}
               <ItemBody
                 key={item.id}
@@ -144,6 +163,7 @@ export function ItemDrawer({ ctx, itemId, panel, onPanelChange, moveTo, onClose 
                 renaming={renaming}
                 onRenamingChange={setRenaming}
                 onOpenItem={switchTo}
+                layout={layout}
               />
             </VStack>
           </LayoutContent>
@@ -173,9 +193,10 @@ interface BodyProps {
   renaming: boolean;
   onRenamingChange: (renaming: boolean) => void;
   onOpenItem: (itemId: string) => void;
+  layout: AnimatedLayout;
 }
 
-function ItemBody({ ctx, pipeline, item, panel, onPanelChange, moveTo, renaming, onRenamingChange, onOpenItem }: BodyProps) {
+function ItemBody({ ctx, pipeline, item, panel, onPanelChange, moveTo, renaming, onRenamingChange, onOpenItem, layout }: BodyProps) {
   const { a } = ctx;
   // One request for the small edits (rename, Unblock, details, a new check, files, links, comments) and one for
   // the notes, so "Saved" stays put while something else is sent. Ticking a check is fire and forget.
@@ -188,16 +209,24 @@ function ItemBody({ ctx, pipeline, item, panel, onPanelChange, moveTo, renaming,
   };
   const errorFor = (f: Field) => (field === f ? misc.error : null);
 
-  // The one-line confirmation after a panel or Unblock succeeds, shown for 4 s.
-  const [confirm, setConfirm] = useState<string | null>(null);
+  // The one-line confirmation after a panel or Unblock succeeds, shown for 4 s. The last one is kept after it
+  // fades, so its reserved cell never changes height; it is announced once, so the visible copy is aria-hidden.
+  const [confirm, setConfirm] = useState<{ text: string; seq: number } | null>(null);
+  const [showing, setShowing] = useState(false);
+  const announce = useAnnounce();
+  const confirmDone = (text: string) => {
+    setConfirm((c) => ({ text, seq: (c?.seq ?? 0) + 1 }));
+    setShowing(true);
+    announce(text);
+  };
   useEffect(() => {
-    if (!confirm) return;
-    const t = setTimeout(() => setConfirm(null), CONFIRM_MS);
+    if (!showing) return;
+    const t = setTimeout(() => setShowing(false), CONFIRM_MS);
     return () => clearTimeout(t);
-  }, [confirm]);
+  }, [showing, confirm?.seq]);
   useEffect(() => {
     if (misc.status !== 'ok') return;
-    if (field === 'unblock') setConfirm('Unblocked.');
+    if (field === 'unblock') confirmDone('Unblocked.');
     if (field === 'rename') onRenamingChange(false);
     // Inputs clear once the server has the text, so a refusal leaves it there to fix.
     if (field === 'link') setLink('');
@@ -223,6 +252,17 @@ function ItemBody({ ctx, pipeline, item, panel, onPanelChange, moveTo, renaming,
   const handAction = actions.find((x) => x.kind === 'action' && (x.id === 'handoff' || x.id === 'finish'));
   const handReason = handAction && handAction.kind === 'action' ? handAction.disabledReason : undefined;
   const live = !pipeline.archived && active;
+  const state = itemState(pipeline, item, a);
+
+  // A panel opened after scrolling (say "Mark blocked…" while reading History) brings the status card into view.
+  const reduced = useMediaQuery('(prefers-reduced-motion: reduce)');
+  const statusRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!panel) return;
+    statusRef.current?.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
+    // Only when a panel opens or changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [panel]);
 
   // --- Rename ---
   const [title, setTitle] = useState(item.title);
@@ -434,19 +474,27 @@ function ItemBody({ ctx, pipeline, item, panel, onPanelChange, moveTo, renaming,
       )}
 
       {/* 1. Status card: one panel at a time replaces its contents. */}
-      <Card padding={4}>
+      <Card ref={statusRef} padding={4} elevation="low" className="pl-status" data-tone={STATUS_TONE[state.kind]}>
+        {confirm && <StackItem as="span" key={confirm.seq} className="pl-commit" aria-hidden />}
         {panel ? (
           <ActionPanel key={`${item.id}:${panel}`} ctx={ctx} pipeline={pipeline} item={item} kind={panel} moveTo={moveTo}
-            onCancel={() => onPanelChange(null)} onDone={(line) => { setConfirm(line); onPanelChange(null); }} />
+            onCancel={() => onPanelChange(null)} onDone={(line) => { confirmDone(line); onPanelChange(null); }} />
         ) : (
-          <VStack gap={3}>
-            {confirm && <Text weight="semibold">{confirm}</Text>}
+          <VStack gap={3} className="pl-card-face">
             {banner}
             <HStack gap={2} vAlign="start">
               <StackItem size="fill">
                 <VStack gap={1}>
                   <Heading level={4} color={step.mine ? 'accent' : 'primary'}>{step.text}</Heading>
-                  <HStack gap={1} wrap="wrap"><StateTokens ctx={ctx} pipeline={pipeline} item={item} /></HStack>
+                  <VStack className="pl-swap" data-showing={showing ? 'confirm' : 'state'} gap={0}>
+                    <HStack className="pl-swap__a" gap={1} wrap="wrap" aria-hidden={showing || undefined}>
+                      <StateTokens ctx={ctx} pipeline={pipeline} item={item} />
+                    </HStack>
+                    <HStack className="pl-swap__b" gap={1} vAlign="center" aria-hidden>
+                      <AxIcon icon="check" size="sm" />
+                      <Text weight="semibold">{confirm?.text ?? ''}</Text>
+                    </HStack>
+                  </VStack>
                 </VStack>
               </StackItem>
               {more.length > 0 && <MoreMenu label="More actions" size="sm" alignment="end" presentation="adaptive" items={more} />}
@@ -459,9 +507,10 @@ function ItemBody({ ctx, pipeline, item, panel, onPanelChange, moveTo, renaming,
       </Card>
 
       {/* 2. Where it is */}
-      <VStack gap={2}>
+      <VStack gap={2} className={`pl-where ${hueClass(item.state === 'done' ? 'done' : at0)}`}>
         <Heading level={3}>Where it is</Heading>
-        <Stepper activeStep={item.state === 'done' ? pipeline.stages.length : Math.max(0, at0)} orientation={ctx.isNarrow ? 'vertical' : 'horizontal'} label="Where it is">
+        <Stepper activeStep={item.state === 'done' ? pipeline.stages.length : Math.max(0, at0)} orientation={ctx.isNarrow ? 'vertical' : 'horizontal'} label="Where it is"
+          indicatorPosition="on-track" density="compact">
           {pipeline.stages.map((s, i) => (
             <Step key={s.id} step={i} label={s.name} description={ctx.isEveryone(s.team) ? 'Everyone' : ctx.teamLabel(s.team)}
               status={active && i === at0 && item.blocked ? 'error' : undefined} />
@@ -471,11 +520,12 @@ function ItemBody({ ctx, pipeline, item, panel, onPanelChange, moveTo, renaming,
 
       {/* 3. Checklist */}
       {active && stage && (
-        <VStack gap={2}>
+        <VStack gap={2} className={`pl-checks ${hueClass(at0)}`}>
           <HStack gap={1} vAlign="center">
             <Heading level={3}>{`${stage.name} checklist · ${checksDone} of ${checks.length} done`}</Heading>
             <InfoTip content="This checklist was copied when the item arrived. Editing the pipeline doesn't change it." />
           </HStack>
+          <CheckMeter done={checksDone} total={checks.length} />
           {checks.length === 0 && <Text type="supporting">{`No checklist: ${stage.name} can hand it off as soon as they accept it.`}</Text>}
           {checks.length > 0 && (
             <CheckboxList label={`${stage.name} checklist`} isLabelHidden isDisabled={!working}>
@@ -516,9 +566,12 @@ function ItemBody({ ctx, pipeline, item, panel, onPanelChange, moveTo, renaming,
             <VStack gap={1}>
               <TextArea label="Notes" isLabelHidden value={notes} rows={4} isDisabled={!working}
                 onChange={(v) => { setNotes(v); setNotesDirty(true); if (notesReq.status === 'ok') notesReq.reset(); }} onBlur={saveNotes} />
-              {notesReq.isBusy && <Text type="supporting" size="sm">Saving…</Text>}
-              {notesSaved && <Text type="supporting" size="sm">Saved</Text>}
-              {notesReq.error && <Text type="supporting" size="sm">{notesReq.error}</Text>}
+              {/* One reserved line, so "Saving…", "Saved" and a refusal never move the field under the pointer. */}
+              <VStack className="pl-saved" gap={0}>
+                {notesReq.isBusy && <Text type="supporting" size="sm" data-shown="">Saving…</Text>}
+                <Text type="supporting" size="sm" data-shown={dataFlag(notesSaved)} aria-hidden={notesSaved ? undefined : true}>Saved</Text>
+                {notesReq.error && <Text type="supporting" size="sm" data-shown="">{notesReq.error}</Text>}
+              </VStack>
             </VStack>
           </MetadataListItem>
         </MetadataList>
@@ -526,10 +579,10 @@ function ItemBody({ ctx, pipeline, item, panel, onPanelChange, moveTo, renaming,
       </VStack>
 
       {/* 5. Needs first */}
-      <NeedsFirst ctx={ctx} pipeline={pipeline} item={item} canEdit={working} onOpenItem={onOpenItem} />
+      <NeedsFirst ctx={ctx} pipeline={pipeline} item={item} canEdit={working} onOpenItem={onOpenItem} animatedLayout={layout} />
 
       {/* 6. Files */}
-      <Collapsible trigger={<Text type="large" weight="semibold">{`Files (${item.files.length})`}</Text>}>
+      <Collapsible animatedLayout={layout} trigger={<Text type="large" weight="semibold">{`Files (${item.files.length})`}</Text>}>
         <VStack gap={2}>
           {item.files.length > 0 && (
             <List hasDividers density="compact">
@@ -551,7 +604,7 @@ function ItemBody({ ctx, pipeline, item, panel, onPanelChange, moveTo, renaming,
       </Collapsible>
 
       {/* 7. Links */}
-      <Collapsible trigger={<Text type="large" weight="semibold">{`Links (${item.links.length})`}</Text>}>
+      <Collapsible animatedLayout={layout} trigger={<Text type="large" weight="semibold">{`Links (${item.links.length})`}</Text>}>
         <VStack gap={2}>
           {item.links.map((l) => <Link key={l.id} href={l.url} isExternalLink>{l.title}</Link>)}
           {item.links.length === 0 && !working && <Text type="supporting">No links yet.</Text>}
@@ -563,7 +616,7 @@ function ItemBody({ ctx, pipeline, item, panel, onPanelChange, moveTo, renaming,
       </Collapsible>
 
       {/* 8. Comments */}
-      <Collapsible trigger={<Text type="large" weight="semibold">{`Comments (${item.comments.length})`}</Text>} defaultIsOpen={item.comments.length > 0}>
+      <Collapsible animatedLayout={layout} trigger={<Text type="large" weight="semibold">{`Comments (${item.comments.length})`}</Text>} defaultIsOpen={item.comments.length > 0}>
         <VStack gap={3}>
           {item.comments.map((c) => (
             <VStack key={c.id} gap={0.5}>
@@ -585,7 +638,7 @@ function ItemBody({ ctx, pipeline, item, panel, onPanelChange, moveTo, renaming,
       </Collapsible>
 
       {/* 9. History */}
-      <Collapsible trigger={<Text type="large" weight="semibold">History</Text>} defaultIsOpen={false}>
+      <Collapsible animatedLayout={layout} trigger={<Text type="large" weight="semibold">History</Text>} defaultIsOpen={false}>
         <VStack gap={3}>
           {history.map((g, gi) => (
             <VStack key={`${g.since}:${gi}`} gap={1}>
@@ -602,7 +655,7 @@ function ItemBody({ ctx, pipeline, item, panel, onPanelChange, moveTo, renaming,
 
       {/* 10. A manager who isn't on the current stage's team acts for them from here. */}
       {showActFor && (
-        <Collapsible trigger={<Text type="large" weight="semibold">{`Act for ${ownerName} (manager)`}</Text>} defaultIsOpen={false}>
+        <Collapsible animatedLayout={layout} trigger={<Text type="large" weight="semibold">{`Act for ${ownerName} (manager)`}</Text>} defaultIsOpen={false}>
           <VStack gap={3}>
             <Text>{`You're not on ${ownerName}. You manage pipelines, so you can act for them.`}</Text>
             {actFor.map((x) => (

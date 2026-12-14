@@ -21,18 +21,17 @@ import { Link } from '@astryxdesign/core/Link';
 import { Popover } from '@astryxdesign/core/Popover';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { ScrollableArea } from '@astryxdesign/core/ScrollableArea';
+import { useAnimatedLayout, useMediaQuery } from '@astryxdesign/core/hooks';
 import { stageOf, type Pipeline, type Stage, type WorkItem } from '../../pipelines.ts';
 import { dropOn, enteredStageAt, itemState, matchesText, overdue, SHOW_FILTERS, shows, type Drop, type DropTarget, type ShowFilter } from '../../pipelineView.ts';
 import { memberCount, peopleText, teamMembers } from '../../pipelineSetup.ts';
 import { Icon } from '../Icon.tsx';
 import { ItemRow } from './ItemRow.tsx';
-import { teamNoun, type BoardProps, type PipelineCtx, type RowDrag } from './types.ts';
+import { StageDisc, StageRail, LineGlyph, dataFlag } from './StageMarks.tsx';
+import { hueClass, teamNoun, type BoardProps, type PipelineCtx, type RowDrag } from './types.ts';
 
 // How many finished items "Show done items" and "Show 20 more" reveal at a time.
 const DONE_PAGE = 20;
-// A wide column's size, from spacing tokens. The same value is the minimum width, because the sideways scroll
-// area sizes its content to fit and a bare flex basis could shrink.
-const COLUMN_SIZE = 'calc(var(--spacing-12) * 6)';
 // How many names "Who's on Design?" lists before "and N more".
 const NAMES_SHOWN = 12;
 
@@ -60,6 +59,10 @@ export function Board({ ctx, pipeline, stageId, show: showProp }: BoardProps) {
   const [dragging, setDragging] = useState<WorkItem | null>(null);
   const [over, setOver] = useState<DropTarget | null>(null);
   const columnEls = useRef(new Map<string, HTMLElement>());
+  // Lists inside the board glide when rows are accepted, filtered or pushed (Astryx animatedLayout).
+  const boardRef = useRef<HTMLElement | null>(null);
+  const layout = useAnimatedLayout({ containerRef: boardRef });
+  const reduced = useMediaQuery('(prefers-reduced-motion: reduce)');
 
   // Every item of this pipeline, split per stage. Unfiltered: the numbers (headers, the stage switcher, Done,
   // the empty state) count everything; the lists below apply Show and Find.
@@ -93,6 +96,13 @@ export function Board({ ctx, pipeline, stageId, show: showProp }: BoardProps) {
   };
   const [narrowAt, setNarrowAt] = useState(firstStage);
   const at = Math.min(Math.max(0, narrowAt), pipeline.stages.length);
+  // Which way the narrow stage block slides in: set by Previous, Next and the Stage selector; cleared when the
+  // stage is set from outside (a new pipeline or a requested stage), so nothing slides then.
+  const [dir, setDir] = useState<'next' | 'prev' | undefined>(undefined);
+  const goTo = (i: number) => {
+    if (i !== at) setDir(i > at ? 'next' : 'prev');
+    setNarrowAt(i);
+  };
 
   // Another pipeline: start over (search, Done paging, the stage showing). Declared before the stageId effect
   // so that one wins when ctx.openBoard changes both at once.
@@ -105,6 +115,7 @@ export function Board({ ctx, pipeline, stageId, show: showProp }: BoardProps) {
     setDoneShown(0);
     setDragging(null);
     setOver(null);
+    setDir(undefined);
     setNarrowAt(firstStage());
     // firstStage reads the new pipeline's columns; only a new pipeline should reset.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -115,8 +126,9 @@ export function Board({ ctx, pipeline, stageId, show: showProp }: BoardProps) {
     if (!stageId) return;
     const i = pipeline.stages.findIndex((s) => s.id === stageId);
     if (i < 0) return;
+    setDir(undefined);
     setNarrowAt(i);
-    columnEls.current.get(stageId)?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'start' });
+    columnEls.current.get(stageId)?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest', inline: 'start' });
     // Only a new request (or a new pipeline) applies it: every push replaces the pipeline object, and that must
     // not snap the view back to the requested stage.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -182,14 +194,13 @@ export function Board({ ctx, pipeline, stageId, show: showProp }: BoardProps) {
     if (d.action === 'accept') return { text: 'Drop to accept', ok: true };
     return { text: 'Drop to move here (manager)', ok: true };
   };
-  const columnStyle = (line: { ok: boolean } | null) => ({
-    flex: `0 0 ${COLUMN_SIZE}`,
-    minWidth: COLUMN_SIZE,
-    maxWidth: COLUMN_SIZE,
-    borderRadius: 'var(--radius-container)',
-    background: line?.ok ? 'var(--color-accent-muted)' : 'var(--color-background-muted)',
-    opacity: line && !line.ok ? 0.6 : undefined,
-  });
+  // While anything is dragged, every column holds one reserved line under its header, so moving across columns
+  // never pushes rows down; only the hovered column fills it. The column's look comes from data-drop (pipelines.css).
+  const dropSlot = (line: { text: string; ok: boolean } | null) => (dragging ? (
+    <Text size="sm" weight="semibold" className="pl-dropline" color={line?.ok ? 'accent' : undefined}
+      data-refused={dataFlag(!!line && !line.ok)}>{line?.text ?? ''}</Text>
+  ) : null);
+  const dropState = (line: { ok: boolean } | null): 'ok' | 'no' | undefined => (line ? (line.ok ? 'ok' : 'no') : undefined);
 
   // --- Pieces ---
 
@@ -203,9 +214,9 @@ export function Board({ ctx, pipeline, stageId, show: showProp }: BoardProps) {
     if (!rows.length) return null;
     const answers = a.manages || a.on(c.stage.team);
     return (
-      <VStack gap={1}>
+      <VStack gap={1} className="pl-bay">
         <Heading level={4}>{`To accept (${rows.length})`}</Heading>
-        <List hasDividers density="compact">
+        <List hasDividers density="compact" className="pl-list" animatedLayout={layout}>
           {rows.map((i) => (
             <ItemRow key={i.id} ctx={ctx} pipeline={pipeline} item={i}
               lead={`From ${stageOf(pipeline, i.handoff!.from)?.name ?? 'a removed stage'}`}
@@ -226,7 +237,7 @@ export function Board({ ctx, pipeline, stageId, show: showProp }: BoardProps) {
     const rows = c.own.filter(shown);
     if (rows.length) {
       return (
-        <List hasDividers density="compact">
+        <List hasDividers density="compact" className="pl-list" animatedLayout={layout}>
           {rows.map((i) => <ItemRow key={i.id} ctx={ctx} pipeline={pipeline} item={i} drag={dragFor(i)} />)}
         </List>
       );
@@ -257,12 +268,11 @@ export function Board({ ctx, pipeline, stageId, show: showProp }: BoardProps) {
     const blocked = here.filter((i) => i.blocked).length;
     const late = here.filter((i) => overdue(i, today)).length;
     if (!blocked && !late) return null;
-    const red = { color: 'var(--color-text-error)' };
     return (
-      <Text size="sm" style={red}>
-        {blocked > 0 && <Link type="inherit" style={red} onClick={() => setShow('blocked')}>{`${blocked} blocked`}</Link>}
+      <Text size="sm" className="pl-trouble">
+        {blocked > 0 && <Link type="inherit" color="inherit" onClick={() => setShow('blocked')}>{`${blocked} blocked`}</Link>}
         {blocked > 0 && late > 0 && ' · '}
-        {late > 0 && <Link type="inherit" style={red} onClick={() => setShow('overdue')}>{`${late} overdue`}</Link>}
+        {late > 0 && <Link type="inherit" color="inherit" onClick={() => setShow('overdue')}>{`${late} overdue`}</Link>}
       </Text>
     );
   };
@@ -289,11 +299,13 @@ export function Board({ ctx, pipeline, stageId, show: showProp }: BoardProps) {
     const line = dropLine(c.stage.id, c.stage.name);
     const counts = countsText(c);
     return (
-      <VStack key={c.stage.id} gap={3} padding={3} style={columnStyle(line)} {...dropHandlers(c.stage.id)}
+      <VStack key={c.stage.id} gap={3} padding={3} className={`pl-col ${hueClass(c.index)}`}
+        data-mine={dataFlag(a.on(c.stage.team))} data-drop={dropState(line)} {...dropHandlers(c.stage.id)}
         ref={(el: HTMLElement | null) => { if (el) columnEls.current.set(c.stage.id, el); else columnEls.current.delete(c.stage.id); }}>
         <VStack gap={1}>
-          <HStack gap={1} hAlign="between" vAlign="center">
-            <Heading level={3} maxLines={1}>{c.stage.name}</Heading>
+          <HStack gap={2} vAlign="center">
+            <StageDisc index={c.index} mine={a.on(c.stage.team)} />
+            <StackItem size="fill"><Heading level={3} maxLines={1}>{c.stage.name}</Heading></StackItem>
             {stageInfo(c.stage, c.index)}
           </HStack>
           <HStack gap={1} wrap="wrap" vAlign="center">
@@ -302,7 +314,7 @@ export function Board({ ctx, pipeline, stageId, show: showProp }: BoardProps) {
           </HStack>
           {counts && <Text type="supporting" size="sm">{counts}</Text>}
           {troubleLine(c)}
-          {line && <Text size="sm" weight="semibold" color={line.ok ? 'accent' : undefined} style={line.ok ? undefined : { color: 'var(--color-text-error)' }}>{line.text}</Text>}
+          {dropSlot(line)}
         </VStack>
         {toAcceptRows(c)}
         {ownRows(c)}
@@ -314,7 +326,7 @@ export function Board({ ctx, pipeline, stageId, show: showProp }: BoardProps) {
   const doneList = () => (
     <VStack gap={2} hAlign="stretch">
       {doneShown > 0 && doneShownItems.length > 0 && (
-        <List hasDividers density="compact">
+        <List hasDividers density="compact" className="pl-list" animatedLayout={layout}>
           {doneShownItems.slice(0, doneShown).map((i) => <ItemRow key={i.id} ctx={ctx} pipeline={pipeline} item={i} />)}
         </List>
       )}
@@ -326,10 +338,13 @@ export function Board({ ctx, pipeline, stageId, show: showProp }: BoardProps) {
   const doneColumn = () => {
     const line = dropLine('done', 'Done');
     return (
-      <VStack key="done" gap={3} padding={3} style={columnStyle(line)} {...dropHandlers('done')}>
+      <VStack key="done" gap={3} padding={3} className={`pl-col ${hueClass('done')}`} data-drop={dropState(line)} {...dropHandlers('done')}>
         <VStack gap={1}>
-          <Heading level={3}>{`Done · ${done.length}`}</Heading>
-          {line && <Text size="sm" weight="semibold" color={line.ok ? 'accent' : undefined} style={line.ok ? undefined : { color: 'var(--color-text-error)' }}>{line.text}</Text>}
+          <HStack gap={2} vAlign="center">
+            <StageDisc index={0} done />
+            <StackItem size="fill"><Heading level={3}>{`Done · ${done.length}`}</Heading></StackItem>
+          </HStack>
+          {dropSlot(line)}
         </VStack>
         {doneList()}
       </VStack>
@@ -376,7 +391,7 @@ export function Board({ ctx, pipeline, stageId, show: showProp }: BoardProps) {
     if (total > 0 || !first) return null;
     if (ctx.canStart(pipeline)) {
       return (
-        <EmptyState headingLevel={2} title="No items yet" description={`${ctx.teamLabel(first.team)} starts items here.`}
+        <EmptyState headingLevel={2} icon={<LineGlyph lit={0} />} title="No items yet" description={`${ctx.teamLabel(first.team)} starts items here.`}
           actions={<Button variant="primary" label="New item" icon={<Icon n="plus" />} onClick={startItem} />} />
       );
     }
@@ -384,7 +399,7 @@ export function Board({ ctx, pipeline, stageId, show: showProp }: BoardProps) {
     const names = teamMembers(first.team, ctx.snap).map(ctx.nameOf).sort((x, y) => x.localeCompare(y));
     const firstTeam = ctx.teamLabel(first.team);
     return (
-      <EmptyState headingLevel={2} title="No items yet"
+      <EmptyState headingLevel={2} icon={<LineGlyph lit={0} />} title="No items yet"
         description={`Only ${firstTeam} starts items. You'll see them here when they reach ${yours?.name ?? 'your stage'}.`}
         actions={(
           <Popover label={`Who's on ${firstTeam}?`}
@@ -413,7 +428,9 @@ export function Board({ ctx, pipeline, stageId, show: showProp }: BoardProps) {
       })),
       { value: 'done', label: `Done (${done.length})` },
     ];
-    const pick = (v: string) => setNarrowAt(v === 'done' ? pipeline.stages.length : Math.max(0, pipeline.stages.findIndex((s) => s.id === v)));
+    const pick = (v: string) => goTo(v === 'done' ? pipeline.stages.length : Math.max(0, pipeline.stages.findIndex((s) => s.id === v)));
+    // The rail's brighter segments: stages where one of your teams has rows.
+    const workAt = new Set(columns.filter((col) => a.on(col.stage.team) && col.toAccept.length + col.own.length > 0).map((col) => col.index));
     let about = '';
     if (c) {
       const n = c.stage.checklist.filter((x) => x.trim()).length;
@@ -423,23 +440,32 @@ export function Board({ ctx, pipeline, stageId, show: showProp }: BoardProps) {
     return (
       <VStack gap={3}>
         <HStack gap={2} vAlign="center">
-          <IconButton label="Previous stage" tooltip="Previous stage" icon={<AxIcon icon="chevronLeft" />} isDisabled={at <= 0} onClick={() => setNarrowAt(Math.max(0, at - 1))} />
+          <IconButton label="Previous stage" tooltip="Previous stage" icon={<AxIcon icon="chevronLeft" />} isDisabled={at <= 0} onClick={() => goTo(Math.max(0, at - 1))} />
           <StackItem size="fill">
             <Selector label="Stage" isLabelHidden width="100%" value={isDone ? 'done' : c?.stage.id} onChange={pick} options={stageOptions} />
           </StackItem>
-          <IconButton label="Next stage" tooltip="Next stage" icon={<AxIcon icon="chevronRight" />} isDisabled={at >= pipeline.stages.length} onClick={() => setNarrowAt(Math.min(pipeline.stages.length, at + 1))} />
+          <IconButton label="Next stage" tooltip="Next stage" icon={<AxIcon icon="chevronRight" />} isDisabled={at >= pipeline.stages.length} onClick={() => goTo(Math.min(pipeline.stages.length, at + 1))} />
         </HStack>
+        <StageRail count={pipeline.stages.length} current={at} workAt={workAt} />
         {isDone ? (
-          <VStack gap={2}>
-            <Heading level={3}>{`Done · ${done.length}`}</Heading>
+          <VStack key="done" gap={2} className="pl-stage" data-dir={dir}>
+            <HStack gap={2} vAlign="center">
+              <StageDisc index={0} done />
+              <StackItem size="fill"><Heading level={3}>{`Done · ${done.length}`}</Heading></StackItem>
+            </HStack>
             {doneList()}
           </VStack>
         ) : c ? (
-          <VStack gap={3}>
+          <VStack key={c.stage.id} gap={3} className="pl-stage" data-dir={dir}>
             <VStack gap={1}>
-              <HStack gap={1} wrap="wrap" vAlign="center">
-                <Text type="supporting" size="sm">{about}</Text>
-                {a.on(c.stage.team) && <Token size="sm" label="Your team" color="default" />}
+              <HStack gap={2} vAlign="center">
+                <StageDisc index={c.index} mine={a.on(c.stage.team)} />
+                <StackItem size="fill">
+                  <HStack gap={1} wrap="wrap" vAlign="center">
+                    <Text type="supporting" size="sm">{about}</Text>
+                    {a.on(c.stage.team) && <Token size="sm" label="Your team" color="default" />}
+                  </HStack>
+                </StackItem>
               </HStack>
               {troubleLine(c)}
             </VStack>
@@ -452,7 +478,7 @@ export function Board({ ctx, pipeline, stageId, show: showProp }: BoardProps) {
   };
 
   return (
-    <VStack gap={4}>
+    <VStack gap={4} ref={boardRef}>
       {toolbar}
       {emptyState()}
       {ctx.isNarrow ? narrow() : (

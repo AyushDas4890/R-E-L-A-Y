@@ -1,0 +1,574 @@
+/* Relay Pipelines visual layer, "The Line" (docs/specs/2026-12-pipelines-visual.md, section 5).
+   Imported once, by src/components/PipelinesView.tsx. The only stylesheet for Pipelines.
+
+   Order matters and is fixed: section A (the foundation: variables, stage hues, state tones, the line/track
+   marks and every keyframe) comes first; sections B-F (frame, board, rows, drawer, setup) come after it, so at
+   equal specificity a later section wins over the foundation.
+
+   Unlayered on purpose: it must beat Astryx's layered component styles (src/layers.css).
+   Tokens only: no hex, no px, no ms.
+
+   Each section carries its own @media (prefers-reduced-motion: reduce) and @media (forced-colors: active)
+   rules for the classes it defines: a media query adds no specificity, so an override placed in section A
+   would lose to a later section's rule. */
+
+
+/* ================================================================================================
+   A. Foundation
+   ================================================================================================ */
+
+/* Spec sections 3 and 5. Sections B-F come after this one and may rely on everything defined here.
+
+   Scope: the shared variables resolve only under .pl-root (the page) or .pl-sheet (drawer and dialog bodies,
+   which may render through Astryx's modal outlet, outside .pl-root). A mark rendered outside both falls back
+   to its var() defaults. */
+
+/* ---------- 1. Shared variables ---------- */
+.pl-root,
+.pl-sheet {
+  /* Column / bar surface: muted is not a separate surface in theme-neutral, so derive one from card. */
+  --pl-surface: color-mix(in oklab, var(--color-text-primary) 5%, var(--color-background-card));
+  /* Sent back orange, matching the orange Token family (--color-warning is yellow). */
+  --pl-orange: color-mix(in oklab, var(--color-icon-orange) 55%, var(--color-border-orange));
+  /* Width of a row's state rail. */
+  --pl-rail: calc(var(--spacing-0-5) * 1.5);
+  /* Fixed Board column width (18rem). */
+  --pl-col-size: calc(var(--spacing-12) * 6);
+  /* Arrow-notched segment shape for the track. */
+  --pl-notch: polygon(0 0, calc(100% - var(--spacing-1-5)) 0, 100% 50%, calc(100% - var(--spacing-1-5)) 100%, 0 100%);
+  /* Stage ink when no hue class applies. */
+  --pl-ink: var(--color-border-emphasized);
+}
+
+/* Stage hues by position, themed in light and dark. --pl-ink is the mark colour, --pl-tint a soft wash.
+   Never used for text. */
+.pl-hue-teal   { --pl-ink: color-mix(in oklab, var(--color-icon-teal) 55%, var(--color-border-teal));     --pl-tint: var(--color-background-teal); }
+.pl-hue-purple { --pl-ink: color-mix(in oklab, var(--color-icon-purple) 55%, var(--color-border-purple)); --pl-tint: var(--color-background-purple); }
+.pl-hue-pink   { --pl-ink: color-mix(in oklab, var(--color-icon-pink) 55%, var(--color-border-pink));     --pl-tint: var(--color-background-pink); }
+.pl-hue-done   { --pl-ink: var(--color-success); --pl-tint: var(--color-background-green); }
+
+/* State tones: the same meaning as the behaviour spec's Token colours. Sets --pl-state on any element with
+   data-tone, and on rows (.pl-row) by data-state. */
+:is(.pl-root, .pl-sheet) :is([data-tone='info'], .pl-row[data-state='toAccept'])   { --pl-state: var(--color-info); }
+:is(.pl-root, .pl-sheet) :is([data-tone='orange'], .pl-row[data-state='sentBack']) { --pl-state: var(--pl-orange); }
+:is(.pl-root, .pl-sheet) :is([data-tone='error'], .pl-row[data-state='blocked'])   { --pl-state: var(--color-error); }
+:is(.pl-root, .pl-sheet) :is([data-tone='accent'], .pl-row[data-state='ready'])    { --pl-state: var(--color-accent); }
+:is(.pl-root, .pl-sheet) :is([data-tone='success'], .pl-row[data-state='done'])    { --pl-state: var(--color-success); }
+:is(.pl-root, .pl-sheet) [data-tone='neutral'] { --pl-state: var(--color-border-emphasized); }
+
+/* ---------- 2. The Line: arrow-notched track segments ----------
+   One notched segment across the top of each Board column and each set-up stage card; side by side they read
+   as one directional line ending in green Done. The element needs a hue class. sections C and F own
+   the rest of .pl-col and .pl-stagecard. */
+.pl-col,
+.pl-stagecard { position: relative; }
+.pl-col::before,
+.pl-stagecard::before {
+  content: '';
+  position: absolute;
+  block-size: var(--spacing-1);
+  background: var(--pl-ink);
+  clip-path: var(--pl-notch);
+  pointer-events: none;
+}
+.pl-col::before {
+  inset-block-start: calc(var(--border-width) * -1);
+  inset-inline: var(--spacing-3);
+}
+.pl-stagecard::before {
+  inset-block-start: 0;
+  inset-inline: var(--spacing-4);
+}
+
+/* ---------- 3. Stage disc (StageDisc) ---------- */
+.pl-disc {
+  flex: none;
+  inline-size: var(--spacing-6);
+  block-size: var(--spacing-6);
+  border-radius: var(--radius-full);
+  background: color-mix(in oklab, var(--pl-ink) 16%, var(--color-background-card));
+  box-shadow: inset 0 0 0 calc(var(--border-width) * 2) var(--pl-ink);
+  color: var(--color-text-primary);
+  font-family: var(--font-family-code);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.pl-disc[data-mine] {
+  box-shadow:
+    inset 0 0 0 calc(var(--border-width) * 2) var(--pl-ink),
+    0 0 0 calc(var(--border-width) * 2) color-mix(in oklab, var(--pl-ink) 35%, transparent);
+}
+.pl-disc .astryx-icon { color: var(--color-success); }
+
+/* ---------- 4. Narrow Board rail (StageRail; decorative, the Stage selector is the control) ---------- */
+.pl-rail { block-size: var(--spacing-2); }
+.pl-rail__seg {
+  min-inline-size: 0;
+  block-size: var(--spacing-1);
+  border-radius: var(--radius-full);
+  background: color-mix(in oklab, var(--pl-ink) 30%, var(--color-background-card));
+  transition:
+    transform var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+.pl-rail__seg[data-work] { background: color-mix(in oklab, var(--pl-ink) 60%, var(--color-background-card)); }
+.pl-rail__seg[data-current] { background: var(--pl-ink); transform: scaleY(2); }
+
+/* ---------- 5. Mini line (StageMini) ---------- */
+.pl-mini { position: relative; flex: none; }
+.pl-mini::before {
+  content: '';
+  position: absolute;
+  inset-inline: var(--spacing-1);
+  inset-block-start: 50%;
+  block-size: var(--border-width);
+  background: var(--color-border-emphasized);
+}
+.pl-dot {
+  position: relative;
+  flex: none;
+  inline-size: var(--spacing-2);
+  block-size: var(--spacing-2);
+  border-radius: var(--radius-full);
+  background: var(--pl-ink);
+}
+.pl-dot[data-dim] { background: color-mix(in oklab, var(--pl-ink) 30%, var(--color-background-card)); }
+.pl-mini[data-dormant] .pl-dot { background: var(--color-border-emphasized); }
+
+/* ---------- 6. Empty-state glyph (LineGlyph) ---------- */
+.pl-glyph { inline-size: calc(var(--spacing-12) * 2); block-size: auto; }
+.pl-glyph__line { stroke: var(--color-border-emphasized); stroke-width: 2; stroke-linecap: round; } /* SVG user units */
+.pl-glyph__disc { fill: var(--pl-ink); }
+.pl-glyph__disc[data-dim] { fill: color-mix(in oklab, var(--pl-ink) 25%, var(--color-background-card)); }
+.pl-glyph[data-dormant] .pl-glyph__disc { fill: var(--color-border-emphasized); }
+
+/* ---------- 7. Checklist meter (CheckMeter; ink from the parent's hue class) ---------- */
+.pl-segs { block-size: var(--spacing-1); }
+.pl-seg {
+  min-inline-size: 0;
+  block-size: 100%;
+  border-radius: var(--radius-full);
+  background: var(--color-border-emphasized);
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.pl-seg[data-done] { background: var(--pl-ink); }
+
+/* ---------- 8. Section tick (Your turn and Needs attention headers; colour from data-tone) ---------- */
+.pl-tick {
+  flex: none;
+  inline-size: var(--spacing-1);
+  block-size: var(--spacing-5);
+  border-radius: var(--radius-full);
+  background: var(--pl-state, var(--color-border-emphasized));
+}
+
+/* ---------- 8b. Count tick (tab Badges, Your turn Badges, Needs attention headline; keyed by value) ---------- */
+.pl-count { font-variant-numeric: tabular-nums; animation: pl-tick var(--duration-fast) var(--ease-entrance); }
+/* A transform needs a box: Badge is already inline-flex, so only the plain Text count becomes inline-block. */
+.pl-count:not(.astryx-badge) { display: inline-block; }
+
+/* ---------- 9. Keyframes (shared: later sections reference these, never redefine them) ---------- */
+@keyframes pl-rise       { from { opacity: 0; transform: translateY(var(--spacing-2)); } }
+@keyframes pl-rise-sm    { from { opacity: 0; transform: translateY(var(--spacing-1)); } }
+@keyframes pl-tick       { from { opacity: 0; transform: translateY(40%); } }
+@keyframes pl-slide-next { from { opacity: 0; transform: translateX(var(--spacing-2)); } }
+@keyframes pl-slide-prev { from { opacity: 0; transform: translateX(calc(var(--spacing-2) * -1)); } }
+@keyframes pl-arrive     { from { background-color: color-mix(in oklab, var(--color-info) 16%, transparent); } }
+@keyframes pl-commit {
+  from { box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-success) 45%, transparent); opacity: 1; }
+  to   { box-shadow: 0 0 0 var(--spacing-2) color-mix(in oklab, var(--color-success) 0%, transparent); opacity: 0; }
+}
+@keyframes pl-settle     { from { scale: 0.7; } } /* the `scale` property, so it never fights a positioning transform */
+@keyframes pl-grow       { from { transform: scaleX(0); } }
+@keyframes pl-fade       { from { opacity: 0; } }
+@keyframes pl-fade-out   { to { opacity: 0; } }
+
+/* ---------- 10. Reduced motion (only for the classes above; later sections carry their own) ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .pl-count { animation: pl-fade var(--duration-fast) linear; }
+  .pl-rail__seg { transition-property: background-color; }
+  .pl-rail__seg[data-current] { transform: none; block-size: var(--spacing-2); }
+}
+
+/* ---------- 11. Forced colours: system colours replace backgrounds, so marks opt out and use CanvasText ---------- */
+@media (forced-colors: active) {
+  .pl-col::before,
+  .pl-stagecard::before,
+  .pl-rail__seg[data-current],
+  .pl-seg[data-done],
+  .pl-dot:not([data-dim]),
+  .pl-tick {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  .pl-rail__seg,
+  .pl-seg,
+  .pl-dot { border: var(--border-width) solid CanvasText; }
+  .pl-disc { box-shadow: none; border: var(--border-width) solid CanvasText; }
+  .pl-glyph__disc,
+  .pl-glyph__line { forced-color-adjust: none; }
+  .pl-glyph__disc { fill: CanvasText; }
+  .pl-glyph__disc[data-dim] { fill: Canvas; stroke: CanvasText; }
+  .pl-glyph__line { stroke: CanvasText; }
+}
+
+
+/* ================================================================================================
+   B. Frame and How it works
+   ================================================================================================ */
+
+/* Owns: the page frame (PipelinesView: .pl-tab) and How it works (.pl-lead, .pl-how-done, .pl-bar). Needs
+   attention and Archived only use shared classes (sections A and D). */
+
+/* ---------- 1. Frame ---------- */
+/* Each tab switch plays one fade-rise (the wrapper is keyed by tab). */
+.pl-tab { animation: pl-rise var(--duration-medium) var(--ease-entrance); }
+
+/* ---------- 2. How it works ---------- */
+.pl-lead { max-inline-size: 62ch; }
+
+/* The route ends in Done: the green disc sits under the Stepper's discs, as one more stop on the line. */
+.pl-how-done { padding-inline-start: var(--spacing-1); }
+
+/* "How fast work moves": one bar per stage, its fill a share of the longest usual stay, in the stage's hue. */
+.pl-bar {
+  display: block;
+  inline-size: 100%;
+  block-size: var(--spacing-1-5);
+  border-radius: var(--radius-full);
+  background: var(--pl-surface);
+  overflow: hidden;
+}
+.pl-bar__fill {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: color-mix(in oklab, var(--pl-ink) 60%, var(--pl-surface));
+  transform: scaleX(var(--pl-share, 0));
+  transform-origin: 0 50%;
+}
+/* The stage that holds items longest gets the full ink. */
+.pl-bar__fill[data-top] { background: var(--pl-ink); }
+[dir='rtl'] .pl-bar__fill { transform-origin: 100% 50%; }
+.astryx-collapsible-content[data-open] .pl-bar__fill { animation: pl-grow var(--duration-medium) var(--ease-entrance); }
+
+/* ---------- 3. Reduced motion: only fades, no movement ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .pl-tab { animation: pl-fade var(--duration-fast) linear; }
+  .astryx-collapsible-content[data-open] .pl-bar__fill { animation: none; }
+}
+
+/* ---------- 4. Forced colours: the bars keep an outline and a solid fill ---------- */
+@media (forced-colors: active) {
+  .pl-bar { border: var(--border-width) solid CanvasText; }
+  .pl-bar__fill,
+  .pl-bar__fill[data-top] {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+}
+
+
+/* ================================================================================================
+   C. Board
+   ================================================================================================ */
+
+/* Spec sections 4.4 and 5. Section A already owns .pl-col's position and its notched ::before segment,
+   .pl-disc and the .pl-rail marks; section D owns .pl-list. Each size below falls back to 18rem, so the columns keep their width even if
+   --pl-col-size is not in scope. */
+
+/* ---------- Wide column: a fixed-width surface on the line ---------- */
+.pl-col {
+  flex: 0 0 var(--pl-col-size, calc(var(--spacing-12) * 6));
+  min-inline-size: var(--pl-col-size, calc(var(--spacing-12) * 6));
+  max-inline-size: var(--pl-col-size, calc(var(--spacing-12) * 6));
+  background: var(--pl-surface, var(--color-background-card));
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-container);
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard),
+    opacity var(--duration-fast) var(--ease-standard);
+}
+/* A stage one of your teams works on: a soft wash of its hue and a tinted hairline. */
+.pl-col[data-mine] {
+  background: color-mix(in oklab, var(--pl-tint) 30%, var(--pl-surface, var(--color-background-card)));
+  border-color: color-mix(in oklab, var(--pl-ink) 45%, var(--color-border));
+}
+/* Drag over: a drop that would be taken gets the ink ring; a refused one dims (its reason shows in red). */
+.pl-col[data-drop='ok'] {
+  background: color-mix(in oklab, var(--pl-tint) 55%, var(--pl-surface, var(--color-background-card)));
+  box-shadow: inset 0 0 0 calc(var(--border-width) * 2) var(--pl-ink);
+}
+.pl-col[data-drop='no'] { opacity: 0.55; }
+
+/* The reserved drop line: present in every column while dragging, filled only in the hovered one. */
+.pl-dropline { min-block-size: var(--spacing-5); }
+.pl-dropline[data-refused] { color: var(--color-text-error); }
+
+/* "1 blocked · 1 overdue": red, with Links that inherit it (color="inherit"). */
+.pl-trouble { color: var(--color-text-error); }
+
+/* ---------- To accept: the arrivals bay at the door of the team that must act ---------- */
+.pl-bay {
+  padding: var(--spacing-2);
+  background: var(--color-background-card);
+  border: var(--border-width) dashed var(--color-border-info);
+  border-radius: var(--radius-element);
+}
+
+/* ---------- Narrow: the stage block slides in from the side it came from ---------- */
+.pl-stage[data-dir='next'] { animation: pl-slide-next var(--duration-medium) var(--ease-entrance); }
+.pl-stage[data-dir='prev'] { animation: pl-slide-prev var(--duration-medium) var(--ease-entrance); }
+
+/* ---------- Reduced motion: the slide becomes a short fade; drag feedback is colour only already ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .pl-stage[data-dir] { animation: pl-fade var(--duration-fast) linear; }
+}
+
+/* ---------- Forced colours: washes and the drop ring drop out, so the column keeps a visible edge ---------- */
+@media (forced-colors: active) {
+  .pl-col { border-color: CanvasText; }
+  .pl-col[data-drop='ok'] { border-width: calc(var(--border-width) * 2); box-shadow: none; }
+  .pl-bay { border-color: CanvasText; }
+}
+
+
+/* ================================================================================================
+   D. Rows and Your turn
+   ================================================================================================ */
+
+/* Rows are shared by Board, Your turn and Needs attention (ItemRow.tsx). DOM, from Astryx's Item:
+   li.astryx-item.pl-row > [start span] + button(label, description) + span(end slot) > .pl-end > .pl-verbs. */
+
+/* ---------- 1. Lists: a size container, so rows reflow by the list's own width (also in a Board column) ---------- */
+.pl-list {
+  container: pl-list / inline-size;
+  inline-size: 100%;
+}
+
+/* ---------- 2. The state rail ----------
+   A thin inset bar on the row's inline start, coloured by --pl-state (section A: data-state on the row, or a
+   caller's data-tone). box-shadow only: Astryx paints hover and press with background-color/-image and focus
+   with outline, and a selected row with background-color, so the rail never collides with them. States with no
+   colour (in progress, waiting) keep a transparent rail. No transition here: this file is unlayered, so a
+   transition shorthand on the row would replace Astryx's own row transitions. */
+.pl-row[data-state],
+.pl-row[data-tone] {
+  box-shadow: inset var(--pl-rail) 0 0 0 var(--pl-state, transparent);
+}
+
+/* Long words and URLs in titles and notes wrap instead of forcing a sideways scroll. */
+.pl-row .astryx-text { overflow-wrap: anywhere; }
+
+/* A row that entered its stage in the last few seconds washes once in info blue, then settles. */
+.pl-row[data-fresh] { animation: pl-arrive var(--duration-slow) var(--ease-exit); }
+
+/* ---------- 3. End slot: verbs, then the Actions menu ---------- */
+.pl-end { min-inline-size: 0; }
+
+/* Bug 1: in a list narrower than 30rem (every Board column, phones, drawer-width lists), a row's verbs move to
+   their own full-width line under the text, with equal-width buttons and the Actions menu at the end of that
+   line. Only rows that HAVE verbs reflow; the rest keep just the menu at the top end. If Astryx ever wraps the
+   end slot, these :has() selectors stop matching and rows fall back to the inline layout. */
+@container pl-list (inline-size < 30rem) {
+  .pl-row:has(> * > .pl-end > .pl-verbs) {
+    flex-wrap: wrap;
+    row-gap: var(--spacing-2);
+  }
+  .pl-row > :has(> .pl-end > .pl-verbs) {
+    flex: 1 0 100%;
+    margin-inline-start: 0;
+  }
+  .pl-row > * > .pl-end:has(> .pl-verbs) {
+    flex: 1 1 auto;
+    inline-size: 100%;
+  }
+  .pl-row .pl-verbs {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+  }
+  .pl-row .pl-verbs > * {
+    flex: 1 1 0;
+    min-inline-size: 0;
+  }
+}
+
+/* ---------- 4. Your turn ---------- */
+/* A readable column on wide screens; on a phone it is simply the full width. */
+.pl-turn {
+  inline-size: 100%;
+  max-inline-size: calc(var(--spacing-12) * 16); /* 48rem */
+  min-inline-size: 0;
+}
+
+/* ---------- 5. Reduced motion ----------
+   The arrival wash is a colour change with no movement, so it stays. The count tick's
+   fallback lives in section A; animatedLayout honours Reduce Motion itself. */
+
+/* ---------- 6. Forced colours: system colours drop the inset shadow, so coloured rails become a border ---------- */
+@media (forced-colors: active) {
+  .pl-row[data-state],
+  .pl-row[data-tone] {
+    box-shadow: none;
+    border-inline-start: var(--pl-rail) solid CanvasText;
+  }
+}
+
+
+/* ================================================================================================
+   E. Item drawer
+   ================================================================================================ */
+
+/* Spec section 5 part 7, sections 6 and 7.
+
+   Scope: the drawer body renders through Astryx's modal outlet, so nothing here depends on .pl-root. The body's
+   first VStack carries .pl-sheet (variables, state tones) and .pl-drawer-body (the container for the panel footer
+   query). ActionPanel's .pl-panel and .pl-panel-foot only ever render inside it. */
+
+/* ---------- 1. Status card ----------
+   An inset state rail on the inline start, in the same colour as the state Token, plus a faint wash of that
+   colour fading out across the card. The rail and the shadow share one box-shadow because Card's elevation
+   uses box-shadow too (unlayered wins, so --shadow-low is restated). */
+.pl-status {
+  position: relative;
+  scroll-margin-block-start: var(--spacing-4);
+  box-shadow: inset var(--spacing-1) 0 0 0 var(--pl-state, transparent), var(--shadow-low);
+  background-image: linear-gradient(
+    to right,
+    color-mix(in oklab, var(--pl-state, transparent) 7%, transparent),
+    transparent 45%
+  );
+  transition: box-shadow var(--duration-medium) var(--ease-standard);
+}
+.pl-status:dir(rtl) {
+  box-shadow: inset calc(var(--spacing-1) * -1) 0 0 0 var(--pl-state, transparent), var(--shadow-low);
+  background-image: linear-gradient(
+    to left,
+    color-mix(in oklab, var(--pl-state, transparent) 7%, transparent),
+    transparent 45%
+  );
+}
+
+/* The one-shot commit ring: keyed by the confirmation's seq, so each success plays it once. */
+.pl-commit {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  animation: pl-commit var(--duration-slow) var(--ease-exit) forwards;
+}
+
+/* The card face and an open panel rise in by a hair when they swap. */
+.pl-card-face,
+.pl-panel { animation: pl-rise-sm var(--duration-fast) var(--ease-entrance); }
+
+/* ---------- 2. Bug 2: the confirmation and the state Tokens share one grid cell ----------
+   Both layers are always rendered; the cell is as tall as the taller one, and layer B keeps the last text after
+   it fades, so neither the swap in nor the swap out moves anything below it. */
+.pl-swap { display: grid; }
+.pl-swap > * {
+  grid-area: 1 / 1;
+  min-inline-size: 0;
+  transition:
+    opacity var(--duration-fast) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-standard),
+    visibility 0s linear var(--duration-fast);
+}
+.pl-swap > .pl-swap__b { opacity: 0; transform: translateY(var(--spacing-1)); visibility: hidden; }
+.pl-swap[data-showing='confirm'] > .pl-swap__a {
+  opacity: 0;
+  transform: translateY(calc(var(--spacing-1) * -1));
+  visibility: hidden;
+}
+.pl-swap[data-showing='confirm'] > .pl-swap__b { opacity: 1; transform: none; visibility: visible; transition-delay: 0s; }
+.pl-swap[data-showing='state'] > .pl-swap__a { transition-delay: 0s; }
+.pl-swap__b .astryx-icon { color: var(--color-success); }
+
+/* ---------- 3. Notes status line: reserved, so "Saving…", "Saved" and a refusal never shift the field ---------- */
+.pl-saved { display: grid; min-block-size: var(--spacing-5); }
+.pl-saved > * {
+  grid-area: 1 / 1;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--duration-medium) var(--ease-standard),
+    visibility 0s linear var(--duration-medium);
+}
+.pl-saved > [data-shown] { opacity: 1; visibility: visible; transition-delay: 0s; }
+
+/* ---------- 4. Where it is: the active step is ringed in its stage's ink and settles in ---------- */
+.pl-where .astryx-step-indicator[data-progress='in-progress'] {
+  border-radius: var(--radius-full);
+  box-shadow: 0 0 0 calc(var(--border-width) * 3) color-mix(in oklab, var(--pl-ink) 45%, transparent);
+  animation: pl-settle var(--duration-medium) var(--ease-entrance);
+}
+
+/* ---------- 5. Checklist meter spacing (the meter itself is in section A) ---------- */
+.pl-checks > .pl-segs { margin-block-end: var(--spacing-1); }
+
+/* ---------- 6. Narrow: panel footers stack under 20rem ---------- */
+.pl-drawer-body { container: pl-sheet / inline-size; } /* drawer only: containment on a dialog body could collapse its width */
+@container pl-sheet (inline-size < 20rem) {
+  .pl-panel-foot { flex-wrap: wrap; }
+  .pl-panel-foot > * { flex: 1 1 100%; }
+}
+
+/* ---------- 7. Reduced motion: movement becomes a short fade, or nothing ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .pl-card-face,
+  .pl-panel { animation: pl-fade var(--duration-fast) linear; }
+  .pl-where .astryx-step-indicator[data-progress='in-progress'] { animation: none; }
+  /* Same specificity as the rules that slide the layers, so these win (they come later). */
+  .pl-swap > .pl-swap__a,
+  .pl-swap > .pl-swap__b,
+  .pl-swap[data-showing='confirm'] > .pl-swap__a,
+  .pl-swap[data-showing='confirm'] > .pl-swap__b,
+  .pl-swap[data-showing='state'] > .pl-swap__a { transform: none; }
+  .pl-commit {
+    animation: pl-fade-out var(--duration-medium) linear forwards;
+    box-shadow: inset 0 0 0 calc(var(--border-width) * 2) color-mix(in oklab, var(--color-success) 45%, transparent);
+  }
+  .pl-status { transition: none; }
+}
+
+/* ---------- 8. Forced colours: the state rail stays visible as a real border ---------- */
+@media (forced-colors: active) {
+  .pl-status {
+    box-shadow: none;
+    background-image: none;
+    border-inline-start: var(--pl-rail) solid CanvasText;
+  }
+  .pl-where .astryx-step-indicator[data-progress='in-progress'] {
+    box-shadow: none;
+    outline: calc(var(--border-width) * 2) solid CanvasText;
+  }
+  .pl-commit { display: none; }
+}
+
+
+/* ================================================================================================
+   F. Set-up and New item dialogs
+   ================================================================================================ */
+
+/* ---------- Set-up dialog (PipelineSetup) ----------
+   The stage card's notched segment and the disc come from section A (.pl-stagecard, .pl-disc). Here only the
+   motion: a stage card rises into place once when it appears (the Stages section opens, "Add a stage", or a
+   move re-inserts it). Opacity and transform only; nothing loops. */
+.pl-sheet .pl-stagewrap > .pl-stagecard {
+  animation: pl-rise-sm var(--duration-fast) var(--ease-entrance);
+}
+
+/* ---------- New item dialog (NewItemDialog) ----------
+   The mini line above "What is it?" shows where the item enters: stage 1 at full hue. The wrapper is keyed by
+   pipeline, so picking another pipeline fades the new line in. The wrapper hugs the dots, so the hairline
+   behind them never runs across the dialog. */
+.pl-sheet .pl-entry {
+  animation: pl-fade var(--duration-medium) var(--ease-standard);
+}
+
+/* ---------- Reduced motion: fades only, no movement ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .pl-sheet .pl-stagewrap > .pl-stagecard { animation: pl-fade var(--duration-fast) linear; }
+}

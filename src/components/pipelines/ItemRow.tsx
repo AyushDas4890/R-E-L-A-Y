@@ -2,6 +2,11 @@
 // Board, Your turn and Needs attention. Title up to two lines; then the next step (accent and bold when it is
 // your move); then the state token, the extra tokens, and "Sam · 3d here · Due Fri 19 Dec"; and an Actions
 // menu with only what applies right now, disabled with the reason when the rules refuse it.
+// Visual layer (docs/specs/2026-12-pipelines-visual.md, section 4.5): the row is `.pl-row` with its state as
+// data-state (or a caller's data-tone rail), drawn as a thin inset rail on the left by pipelines.css; a row that
+// just entered its stage washes once (data-fresh); the end buttons sit in `.pl-end > .pl-verbs`, which the CSS
+// moves to their own full-width line when the list is narrow.
+import type { ReactNode } from 'react';
 import { ListItem } from '@astryxdesign/core/List';
 import { VStack } from '@astryxdesign/core/VStack';
 import { HStack } from '@astryxdesign/core/HStack';
@@ -12,9 +17,20 @@ import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { ESCALATE, stageOf, type Pipeline, type WorkItem } from '../../pipelines.ts';
 import { dayText, enteredStageAt, itemFlags, itemState, nextStep, rowActions, type RowAction, type RowActionId } from '../../pipelineView.ts';
 import { panelFor, type ItemRowProps, type PipelineCtx } from './types.ts';
+import { dataFlag } from './StageMarks.tsx';
 
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
+// A row that entered its stage this recently plays the arrival wash once when it mounts.
+const FRESH_MS = 8_000;
+
+// A rail colour a caller picks instead of the row's own state (Needs attention). Written as data-tone.
+export type RowRail = 'info' | 'orange' | 'error' | 'neutral';
+
+// Extra props on top of ItemRowProps: `rail` (above), and `endMark`, a non-button mark (Your turn's "Overdue"
+// Token) shown at the end before the Actions menu. It sits outside `.pl-verbs`, so it never makes a row reflow
+// or stretches like a button.
+export type ItemRowExtra = { rail?: RowRail; endMark?: ReactNode };
 
 // How long it has been on its stage: "just arrived", "5h here", "3d here".
 export function ageText(item: WorkItem, now: number): string {
@@ -63,11 +79,12 @@ const menuItems = (actions: RowAction[], run: (id: RowActionId) => void): Dropdo
     : { id: x.id, label: x.label, onClick: () => run(x.id), ...(x.disabledReason ? { isDisabled: true, description: x.disabledReason } : {}) }
 ));
 
-export function ItemRow({ ctx, pipeline, item, showPipeline, description, lead, endActions, actions, onAction, onOpen, drag, isSelected }: ItemRowProps) {
+export function ItemRow({ ctx, pipeline, item, showPipeline, description, lead, endActions, actions, onAction, onOpen, drag, isSelected, rail, endMark }: ItemRowProps & ItemRowExtra) {
   const stage = stageOf(pipeline, item.stageId);
   const active = item.state === 'active';
   const step = nextStep(pipeline, item, ctx.a, ctx.teamLabel);
   const tone = ageTone(item, ctx.now, ctx.today);
+  const fresh = active && ctx.now - enteredStageAt(item) < FRESH_MS;
   const run = onAction ?? ((id: RowActionId) => {
     if (id === 'unblock') ctx.send({ t: 'pipeline', op: 'block', id: item.id, reason: null });
     else ctx.openItem(item.id, panelFor(id));
@@ -78,7 +95,12 @@ export function ItemRow({ ctx, pipeline, item, showPipeline, description, lead, 
 
   return (
     <ListItem
-      label={<Text maxLines={2}>{item.title}</Text>}
+      className="pl-row"
+      itemKey={item.id}
+      data-state={rail ? undefined : itemState(pipeline, item, ctx.a).kind}
+      data-tone={rail}
+      data-fresh={dataFlag(fresh)}
+      label={<Text maxLines={2} weight="medium">{item.title}</Text>}
       description={
         <VStack as="span" gap={0.5}>
           {showPipeline && <Text type="supporting" size="sm" maxLines={1}>{`${pipeline.name} · ${item.state === 'done' ? 'Done' : stage?.name ?? 'a removed stage'}`}</Text>}
@@ -95,9 +117,10 @@ export function ItemRow({ ctx, pipeline, item, showPipeline, description, lead, 
           )}
         </VStack>
       }
-      endContent={(endActions || list.length > 0) ? (
-        <HStack gap={1} vAlign="center">
-          {endActions}
+      endContent={(endActions || endMark || list.length > 0) ? (
+        <HStack className="pl-end" gap={2} vAlign="center">
+          {endActions && <HStack className="pl-verbs" gap={2} vAlign="center">{endActions}</HStack>}
+          {endMark}
           {list.length > 0 && <MoreMenu label={`Actions for ${item.title}`} size="sm" alignment="end" presentation="adaptive" items={menuItems(list, run)} />}
         </HStack>
       ) : undefined}

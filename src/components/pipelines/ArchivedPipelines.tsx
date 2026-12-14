@@ -12,6 +12,7 @@ import { List, ListItem } from '@astryxdesign/core/List';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { usePipelineRequest } from './usePipelineRequest.ts';
 import type { ArchivedPipelinesProps } from './types.ts';
+import { LineGlyph, StageMini } from './StageMarks.tsx';
 
 export function ArchivedPipelines({ ctx, onBack, onRestored }: ArchivedPipelinesProps) {
   // One request for the whole list: one Restore at a time.
@@ -39,13 +40,14 @@ export function ArchivedPipelines({ ctx, onBack, onRestored }: ArchivedPipelines
       <Heading level={2}>Archived pipelines</Heading>
       {restore.error && <Banner status="error" title={restore.error} />}
       {ctx.archived.length === 0 ? (
-        <EmptyState title="No archived pipelines." />
+        <EmptyState title="No archived pipelines." icon={<LineGlyph lit={-1} tone="dormant" />} />
       ) : (
         <List hasDividers>
           {ctx.archived.map((p) => {
             const n = itemCount(p.id);
             return (
               <ListItem key={p.id} label={`${p.name} · ${n} ${n === 1 ? 'item' : 'items'}`}
+                startContent={ctx.isNarrow ? undefined : <StageMini count={p.stages.length} dormant />}
                 endContent={
                   <Button size="sm" label="Restore" isLoading={restore.isBusy && restoring === p.id} isDisabled={restore.isBusy}
                     onClick={() => { setRestoring(p.id); restore.send({ op: 'archive', id: p.id, archived: false }); }} />

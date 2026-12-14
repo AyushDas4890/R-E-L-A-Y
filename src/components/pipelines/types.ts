@@ -371,3 +371,15 @@ export function stageAt(p: Pipeline, item: WorkItem): { stage: Stage | undefined
   const stage = stageOf(p, item.stageId);
   return { stage, index: stage ? p.stages.indexOf(stage) + 1 : 0, count: p.stages.length };
 }
+
+// --- Stage hues (docs/specs/2026-12-pipelines-visual.md, sections 2 and 3) ---
+
+// Every stage gets a hue by its position: teal, purple, pink, repeating; Done is always success green. The hue
+// is drawn only in small decorative marks (pipelines.css), never on text, Tokens or large surfaces.
+export const STAGE_HUES = ['teal', 'purple', 'pink'] as const;
+export type StageHue = (typeof STAGE_HUES)[number];
+
+// "pl-hue-teal" etc. by 0-based stage position; 'done' for the Done column and Done state. Negative or
+// out-of-range positions wrap, so any integer is safe.
+export const hueClass = (index: number | 'done'): string =>
+  `pl-hue-${index === 'done' ? 'done' : STAGE_HUES[((index % STAGE_HUES.length) + STAGE_HUES.length) % STAGE_HUES.length]}`;

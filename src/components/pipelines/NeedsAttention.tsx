@@ -2,9 +2,10 @@
 // across every live pipeline. A count line; with 2 or more pipelines, a list of pipelines that narrows the view;
 // toggles for each kind of trouble (only kinds that have any), each with a tooltip; one row per item, its worst
 // reason first (src/workHealth.ts); set-up problems from src/pipelineSetup.ts; and an empty state.
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { VStack } from '@astryxdesign/core/VStack';
 import { HStack } from '@astryxdesign/core/HStack';
+import { StackItem } from '@astryxdesign/core/Stack';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Text } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
@@ -15,12 +16,14 @@ import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Skeleton } from '@astryxdesign/core/Skeleton';
 import { ScrollableArea } from '@astryxdesign/core/ScrollableArea';
 import { ToggleButton, ToggleButtonGroup } from '@astryxdesign/core/ToggleButton';
+import { useAnimatedLayout } from '@astryxdesign/core/hooks';
 import { stageOf } from '../../pipelines.ts';
 import { rowActions, type TokenColor } from '../../pipelineView.ts';
 import { alsoText, healthOf, HEALTH_KINDS, healthLabel, type HealthKind, type HealthRow } from '../../workHealth.ts';
 import { setupProblems } from '../../pipelineSetup.ts';
 import { ItemRow, ownerText } from './ItemRow.tsx';
 import type { NeedsAttentionProps, PipelineCtx } from './types.ts';
+import { LineGlyph, StageMini } from './StageMarks.tsx';
 
 // The worst-reason token's colour: red for blocked and late, orange for stuck and held up, quieter for the rest.
 const KIND_COLOR: Record<HealthKind, TokenColor> = {
@@ -30,6 +33,16 @@ const KIND_COLOR: Record<HealthKind, TokenColor> = {
   atRisk: 'orange',
   unowned: 'gray',
   dueSoon: 'yellow',
+};
+
+// The row's state rail (pipelines.css): the same reading as the token colour, in the rail's tones.
+const RAIL: Record<HealthKind, 'info' | 'orange' | 'error' | 'neutral'> = {
+  blocked: 'error',
+  overdue: 'error',
+  stuck: 'orange',
+  atRisk: 'orange',
+  unowned: 'neutral',
+  dueSoon: 'info',
 };
 
 const needText = (n: number) => `${n} ${n === 1 ? 'needs' : 'need'} attention`;
@@ -57,6 +70,9 @@ export function NeedsAttention({ ctx }: NeedsAttentionProps) {
   const [pickedKind, setPickedKind] = useState<HealthKind | null>(null);
   const health = useMemo(() => healthOf(ctx.state, ctx.now, ctx.today, { onTeam: ctx.onTeam }), [ctx]);
   const problems = useMemo(() => setupProblems(ctx.live, ctx.snap), [ctx]);
+  // Rows that leave the list (unblocked, moved, filtered out) collapse and the rest glide.
+  const rootRef = useRef<HTMLElement>(null);
+  const layout = useAnimatedLayout({ containerRef: rootRef });
 
   if (!ctx.isManager) return null;
   if (!ctx.loaded) {
@@ -83,9 +99,12 @@ export function NeedsAttention({ ctx }: NeedsAttentionProps) {
     .filter((x) => x.kind === 'divider' || x.id === 'open' || x.id === 'move');
 
   return (
-    <VStack gap={4}>
+    <VStack gap={4} ref={rootRef}>
       {flagged > 0 && (
-        <Text as="p">{`${flagged} of ${active} active ${active === 1 ? 'item' : 'items'} ${flagged === 1 ? 'needs' : 'need'} attention.`}</Text>
+        <Text as="p" size="lg">
+          <Text type="inherit" weight="semibold" className="pl-count" key={flagged}>{flagged}</Text>
+          {` of ${active} active ${active === 1 ? 'item' : 'items'} ${flagged === 1 ? 'needs' : 'need'} attention.`}
+        </Text>
       )}
 
       {health.pipelines.length >= 2 && (
@@ -95,6 +114,7 @@ export function NeedsAttention({ ctx }: NeedsAttentionProps) {
               <ListItem
                 key={x.pipeline.id}
                 itemKey={x.pipeline.id}
+                startContent={<StageMini count={x.pipeline.stages.length} />}
                 label={`${x.pipeline.name} · ${needText(x.flagged)}`}
                 isSelected={narrowed?.pipeline.id === x.pipeline.id}
                 onClick={() => setPickedId(x.pipeline.id)}
@@ -119,7 +139,7 @@ export function NeedsAttention({ ctx }: NeedsAttentionProps) {
       )}
 
       {rows.length > 0 ? (
-        <List hasDividers>
+        <List hasDividers className="pl-list" animatedLayout={layout}>
           {rows.map((row) => (
             <ItemRow
               key={row.item.id}
@@ -128,6 +148,7 @@ export function NeedsAttention({ ctx }: NeedsAttentionProps) {
               item={row.item}
               description={<RowDescription ctx={ctx} row={row} />}
               actions={actionsFor(row)}
+              rail={RAIL[row.kind]}
             />
           ))}
         </List>
@@ -135,6 +156,7 @@ export function NeedsAttention({ ctx }: NeedsAttentionProps) {
         <EmptyState
           isCompact
           headingLevel={3}
+          icon={<LineGlyph lit={-1} tone="success" />}
           title="Nothing needs attention"
           description="Items show here when they're blocked, overdue, not accepted for 2 days, or have nobody on them."
         />
@@ -142,21 +164,30 @@ export function NeedsAttention({ ctx }: NeedsAttentionProps) {
 
       {shownProblems.length > 0 && (
         <VStack gap={2}>
-          <Heading level={3}>Set-up problems</Heading>
-          <List hasDividers>
+          <HStack gap={2} vAlign="center">
+            <StackItem as="span" className="pl-tick" data-tone="error" aria-hidden />
+            <Heading level={3}>Set-up problems</Heading>
+          </HStack>
+          <List hasDividers className="pl-list">
             {shownProblems.map((x) => (
               <ListItem
                 key={`${x.pipeline.id}:${x.stage.id}`}
                 itemKey={`${x.pipeline.id}:${x.stage.id}`}
+                className="pl-row"
+                data-tone="error"
                 label={<Text>{x.text}</Text>}
                 description={health.pipelines.length >= 2 && !narrowed ? x.pipeline.name : undefined}
                 align="start"
                 endContent={
-                  <Button
-                    size="sm"
-                    label="Fix in set-up"
-                    onClick={() => ctx.openSetup({ mode: 'edit', pipelineId: x.pipeline.id, section: 'stages', stageId: x.stage.id })}
-                  />
+                  <HStack className="pl-end" gap={2} vAlign="center">
+                    <HStack className="pl-verbs" gap={2} vAlign="center">
+                      <Button
+                        size={ctx.isNarrow ? 'md' : 'sm'}
+                        label="Fix in set-up"
+                        onClick={() => ctx.openSetup({ mode: 'edit', pipelineId: x.pipeline.id, section: 'stages', stageId: x.stage.id })}
+                      />
+                    </HStack>
+                  </HStack>
                 }
               />
             ))}

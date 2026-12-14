@@ -1,7 +1,10 @@
 // How it works (docs/specs/2026-12-pipelines-redesign.md, section 3.6): a walkthrough generated from the picked
 // pipeline. Its stages in order with their teams and checklists, what each button does, more you can do, who can
 // see it, and how fast work moves (flowOf, unchanged). It replaces the old help strip and the Stats toggle.
+import type { CSSProperties } from 'react';
 import { VStack } from '@astryxdesign/core/VStack';
+import { HStack } from '@astryxdesign/core/HStack';
+import { StackItem } from '@astryxdesign/core/Stack';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Text } from '@astryxdesign/core/Text';
 import { Link } from '@astryxdesign/core/Link';
@@ -14,7 +17,8 @@ import { Stepper, Step } from '@astryxdesign/core/Stepper';
 import type { Pipeline, Stage } from '../../pipelines.ts';
 import { durationText, flowOf, type StageFlow } from '../../pipelineView.ts';
 import { memberCount, peopleText } from '../../pipelineSetup.ts';
-import { teamNoun, type HowItWorksProps, type PipelineCtx } from './types.ts';
+import { hueClass, teamNoun, type HowItWorksProps, type PipelineCtx } from './types.ts';
+import { dataFlag, StageDisc } from './StageMarks.tsx';
 
 // The model sentence (section 2). It also appears in the empty states.
 export const MODEL_SENTENCE = 'A pipeline is a line of teams. An item is one piece of work moving down the line. Each stage belongs to one team: the team ticks its checklist, then hands the item off to the next team, who accepts it or sends it back.';
@@ -92,9 +96,11 @@ export function HowItWorks({ ctx, pipeline: p, created, onDismissCreated }: HowI
   const description = p.description.trim();
   const channel = p.channelId ? ctx.snap.channels[p.channelId] : undefined;
   const flow = flowOf(p, ctx.state.items, ctx.now);
+  // The longest usual stay, so each stage's bar in "How fast work moves" is a share of it.
+  const longest = Math.max(0, ...flow.stages.map((x) => x.stay ?? 0));
 
   return (
-    <VStack gap={5}>
+    <VStack gap={5} className="pl-how">
       {created && (
         <Banner
           status="success"
@@ -111,13 +117,13 @@ export function HowItWorks({ ctx, pipeline: p, created, onDismissCreated }: HowI
         {!description && ctx.isManager && (
           <Link onClick={() => ctx.openSetup({ mode: 'edit', pipelineId: p.id, section: 'basics' })}>Add a sentence about what it's for</Link>
         )}
-        <Text as="p" type="supporting">{MODEL_SENTENCE}</Text>
+        <Text as="p" type="supporting" size="lg" className="pl-lead">{MODEL_SENTENCE}</Text>
       </VStack>
 
       {p.stages.length > 0 && (
         <Stepper orientation="vertical" activeStep={-1} label={`Stages of ${p.name}`}>
           {p.stages.map((stage, i) => (
-            <Step key={stage.id} step={i} label={stageTitle(ctx, stage)} indicator="number">
+            <Step key={stage.id} step={i} label={stageTitle(ctx, stage)} indicator={<StageDisc index={i} />}>
               <VStack gap={1}>
                 {stageSentences(ctx, p, i).map((line) => <Text key={line} as="p" type="supporting">{line}</Text>)}
                 {ctx.isManager && (
@@ -127,6 +133,12 @@ export function HowItWorks({ ctx, pipeline: p, created, onDismissCreated }: HowI
             </Step>
           ))}
         </Stepper>
+      )}
+      {p.stages.length > 0 && (
+        <HStack gap={2} vAlign="center" className="pl-how-done" aria-hidden>
+          <StageDisc index={0} done />
+          <Text type="supporting">Done</Text>
+        </HStack>
       )}
 
       <Card>
@@ -159,9 +171,27 @@ export function HowItWorks({ ctx, pipeline: p, created, onDismissCreated }: HowI
         <VStack gap={2}>
           <Text as="p">{flowSummary(flow.finishedLately, flow.cycle, flow.stages)}</Text>
           <List hasDividers>
-            {flow.stages.map((f) => (
-              <ListItem key={f.stage.id} label={<Text weight="semibold">{f.stage.name}</Text>} description={<Text type="supporting">{flowRow(f)}</Text>} />
-            ))}
+            {flow.stages.map((f) => {
+              const index = p.stages.findIndex((s) => s.id === f.stage.id);
+              const share = longest > 0 && f.stay !== null ? Math.min(1, f.stay / longest) : 0;
+              const top = longest > 0 && f.stay === longest;
+              return (
+                <ListItem
+                  key={f.stage.id}
+                  label={<Text weight="semibold">{f.stage.name}</Text>}
+                  description={longest > 0 && f.stay !== null ? (
+                    <VStack as="span" gap={1}>
+                      <Text type="supporting">{flowRow(f)}</Text>
+                      <StackItem as="span" className={`pl-bar ${hueClass(index)}`} aria-hidden>
+                        {/* The share is data (0 to 1), not styling: the stylesheet scales the fill by it. */}
+                        <StackItem as="span" className="pl-bar__fill" data-top={dataFlag(top)}
+                          style={{ '--pl-share': String(share) } as CSSProperties} />
+                      </StackItem>
+                    </VStack>
+                  ) : <Text type="supporting">{flowRow(f)}</Text>}
+                />
+              );
+            })}
           </List>
           <Text as="p" type="supporting" size="sm">Filters don't apply here.</Text>
         </VStack>
