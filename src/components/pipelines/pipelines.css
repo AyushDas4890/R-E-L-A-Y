@@ -394,7 +394,7 @@
 .pl-row:is([data-state], [data-tone]):not(:first-child):is([data-astryx-press='on'], [data-astryx-press='fading']) {
   box-shadow:
     var(--pl-rail-shadow),
-    0 calc(-1 * var(--border-width)) 0 0 var(--_press-paint),
+    0 calc(-1 * var(--border-width)) 0 0 var(--_press-paint, transparent),
     var(--_travelling-surface, 0 0 transparent);
 }
 @media (hover: hover) {

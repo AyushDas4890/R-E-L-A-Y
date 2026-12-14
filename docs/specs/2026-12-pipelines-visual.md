@@ -990,7 +990,7 @@ The builder must still look at both themes, as in the checks in section 10.
    - **Bug 2.** Hand off from the drawer. The confirmation appears where the state Tokens were. After 4 s it fades, and the primary button and helper text do not move by a single pixel. Check with DevTools Layout Shift regions.
    - **Bug 3.** Follow the Builder check in 4.7.
    - **Drag.** Drag a row across 3 columns: rows never jump, the OK column gets the ink ring, and a refused column dims with red text.
-   - **375 px.** No horizontal scroll on any tab (`document.documentElement.scrollWidth === innerWidth`), and the rail fits 12 stages.
+   - **375 px.** No horizontal scroll on any tab (`.pl-root` is the scroller, so check `document.querySelector('.pl-root').scrollWidth <= clientWidth`, not documentElement), and the rail fits 12 stages.
    - **Reduced motion.** Emulate it in DevTools Rendering. There is no movement anywhere, only fades; scrollIntoView jumps instead of animating.
    - **Forced colours.** Emulate it: rails and discs are still visible.
 
