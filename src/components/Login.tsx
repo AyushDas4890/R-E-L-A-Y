@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { LogoMark } from './LogoIntro.tsx';
 import { MicrosoftIcon } from './MicrosoftIcon.tsx';
 import { VStack } from '@astryxdesign/core/VStack';
@@ -63,8 +63,9 @@ const SUBTITLES: Record<Mode, string> = {
   signin: 'Welcome back. Sign in with your email and password.',
   signup: 'Create an account to join your team.',
   forgot: "Enter your email and we'll send you a reset link.",
-  sent: 'Check your inbox.',
-  verify: 'One more step.',
+  // These two say who the email went to instead (below).
+  sent: '',
+  verify: '',
 };
 
 const TITLES: Record<Mode, string> = {
@@ -94,6 +95,9 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
   // False when the server's last confirmation or reset email was refused by the email provider.
   const [mailOk, setMailOk] = useState(true);
   const shownError = formError || error;
+  // On a phone the button is well below the message, so bring a new one into view.
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (shownError) errorRef.current?.scrollIntoView({ block: 'nearest' }); }, [shownError]);
 
   useEffect(() => {
     signInOptions().then((o) => { setEnabled(o.providers); setMailOk(o.emailWorking); }, (err) => console.warn('sign-in options unavailable', err));
@@ -258,7 +262,7 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
                 Password
                 <input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 8 characters" minLength={8} maxLength={128} required aria-describedby="si-strength" />
               </label>
-              <p id="si-strength" className="si-strength" data-level={hint?.toLowerCase()} aria-live="polite">{hint ?? ''}</p>
+              <p id="si-strength" className="si-strength" data-level={hint?.toLowerCase()} aria-live="polite">{hint ? `${hint} password` : 'Longer is stronger.'}</p>
               <label className="ap-si-field">
                 Confirm password
                 <input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="Type it again" maxLength={128} required />
@@ -284,14 +288,14 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
       case 'sent':
         return (
           <>
-            <p className="ap-si-sub" role="status">We sent a reset link to {email}.</p>
+            <p className="ap-si-sub" role="status">Check your inbox. We sent a reset link to <b>{email}</b>.</p>
             <p className="si-switch"><button type="button" onClick={() => switchMode('signin')}>Back to sign in</button></p>
           </>
         );
       case 'verify':
         return (
           <>
-            {mailOk && <p className="ap-si-sub" role="status">Check your inbox. We sent a confirmation link to {email || 'your email'}. Open it, then sign in.</p>}
+            {mailOk && <p className="ap-si-sub" role="status">Check your inbox. We sent a confirmation link to <b>{email || 'your email'}</b>. Open it, then sign in.</p>}
             {resent && <p className="ap-si-ok" role="status">Confirmation email sent.</p>}
             {!mailOk && providerButtons}
             <button type="button" className="ap-pill quiet full" disabled={!!busy || !email} onClick={() => void resend()}>
@@ -312,8 +316,8 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
   return (
     <SignInStage onBack={onBack}>
           <h1>{joinView ? 'Join a workspace' : TITLES[mode]}</h1>
-          <p className="ap-si-sub">{joinView ? 'Paste the invite code your team sent you.' : SUBTITLES[mode]}</p>
-          {shownError && <p className="ap-si-error" role="alert">{shownError}</p>}
+          {(joinView || SUBTITLES[mode]) && <p className="ap-si-sub">{joinView ? 'Paste the invite code your team sent you.' : SUBTITLES[mode]}</p>}
+          {shownError && <p ref={errorRef} className="ap-si-error" role="alert">{shownError}</p>}
           {!shownError && !joinView && mailDown}
 
           {joinView ? (

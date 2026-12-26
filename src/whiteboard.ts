@@ -233,6 +233,11 @@ export function inverseOps(before: BoardDoc, ops: BoardOp[]): BoardOp[] {
       for (const k of Object.keys(o.patch) as (keyof Shape)[]) (back as Record<string, unknown>)[k] = structuredClone(prev[k]);
       out.unshift({ op: 'patch', page: o.page, id: o.id, patch: back });
     } else if (o.op === 'remove') {
+      // Arrows let go of a removed shape, so they take hold again once it is back (this runs after the puts below).
+      for (const s of Object.values(before.pages.find((p) => p.id === o.page)?.shapes ?? {})) {
+        if (s.kind !== 'arrow' || s.locked || o.ids.includes(s.id)) continue;
+        if ((s.from?.shape && o.ids.includes(s.from.shape)) || (s.to?.shape && o.ids.includes(s.to.shape))) out.unshift({ op: 'patch', page: o.page, id: s.id, patch: structuredClone({ from: s.from, to: s.to }) });
+      }
       for (const id of o.ids) {
         const prev = shapeBefore(o.page, id);
         if (prev) out.unshift({ op: 'put', page: o.page, shape: structuredClone(prev) });

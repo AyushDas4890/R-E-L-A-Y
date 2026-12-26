@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react';
+import { Icon } from './Icon.tsx';
 import { ACCENTS, BACKGROUNDS, THEMES, type Appearance, type Background } from '../appearance.ts';
 
 // The workspace background: an uploaded image, or nothing, under a theme-coloured veil.
 export function Backdrop({ bg, dim }: { bg: Background; dim: number }) {
-  return <div className="main-bg" aria-hidden style={{ ['--bg-dim' as string]: `${dim}%`, backgroundImage: bg.kind === 'custom' ? `url("${bg.src}")` : 'none' }} />;
+  return <div className={`main-bg ${bg.kind === 'custom' ? 'on' : ''}`} aria-hidden style={{ ['--bg-dim' as string]: `${dim}%`, backgroundImage: bg.kind === 'custom' ? `url("${bg.src}")` : 'none' }} />;
 }
 
 export function AppearanceSettings({ a }: { a: Appearance }) {
@@ -11,8 +12,6 @@ export function AppearanceSettings({ a }: { a: Appearance }) {
   const [uploadError, setUploadError] = useState<string | null>(null);
   return (
     <section className="appearance">
-      <h3>Appearance</h3>
-
       <div className="appearance-label">Background</div>
       <div className="bg-grid" role="radiogroup" aria-label="Background">
         {BACKGROUNDS.map((b) => (
@@ -22,7 +21,7 @@ export function AppearanceSettings({ a }: { a: Appearance }) {
           </button>
         ))}
         <button role="radio" aria-checked={a.background.id === 'custom'} className={`bg-tile ${a.background.id === 'custom' ? 'on' : ''}`} onClick={() => (a.hasCustom && a.background.id !== 'custom' ? a.chooseBackground('custom') : fileRef.current?.click())}>
-          <span className="bg-thumb upload" style={a.background.kind === 'custom' ? { backgroundImage: `url("${a.background.src}")` } : undefined}>{a.background.kind !== 'custom' && '＋'}</span>
+          <span className="bg-thumb upload" style={a.background.kind === 'custom' ? { backgroundImage: `url("${a.background.src}")` } : undefined}>{a.background.kind !== 'custom' && <Icon n="plus" size={20} />}</span>
           <span>{a.hasCustom ? 'Your image' : 'Upload image'}</span>
         </button>
         <input
@@ -40,10 +39,13 @@ export function AppearanceSettings({ a }: { a: Appearance }) {
       {a.hasCustom && <button className="link-btn small" onClick={() => fileRef.current?.click()}>Replace your image</button>}
       {uploadError && <p className="field-error">{uploadError}</p>}
 
-      <label>
-        <span className="appearance-label">Background strength</span>
-        <input type="range" min={5} max={95} value={100 - a.dim} onChange={(e) => a.setDim(100 - Number(e.target.value))} aria-label="Background strength" />
-      </label>
+      {/* Only an image has a strength to set. */}
+      {a.background.kind === 'custom' && (
+        <label>
+          <span className="appearance-label">Background strength</span>
+          <input type="range" min={5} max={95} value={100 - a.dim} onChange={(e) => a.setDim(100 - Number(e.target.value))} aria-label="Background strength" />
+        </label>
+      )}
 
       <div className="appearance-label">Density</div>
       <div className="segmented" role="radiogroup" aria-label="Density">
@@ -65,7 +67,7 @@ export function AppearanceSettings({ a }: { a: Appearance }) {
       <p className="muted small">Compact trims the space around the sidebar and page. Automatic uses it on windows 900 px tall or less.</p>
 
       <label>
-        <span className="appearance-label">Colour theme</span>
+        <span className="appearance-label">Theme</span>
         <select value={a.theme} onChange={(e) => a.setTheme(e.target.value)}>
           {THEMES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
         </select>

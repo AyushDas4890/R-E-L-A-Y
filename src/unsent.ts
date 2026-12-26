@@ -1,9 +1,11 @@
 // What this person typed that has not reached the server yet: message drafts, and page edits made while the
 // connection was down. Kept in memory only, and forgotten on sign-out so the next person never sees it.
 import { applyKeeping, type PageBody } from '../server/pages.ts';
+import type { Mention } from './mentions.ts';
 import type { Block, BlockOp, ClientEvent, FileAttachment } from './types.ts';
 
-export interface Draft { text: string; files: FileAttachment[] }
+// `text` shows mentions as names; `mentions` says whose they are (src/mentions.ts).
+export interface Draft { text: string; files: FileAttachment[]; mentions?: Mention[] }
 
 const drafts = new Map<string, Draft>();
 const parked = new Map<string, BlockOp[]>();

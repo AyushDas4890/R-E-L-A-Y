@@ -40,7 +40,7 @@ export function ArchivedPipelines({ ctx, onBack, onRestored }: ArchivedPipelines
       <Heading level={2}>Archived pipelines</Heading>
       {restore.error && <Banner status="error" title={restore.error} />}
       {ctx.archived.length === 0 ? (
-        <EmptyState title="No archived pipelines." icon={<LineGlyph lit={-1} tone="dormant" />} />
+        <EmptyState title="No archived pipelines" description="Archive one from Edit this pipeline. It waits here, with its items, until you restore it." icon={<LineGlyph lit={-1} tone="dormant" />} />
       ) : (
         <List hasDividers>
           {ctx.archived.map((p) => {

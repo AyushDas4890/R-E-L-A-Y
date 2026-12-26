@@ -1,11 +1,12 @@
 // The sidebar's page tree: Favorites, each teamspace, pages shared with me, Private pages and the Trash.
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { useMemo, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import type { ClientEvent, PageNode, Teamspace } from '../../types.ts';
 import { DB_PRESETS } from '../../templates.ts';
 import { Icon } from '../Icon.tsx';
 import { Popover, usePopover } from '../ui/Popover.tsx';
 import { SPACES_SHOWN, pageLabel, spaceHue, visibleSpaceIds } from '../../sidebar.ts';
-import { confirmDialog } from '../../dialogs.ts';
+import { confirmDialog, toast } from '../../dialogs.ts';
+import { optionKeys } from '../db/Cell.tsx';
 
 const loadOpen = (): Record<string, boolean> => {
   try {
@@ -53,6 +54,11 @@ export const iconOf = (n: PageNode): ReactNode => {
       : <Icon n="file" size={15} />;
 };
 
+const canEdit = (n: PageNode): boolean => n.level === 'edit' || n.level === 'full';
+const copyLink = (id: string) => {
+  navigator.clipboard.writeText(`${location.origin}/?p=${id}`).then(() => toast('Link copied.'), () => toast('The browser blocked copying. Open the page and copy its address instead.', 'error'));
+};
+
 // The menu behind a "+": a page, a database, a whiteboard, or a ready-made one.
 function NewMenu({ anchor, onClose, onPick, withTemplates }: { anchor: HTMLElement | null; onClose: () => void; onPick: (o: NewPageOptions) => void; withTemplates: boolean }) {
   return (
@@ -61,8 +67,34 @@ function NewMenu({ anchor, onClose, onPick, withTemplates }: { anchor: HTMLEleme
       <button className="db-opt with-icon" onClick={() => { onClose(); onPick({ db: true }); }}><Icon n="database" /> Database</button>
       <button className="db-opt with-icon" onClick={() => { onClose(); onPick({ board: true }); }}><Icon n="shapes" /> Whiteboard</button>
       <p className="db-group-label">Ready-made databases</p>
-      {DB_PRESETS.map((p) => <button key={p.id} className="db-opt" onClick={() => { onClose(); onPick({ db: p.id }); }}>{p.icon} {p.name}</button>)}
-      {withTemplates && <><hr style={{ border: 0, borderTop: '1px solid var(--line)' }} /><button className="db-opt with-icon" onClick={() => { onClose(); onPick({ template: '*' }); }}><Icon n="layout" /> More templates…</button></>}
+      {DB_PRESETS.map((p) => <button key={p.id} className="db-opt" onClick={() => { onClose(); onPick({ db: p.id }); }}><span className="db-opt-name"><span aria-hidden>{p.icon}</span> {p.name}</span></button>)}
+      {withTemplates && <><hr className="pt-menu-line" /><button className="db-opt with-icon" onClick={() => { onClose(); onPick({ template: '*' }); }}><Icon n="layout" /> More templates…</button></>}
+    </Popover>
+  );
+}
+
+interface Moves { up?: () => void; down?: () => void; into?: { name: string; run: () => void }; out?: () => void }
+
+function RowMenu({ node: n, anchor, onClose, favorite, mine, moves, send, onRename }: { node: PageNode; anchor: HTMLElement | null; onClose: () => void; favorite: boolean; mine: boolean; moves: Moves; send: (ev: ClientEvent) => void; onRename: () => void }) {
+  const item = (label: string, run: () => void, danger = false) => <button className={`db-opt ${danger ? 'danger' : ''}`} onClick={() => { onClose(); run(); }}><span className="pt-menu-label">{label}</span></button>;
+  return (
+    <Popover anchor={anchor} onClose={onClose} width={220} label={`Options for ${pageLabel(n)}`}>
+      <div onKeyDown={optionKeys}>
+        {canEdit(n) && item('Rename', onRename)}
+        {item(favorite ? 'Remove from favorites' : 'Add to favorites', () => send({ t: 'pageFavorite', id: n.id, on: !favorite }))}
+        {item('Duplicate', () => send({ t: 'pageDuplicate', id: n.id }))}
+        {item('Copy link', () => copyLink(n.id))}
+        {n.level === 'full' && (moves.up || moves.down || moves.into || moves.out) && (
+          <>
+            <hr className="pt-menu-line" />
+            {moves.up && item('Move up', moves.up)}
+            {moves.down && item('Move down', moves.down)}
+            {moves.into && item(`Move into ${moves.into.name}`, moves.into.run)}
+            {moves.out && item('Move out of its parent', moves.out)}
+          </>
+        )}
+        {(canEdit(n) || mine) && <><hr className="pt-menu-line" />{item('Move to trash', () => send({ t: 'pageTrash', id: n.id }), true)}</>}
+      </div>
     </Popover>
   );
 }
@@ -73,7 +105,8 @@ export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOp
   const [openSpaces, setOpenSpaces] = useState<Record<string, boolean>>({});
   const [open, setOpen] = useState<Record<string, boolean>>(loadOpen);
   const [sections, setSections] = useState<Record<string, boolean>>({});
-  const [menu, setMenu] = useState<string | null>(null);
+  const menu = usePopover();
+  const [menuFor, setMenuFor] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [drag, setDrag] = useState<string | null>(null);
   const [drop, setDrop] = useState<Drop>(null);
@@ -113,6 +146,36 @@ export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOp
   // Pages in a teamspace I can't list (e.g. shared with me by name from a private one) still show up, under Shared.
   const orphans = live.filter((n) => n.teamspaceId !== null && !spaceIds.has(n.teamspaceId));
 
+  // The pages a page is listed with: same parent, same space. The top level of every space sits in one list.
+  const siblings = (n: PageNode) => (kids.get(n.parentId && byId.has(n.parentId) ? n.parentId : null) ?? []).filter((k) => !k.trashed && k.teamspaceId === n.teamspaceId);
+  const place = (id: string, beside: PageNode, after: string | null) => send({ t: 'pageMove', id, parentId: beside.parentId, teamspaceId: beside.teamspaceId ?? undefined, shared: beside.teamspaceId !== null, after });
+  // Moves without a mouse: a step up or down in the list, into the page above, or out next to the parent.
+  const moves = (n: PageNode) => {
+    const sibs = siblings(n);
+    const i = sibs.findIndex((k) => k.id === n.id);
+    const parent = n.parentId ? byId.get(n.parentId) : undefined;
+    const above = sibs[i - 1];
+    return {
+      up: i > 0 ? () => place(n.id, n, sibs[i - 2]?.id ?? null) : undefined,
+      down: i >= 0 && i < sibs.length - 1 ? () => place(n.id, n, sibs[i + 1].id) : undefined,
+      into: above && (above.level === 'edit' || above.level === 'full') ? { name: pageLabel(above), run: () => { if (!open[above.id]) toggle(above.id); send({ t: 'pageMove', id: n.id, parentId: above.id, after: (kids.get(above.id) ?? []).at(-1)?.id ?? null }); } } : undefined,
+      out: parent ? () => place(n.id, parent, parent.id) : undefined,
+    };
+  };
+  const rowKeys = (n: PageNode) => (e: KeyboardEvent<HTMLButtonElement>) => {
+    const full = n.level === 'full';
+    if (e.key === 'F2' && canEdit(n)) setRenaming(n.id);
+    else if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { if (full) moves(n)[e.key === 'ArrowUp' ? 'up' : 'down']?.(); }
+    else if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    else if (e.key === 'ArrowRight' && !open[n.id]) toggle(n.id);
+    else if (e.key === 'ArrowLeft' && open[n.id]) toggle(n.id);
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      const all = [...document.querySelectorAll<HTMLElement>('.side-scroll .pt-main')];
+      all[all.indexOf(e.currentTarget) + (e.key === 'ArrowDown' ? 1 : -1)]?.focus();
+    } else return;
+    e.preventDefault();
+  };
+
   const dropOn = (target: PageNode) => {
     if (!drag || drag === target.id) return;
     const d = drop?.id === target.id ? drop.where : 'inside';
@@ -120,10 +183,9 @@ export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOp
     if (!dragged) return;
     if (d === 'inside') send({ t: 'pageMove', id: drag, parentId: target.id, after: null });
     else {
-      const sibs = (kids.get(target.parentId && byId.has(target.parentId) ? target.parentId : null) ?? []).filter((n) => n.id !== drag);
+      const sibs = siblings(target).filter((n) => n.id !== drag);
       const i = sibs.findIndex((n) => n.id === target.id);
-      const after = d === 'after' ? target.id : i > 0 ? sibs[i - 1].id : null;
-      send({ t: 'pageMove', id: drag, parentId: target.parentId, teamspaceId: target.teamspaceId ?? undefined, shared: target.teamspaceId !== null, after });
+      place(drag, target, d === 'after' ? target.id : i > 0 ? sibs[i - 1].id : null);
     }
     setDrag(null);
     setDrop(null);
@@ -156,41 +218,30 @@ export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOp
           <button
             type="button"
             className={`pt-arrow ${isOpen ? 'open' : ''} ${hasChildren ? '' : 'none'}`}
-            aria-label={isOpen ? 'Collapse' : 'Expand'}
+            aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${pageLabel(n)}`}
             aria-expanded={isOpen}
             onClick={(e) => { e.stopPropagation(); toggle(n.id); }}
           >
             <Icon n="chevronRight" size={11} />
           </button>
           {renaming === n.id ? (
-            <div className="pt-main" style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 }} onClick={(e) => e.stopPropagation()}>
+            <div className="pt-main" onClick={(e) => e.stopPropagation()}>
               <span className="hash pt-icon" aria-hidden>{iconOf(n)}</span>
               <input
                 autoFocus
                 className="pt-rename-input"
                 defaultValue={n.title || ''}
                 placeholder="Untitled"
-                style={{
-                  background: 'rgba(255,255,255,0.12)',
-                  border: '1px solid #7c3aed',
-                  borderRadius: 6,
-                  color: 'inherit',
-                  fontSize: 13,
-                  padding: '2px 8px',
-                  width: '100%',
-                  outline: 'none',
-                }}
+                aria-label="Page name"
                 onBlur={(e) => {
                   const val = e.target.value.trim();
-                  send({ t: 'pageUpdate', id: n.id, patch: { title: val } });
+                  if (val !== n.title) send({ t: 'pageUpdate', id: n.id, patch: { title: val } });
                   setRenaming(null);
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                    const val = e.currentTarget.value.trim();
-                    send({ t: 'pageUpdate', id: n.id, patch: { title: val } });
-                    setRenaming(null);
+                    e.currentTarget.blur();
                   } else if (e.key === 'Escape') {
                     setRenaming(null);
                   }
@@ -198,36 +249,26 @@ export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOp
               />
             </div>
           ) : (
-            <button type="button" className="pt-main" onClick={() => onOpen(n.id)} onDoubleClick={(e) => { e.stopPropagation(); setRenaming(n.id); }} title={`${pageLabel(n)} (double-click to rename)`}>
+            <button type="button" className="pt-main" onClick={() => onOpen(n.id)} onDoubleClick={(e) => { e.stopPropagation(); if (canEdit(n)) setRenaming(n.id); }} onKeyDown={rowKeys(n)} title={pageLabel(n)} aria-current={current === n.id ? 'page' : undefined}>
               <span className="hash pt-icon" aria-hidden>{iconOf(n)}</span>
               <span className="label">{pageLabel(n)}</span>
               {n.published && <span className="pt-pub" title="Published to the web" aria-label="Published"><Icon n="globe" size={14} /></span>}
             </button>
           )}
           <span className="pt-tools">
-            <button type="button" className="icon-btn" aria-label="Page options" onClick={() => setMenu(menu === n.id ? null : n.id)}><Icon n="more" size={14} /></button>
-            {(n.level === 'edit' || n.level === 'full') && (
+            <button type="button" className="icon-btn" aria-label={`Options for ${pageLabel(n)}`} title="Page options" aria-haspopup="menu" aria-expanded={menu.isOpen && menuFor === n.id} onClick={(e) => { setMenuFor(n.id); menu.toggle(e); }}><Icon n="more" size={14} /></button>
+            {canEdit(n) && (
               <button
                 type="button"
                 className="icon-btn"
-                aria-label="Add a page inside"
+                aria-label={`New page in ${pageLabel(n)}`}
+                title="New page inside"
                 onClick={(e) => { if (!isOpen) toggle(n.id); setPlusFor({ parentId: n.id, space: null }); plus.toggle(e); }}
               >
                 <Icon n="plus" size={13} />
               </button>
             )}
           </span>
-          {menu === n.id && (
-            <div className="menu pt-menu" role="menu" onMouseLeave={() => setMenu(null)}>
-              <button role="menuitem" onClick={() => { setRenaming(n.id); setMenu(null); }}><Icon n="pencil" size={13} /> Rename</button>
-              <button role="menuitem" onClick={() => { send({ t: 'pageFavorite', id: n.id, on: !favorites.includes(n.id) }); setMenu(null); }}>{favorites.includes(n.id) ? 'Remove from favorites' : 'Add to favorites'}</button>
-              <button role="menuitem" onClick={() => { send({ t: 'pageDuplicate', id: n.id }); setMenu(null); }}>Duplicate</button>
-              <button role="menuitem" onClick={() => { void navigator.clipboard?.writeText(`${location.origin}/?p=${n.id}`); setMenu(null); }}>Copy link</button>
-              {(n.level === 'edit' || n.level === 'full' || n.createdBy === me) && (
-                <button role="menuitem" className="danger" onClick={() => { send({ t: 'pageTrash', id: n.id }); setMenu(null); }}><Icon n="trash" size={13} /> Move to trash</button>
-              )}
-            </div>
-          )}
         </div>
         {isOpen && sub.map((k) => row(k, depth + 1, next))}
         {isOpen && sub.length === 0 && <p className="side-hint muted" style={{ paddingLeft: `${indent + 36}px` }}>No pages inside</p>}
@@ -259,8 +300,8 @@ export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOp
             <button
               type="button"
               className="icon-btn section-add-btn"
-              title="New page"
-              aria-label="New page"
+              title={`New page in ${label}`}
+              aria-label={`New page in ${label}`}
               onClick={(e) => add(e.currentTarget)}
             >
               <Icon n="plus" size={12} />
@@ -304,16 +345,16 @@ export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOp
                     <button type="button" className="sb-space-main" aria-expanded={isOpen} onClick={() => setOpenSpaces((o) => ({ ...o, [sp.id]: !isOpen }))}>
                       <span className={`sb-chev ${isOpen ? 'open' : ''}`} aria-hidden><Icon n="chevronRight" size={11} /></span>
                       <SpaceIcon space={sp} />
-                      <span className="label">{sp.name}</span>
+                      <span className="label" title={sp.name}>{sp.name}</span>
                     </button>
                     <span className="pt-tools">
-                      <button type="button" className="icon-btn" aria-label={`New page in ${sp.name}`} title="New page" onClick={(e) => { setOpenSpaces((o) => ({ ...o, [sp.id]: true })); openPlus(null, sp.id)(e.currentTarget); }}><Icon n="plus" size={13} /></button>
+                      <button type="button" className="icon-btn" aria-label={`New page in ${sp.name}`} title={`New page in ${sp.name}`} onClick={(e) => { setOpenSpaces((o) => ({ ...o, [sp.id]: true })); openPlus(null, sp.id)(e.currentTarget); }}><Icon n="plus" size={13} /></button>
                     </span>
                   </div>
                   {isOpen && (
                     <div className="sb-space-tree" role="group" aria-label={sp.name}>
                       {pages.map((n) => row(n, 1, new Set()))}
-                      {pages.length === 0 && <p className="side-hint muted">No docs yet</p>}
+                      {pages.length === 0 && <p className="side-hint muted">No pages yet</p>}
                       {extraSpaceRows?.(sp.id)}
                     </div>
                   )}
@@ -331,9 +372,8 @@ export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOp
               </button>
             )}
             <button type="button" className="side-item sb-structure" onClick={onManageSpaces}>
-              <span className="hash" aria-hidden><Icon n="sitemap" size={15} /></span>
+              <span className="hash" aria-hidden><Icon n="sitemap" size={16} /></span>
               <span className="label">Space structure</span>
-              <span className="sb-structure-go" aria-hidden><Icon n="chevronRight" size={12} /></span>
             </button>
           </>
         );
@@ -343,8 +383,8 @@ export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOp
         <>
           {head('pfav', 'Favorites')}
           {!sections.pfav && favs.map((n) => (
-            <button key={n.id} className={`side-item ${current === n.id ? 'active' : ''}`} onClick={() => onOpen(n.id)}>
-              <span className="hash pt-icon" aria-hidden>{iconOf(n)}</span><span className="label">{n.title || 'Untitled'}</span>
+            <button key={n.id} className={`side-item ${current === n.id ? 'active' : ''}`} title={pageLabel(n)} onClick={() => onOpen(n.id)}>
+              <span className="hash pt-icon" aria-hidden>{iconOf(n)}</span><span className="label">{pageLabel(n)}</span>
             </button>
           ))}
         </>
@@ -357,27 +397,25 @@ export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOp
       )}
       {head('ppriv', 'Private', undefined, openPlus(null, null), () => drag && send({ t: 'pageMove', id: drag, parentId: null, shared: false, after: null }))}
       {!sections.ppriv && mine.map((n) => row(n, 1, new Set()))}
-      {!sections.ppriv && mine.length === 0 && <p className="side-hint muted" style={{ paddingLeft: '24px' }}>Only you can see pages here.</p>}
+      {!sections.ppriv && mine.length === 0 && <p className="side-hint muted">Only you can see pages here.</p>}
       <div className="side-nav-actions">
-        <button type="button" className="side-action-row" onClick={onManageSpaces}>
-          <span className="side-action-icon"><Icon n="plus" size={14} /></span>
-          <span className="side-action-label">Teamspaces</span>
+        <button type="button" className="side-item" onClick={onManageSpaces}>
+          <span className="hash" aria-hidden><Icon n="plus" size={16} /></span><span className="label">New space</span>
         </button>
-        <button type="button" className="side-action-row" onClick={onLibrary}>
-          <span className="side-action-icon"><Icon n="template" size={14} /></span>
-          <span className="side-action-label">Templates</span>
+        <button type="button" className="side-item" onClick={onLibrary}>
+          <span className="hash" aria-hidden><Icon n="template" size={16} /></span><span className="label">Templates</span>
         </button>
       </div>
       {trashed.length > 0 && (
         <>
           {head('ptrash', `Trash (${trashed.length})`)}
           {!sections.ptrash && trashed.map((n) => (
-            <div key={n.id} className="side-item pt-row" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <button className="pt-main" onClick={() => onOpen(n.id)} title={n.title || 'Untitled'}>
+            <div key={n.id} className="side-item pt-row trashed">
+              <button className="pt-main" onClick={() => onOpen(n.id)} title={pageLabel(n)}>
                 <span className="hash pt-icon" aria-hidden><Icon n="trash" size={14} /></span>
-                <span className="label" style={{ opacity: 0.7 }}>{n.title || 'Untitled'}</span>
+                <span className="label">{pageLabel(n)}</span>
               </button>
-              <span className="pt-tools" style={{ display: 'flex', gap: 4 }}>
+              <span className="pt-tools">
                 <button
                   className="icon-btn"
                   title="Restore page"
@@ -407,6 +445,7 @@ export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOp
           ))}
         </>
       )}
+      {menu.isOpen && menuFor && byId.has(menuFor) && <RowMenu node={byId.get(menuFor)!} anchor={menu.anchor} onClose={menu.close} favorite={favorites.includes(menuFor)} mine={byId.get(menuFor)!.createdBy === me} moves={moves(byId.get(menuFor)!)} send={send} onRename={() => setRenaming(menuFor)} />}
       {plus.isOpen && plusFor && (
         <NewMenu
           anchor={plus.anchor}

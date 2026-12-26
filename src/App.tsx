@@ -22,6 +22,7 @@ import {
   SchedulePicker,
   SearchPalette,
   ShortcutsModal,
+  trapTab,
   WorkflowsView,
 } from './components/Modals.tsx';
 import { CanvasPanel, DetailsPanel, ThreadPanel } from './components/Panels.tsx';
@@ -40,29 +41,30 @@ import { keepWorkspaceLink } from './session.ts';
 import { INTERNAL } from './dnd.ts';
 import './dnd.css';
 import { dndPresets, useChannelLevels, useDnd, useMessageAlerts, usePrefsMigration, type ChannelLevel } from './notify.ts';
-import { clampSide, SIDE_DEFAULT, useAppearance } from './appearance.ts';
+import { clampSide, SIDE_DEFAULT, SIDE_MAX, SIDE_MIN, useAppearance } from './appearance.ts';
 import { Backdrop } from './components/Appearance.tsx';
-import { Icon } from './components/Icon.tsx';
+import { Icon, type IconName } from './components/Icon.tsx';
 import { PageTree, type NewPageOptions } from './components/pages/PageTree.tsx';
 import { CalendarApp } from './components/pages/CalendarApp.tsx';
 import { HomeView } from './components/pages/HomeView.tsx';
 import { InboxView } from './components/pages/InboxView.tsx';
 import { LibraryView } from './components/pages/LibraryView.tsx';
 import { TeamspaceModal } from './components/pages/TeamspaceModal.tsx';
-import { pushRecent } from './recent.ts';
+import { pushRecent, recordRecent } from './recent.ts';
 import { nextChannel } from './shortcuts.ts';
 import { PageView } from './components/pages/PageView.tsx';
 import { confirmDialog, promptDialog, toast } from './dialogs.ts';
 import { personAction } from './connect.ts';
 import type { Permission } from './roles.ts';
-import { CompanyNav, RailSpaces, SidebarBrand, SidebarSearch, SidebarUser, WorkspaceSwitcher } from './components/Sidebar.tsx';
-import { companyRows, personLabel, type CompanyRow } from './sidebar.ts';
+import { CompanyNav, RailSpaces, SidebarBrand, SidebarSearch, SidebarUser, SideResize, SideScroll, WorkspaceSwitcher } from './components/Sidebar.tsx';
+import { companyRows, pageLabel, personLabel, PLACE_NAME, type CompanyRow } from './sidebar.ts';
+import type { Snapshot } from './types.ts';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 
 type Modal = null | 'spaces' | 'search' | 'new' | 'profile' | 'plan' | 'scheduled' | 'admin' | 'invite' | 'shortcuts' | { schedule: string; done: () => void };
 type Panel = null | { kind: 'thread'; id: string } | { kind: 'canvas' } | { kind: 'list' } | { kind: 'details' };
 type View = 'channel' | 'activity' | 'dms' | 'saved' | 'directory' | 'huddles' | 'page' | 'home' | 'calendar' | 'library' | 'workflows' | 'pipelines' | 'decisions' | 'tasks';
-type Menu = null | 'workspace' | 'switcher' | 'dnd' | 'bell' | 'addTab' | 'addChannel';
+type Menu = null | 'workspace' | 'switcher' | 'dnd' | 'bell' | 'channel' | 'addChannel';
 interface Place { view: View; channel: string; page?: string }
 
 const untilLabel = (ts: number) => new Date(ts).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
@@ -74,7 +76,16 @@ try { keepWorkspaceLink({ href: window.location.href, storage: sessionStorage, r
 // Back would drop the visitor mid-page, on a section they didn't ask for.
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 const LEVEL_LABEL: Record<ChannelLevel, string> = { all: 'All new posts', mentions: 'Just mentions', mute: 'Mute' };
-const VIEW_LABEL: Record<Exclude<View, 'channel' | 'page'>, string> = { activity: 'Inbox', dms: 'Direct messages', saved: 'Later', directory: 'People', huddles: 'Huddles', home: 'Home', calendar: 'Calendar', library: 'Templates', workflows: 'Workflows', pipelines: 'Pipelines', decisions: 'Decisions', tasks: 'My tasks' };
+// The open place's name, for the crumbs and the browser tab.
+function placeName(snap: Snapshot, { view, channel, page }: Place): string {
+  if (view === 'channel') {
+    const c = snap.channels[channel] ?? snap.channels.general;
+    return c ? `${c.kind === 'dm' ? '' : '# '}${channelLabel(c, snap.users, snap.me)}` : '';
+  }
+  if (view !== 'page') return PLACE_NAME[view];
+  const node = snap.pages.find((x) => x.id === page);
+  return node ? pageLabel(node) : 'Page';
+}
 const remember = (key: string, value: string) => {
   try { localStorage.setItem(key, value); } catch { /* storage blocked: the setting just won't persist */ }
 };
@@ -144,7 +155,11 @@ export default function App() {
   // A pipeline item to open when the Pipelines view next shows (the calendar's due dates link there).
   const [pipelineItem, setPipelineItem] = useState<string | null>(null);
   const [decisionShown, setDecisionShown] = useState<string | null>(null);
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  // Which sidebar sections are folded ("more" is the Company section's rarer rows, folded until opened).
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
+    try { return (JSON.parse(recall('relay.sideClosed') ?? '{}') ?? {}) as Record<string, boolean>; } catch { return {}; }
+  });
+  useEffect(() => remember('relay.sideClosed', JSON.stringify(collapsed)), [collapsed]);
   // Dragging a channel in the sidebar: which one, and which header or channel it is hovering over.
   const [dragCh, setDragCh] = useState<string | null>(null);
   const [dropKey, setDropKey] = useState<string | null>(null);
@@ -156,6 +171,35 @@ export default function App() {
   const levels = useChannelLevels(snap, send);
   usePrefsMigration(snap, send);
 
+  // The phone's sidebar sheet takes one step of browser history, so the phone's Back button closes it.
+  const openNav = () => {
+    if (navOpen) return;
+    window.history.pushState({ relayNav: true }, '');
+    setNavOpen(true);
+  };
+  const closeNav = () => {
+    if (!navOpen) return;
+    setNavOpen(false);
+    if ((window.history.state as { relayNav?: boolean } | null)?.relayNav) window.history.back();
+  };
+  useEffect(() => {
+    const onPop = () => setNavOpen(false);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+  // Focus goes into the sheet with it, and back to the button that opened it.
+  const sideRef = useRef<HTMLElement>(null);
+  const navOpener = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (navOpen) {
+      navOpener.current = document.activeElement as HTMLElement | null;
+      sideRef.current?.querySelector<HTMLElement>('.sb-toggle')?.focus();
+    } else if (navOpener.current) {
+      if (document.activeElement === document.body || sideRef.current?.contains(document.activeElement)) navOpener.current.focus();
+      navOpener.current = null;
+    }
+  }, [navOpen]);
+
   const go = (to: Partial<Place>) => {
     setHistory(({ stack, at }) => {
       const next = { ...stack[at], ...to };
@@ -163,8 +207,10 @@ export default function App() {
       const kept = stack.slice(0, at + 1).concat(next).slice(-50);
       return { stack: kept, at: kept.length - 1 };
     });
-    setNavOpen(false);
+    closeNav();
     setMenu(null);
+    // A phone's side panel covers the whole page, so it would hide the place just opened.
+    if (phone) setPanel(null);
   };
   const alerts = useMessageAlerts(snap, active, dnd.active, (channelId, threadId) => {
     go({ view: 'channel', channel: channelId });
@@ -253,10 +299,11 @@ export default function App() {
     if (snap && view === 'channel' && snap.channels[active]) markRead(active);
   }, [active, view, snap?.messages.length, snap?.workspace.id]);
 
+  const title = snap ? placeName(snap, place) : '';
   const totalUnread = Object.entries(unread).reduce((n, [cid, u]) => n + (levels.levelOf(cid) === 'mute' ? 0 : u.mentions || 0), 0);
   useEffect(() => {
-    document.title = totalUnread ? `(${totalUnread}) Relay` : snap ? `${snap.workspace.name} · Relay` : 'Relay';
-  }, [totalUnread, snap?.workspace.name]);
+    document.title = snap ? `${totalUnread ? `(${totalUnread}) ` : ''}${title} · ${snap.workspace.name} · Relay` : 'Relay';
+  }, [totalUnread, title, snap?.workspace.name]);
 
   const channelMessages = useMemo(
     () => (snap ? snap.messages.filter((m) => m.channelId === active && !m.threadId) : []),
@@ -320,7 +367,7 @@ export default function App() {
     if (!connected && !home.name && !workspaces.mine.length) return <Boot status="Connecting to Relay server…" hint="The server sleeps when idle and can take up to a minute to wake. This page keeps retrying on its own." />;
     return (
       <>
-        {error && <div className="banner error" onClick={clearError}>{error} (click to dismiss)</div>}
+        {error && <div className="banner error" role="alert"><span>{error}</span><button className="icon-btn" aria-label="Dismiss" onClick={clearError}><Icon n="close" size={14} /></button></div>}
         <HomeScreen name={home.name} items={home.items} mine={workspaces.mine} lastWorkspace={lastWorkspace} send={send} onEnter={switchWorkspace} onSignOut={leave} connections={connections} found={found} onJoin={setInvite} />
       </>
     );
@@ -348,6 +395,7 @@ export default function App() {
   const level = ch ? levels.levelOf(ch.id) : 'mentions';
 
   const openChannel = (id: string) => {
+    recordRecent(`ch:${id}`);
     go({ view: 'channel', channel: id });
     setPanel(null);
   };
@@ -387,8 +435,12 @@ export default function App() {
     onDragLeave: (e: DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dropKey === key) setDropKey(null); },
     onDrop: (e: DragEvent) => { if (!dragCh) return; e.preventDefault(); e.stopPropagation(); moveChannel(dragCh, target); setDragCh(null); setDropKey(null); },
   });
+  // Favorites start folded while there are none, so an empty section costs one line.
+  const closed = (key: string) => collapsed[key] ?? (key === 'starred' && starred.length === 0);
+  // A folded section still shows what needs you: unread channels, and the open one.
+  const inSection = (key: string, list: typeof channels) => (closed(key) ? list.filter((c) => (unread[c.id] && levels.levelOf(c.id) !== 'mute') || (view === 'channel' && c.id === ch?.id)) : list);
   const section = (key: string, label: string, actions?: ReactNode) => {
-    const isClosed = !!collapsed[key];
+    const isClosed = closed(key);
     return (
       <div
         className={`side-section ${dragCh && dropKey === `head:${key}` ? 'dnd-over' : ''}`}
@@ -398,7 +450,7 @@ export default function App() {
           type="button"
           className={`side-toggle ${isClosed ? 'closed' : ''}`}
           aria-expanded={!isClosed}
-          onClick={() => setCollapsed((c) => ({ ...c, [key]: !c[key] }))}
+          onClick={() => setCollapsed((c) => ({ ...c, [key]: !isClosed }))}
         >
           <span className="side-chevron"><Icon n="chevronDown" size={11} /></span>
           <span className="side-section-label">{label}</span>
@@ -456,7 +508,7 @@ export default function App() {
 
   // Runs a command picked in the palette (ids from src/commands.ts). The palette has closed itself first.
   const runCommand = (id: string) => {
-    const views: Record<string, View> = { 'go-home': 'channel', 'go-dms': 'dms', 'go-activity': 'activity', 'go-saved': 'saved', 'go-people': 'directory', 'go-calendar': 'calendar', 'go-pages': 'home', 'new-dm': 'dms' };
+    const views: Record<string, View> = { 'go-home': 'channel', 'go-dms': 'dms', 'go-activity': 'activity', 'go-saved': 'saved', 'go-people': 'directory', 'go-calendar': 'calendar', 'go-pages': 'home', 'go-tasks': 'tasks', 'go-huddles': 'huddles', 'go-workflows': 'workflows', 'go-pipelines': 'pipelines', 'go-decisions': 'decisions', 'go-library': 'library', 'new-dm': 'dms' };
     if (views[id]) return showView(views[id]);
     switch (id) {
       case 'new-channel': return setModal('new');
@@ -494,7 +546,8 @@ export default function App() {
         <span className="label">{label}</span>
         {snap.huddles.some((h) => h.channelId === c.id) && <span title="Huddle live"><Icon n="headphones" size={14} /></span>}
         {muted && <span className="side-muted" title="Muted"><Icon n="bellOff" size={14} /></span>}
-        {u && u.mentions > 0 ? <span className="count">{u.mentions}</span> : u ? <span className="pip" /> : null}
+        {/* A number is something for you (a mention, or any direct message); a dot is just new. */}
+        {u && (u.mentions > 0 || c.kind === 'dm') ? <span className="count" aria-label={`${u.mentions || u.count} unread`}>{u.mentions || u.count}</span> : u ? <span className="pip" role="img" aria-label="Unread" /> : null}
       </button>
     );
   };
@@ -524,6 +577,7 @@ export default function App() {
     if (mod && e.shiftKey && !dialogOpen && e.key.toLowerCase() === 'a') { e.preventDefault(); return showView('activity'); }
     // Esc from a field inside the right panel (the thread reply composer, say) closes the panel too.
     const fieldOutsidePanel = typingInField && !target?.closest('.panel');
+    if (e.key === 'Escape' && navOpen && !dialogOpen && !menu && !e.defaultPrevented) return closeNav();
     if (e.key === 'Escape' && panel && !modal && !menu && !fieldOutsidePanel && !e.defaultPrevented) return setPanel(null);
     if (e.key === '?' && !mod && !e.altKey && !typingInField && !modal) { e.preventDefault(); setModal('shortcuts'); }
   };
@@ -584,9 +638,27 @@ export default function App() {
   const openSidebar = <button className="icon-btn side-toggle-top apple-only" aria-label="Open sidebar" title="Open sidebar (Ctrl+\)" onClick={() => setSideCollapsed(false)}><Icon n="panelLeft" /></button>;
   const historyNav = (
     <div className="history-nav">
-      <button className="icon-btn" aria-label="Back" disabled={history.at === 0} onClick={() => setHistory((h) => ({ ...h, at: Math.max(0, h.at - 1) }))}>←</button>
-      <button className="icon-btn" aria-label="Forward" disabled={history.at >= history.stack.length - 1} onClick={() => setHistory((h) => ({ ...h, at: Math.min(h.stack.length - 1, h.at + 1) }))}>→</button>
+      <button className="icon-btn" aria-label="Back" disabled={history.at === 0} onClick={() => setHistory((h) => ({ ...h, at: Math.max(0, h.at - 1) }))}><Icon n="back" /></button>
+      <button className="icon-btn" aria-label="Forward" disabled={history.at >= history.stack.length - 1} onClick={() => setHistory((h) => ({ ...h, at: Math.min(h.stack.length - 1, h.at + 1) }))}><Icon n="chevronRight" /></button>
     </div>
+  );
+  const levelItems = ch && (
+    <>
+      <p className="menu-title">Notify me about…</p>
+      {(['all', 'mentions', 'mute'] as ChannelLevel[]).map((l) => (
+        <button key={l} role="menuitemradio" aria-checked={level === l} className={level === l ? 'checked' : ''} onClick={() => { levels.setLevel(ch.id, l); setMenu(null); }}>{level === l && <Icon n="check" size={14} />} {LEVEL_LABEL[l]}</button>
+      ))}
+    </>
+  );
+  const dndItems = (
+    <>
+      <p className="menu-title">{dnd.active ? `Paused until ${untilLabel(dnd.until)}` : 'Pause notifications for…'}</p>
+      {dndPresets().map((p) => (
+        <button key={p.label} role="menuitem" onClick={() => { dnd.setUntil(p.until); setMenu(null); }}>{p.label}</button>
+      ))}
+      {dnd.active && <button role="menuitem" className="danger" onClick={() => { dnd.setUntil(0); setMenu(null); }}>Resume notifications</button>}
+      {alerts.permission === 'denied' && <p className="menu-note">Alerts are blocked in this browser. Allow them in site settings to get notified.</p>}
+    </>
   );
   // A moon, not a bell: the channel head's bell is the channel's own notification level.
   const dndControl = (
@@ -600,16 +672,7 @@ export default function App() {
       >
         <Icon n="moon" />
       </button>
-      {menu === 'dnd' && (
-        <div className="menu" role="menu">
-          <p className="menu-title">{dnd.active ? `Paused until ${untilLabel(dnd.until)}` : 'Pause notifications for…'}</p>
-          {dndPresets().map((p) => (
-            <button key={p.label} role="menuitem" onClick={() => { dnd.setUntil(p.until); setMenu(null); }}>{p.label}</button>
-          ))}
-          {dnd.active && <button role="menuitem" className="danger" onClick={() => { dnd.setUntil(0); setMenu(null); }}>Resume notifications</button>}
-          {alerts.permission === 'denied' && <p className="menu-note">Alerts are blocked in this browser. Allow them in site settings to get notified.</p>}
-        </div>
-      )}
+      {menu === 'dnd' && <div className="menu" role="menu">{dndItems}</div>}
     </div>
   );
   const channelShown = !!ch && (view === 'channel' || (view === 'page' && !place.page));
@@ -623,12 +686,12 @@ export default function App() {
         onClick={() => menu && setMenu(null)}
       >
         <header className="topbar">
-          <button className="icon-btn nav-toggle" aria-label="Show channels" onClick={() => setNavOpen(!navOpen)}><Icon n="menu" /></button>
+          <button className="icon-btn nav-toggle" aria-label={navOpen ? 'Close menu' : 'Open menu'} aria-expanded={navOpen} onClick={navOpen ? closeNav : openNav}><Icon n="menu" /></button>
           {openSidebar}
           {historyNav}
           <nav className="crumbs apple-only" aria-label="Where you are">
             <span>{snap.workspace.name}</span><i aria-hidden>/</i>
-            <span>{view === 'page' ? (() => { const pn = snap.pages.find((x) => x.id === place.page); return pn ? `${pn.icon || (pn.kind === 'board' ? '🎨' : '📄')} ${pn.title || 'Untitled'}` : 'Page'; })() : view === 'channel' ? (ch ? `${ch.kind === 'dm' ? '' : '# '}${channelLabel(ch, snap.users, snap.me)}` : '') : VIEW_LABEL[view]}</span>
+            <span aria-current="page">{view === 'page' && (() => { const pn = snap.pages.find((x) => x.id === place.page); return pn ? `${pn.icon || (pn.kind === 'board' ? '🎨' : '📄')} ` : ''; })()}{title}</span>
           </nav>
           <button className="omnibar" onClick={() => setModal('search')}>
             <span aria-hidden>⌕</span>
@@ -641,8 +704,8 @@ export default function App() {
         </header>
 
       <div className="app">
-        <aside className={`sidebar sb ${rail ? 'sb-rail' : ''}`} onClick={(e) => e.stopPropagation()} aria-label="Sidebar">
-          <SidebarBrand rail={rail} phone={phone} onToggle={() => (phone ? setNavOpen(false) : setSideCollapsed((c) => !c))} />
+        <aside ref={sideRef} className={`sidebar sb ${rail ? 'sb-rail' : ''}`} inert={phone && !navOpen} onKeyDown={phone ? trapTab : undefined} onClick={(e) => { e.stopPropagation(); if (menu && !(e.target as HTMLElement).closest('.menu-anchor')) setMenu(null); }} aria-label="Sidebar">
+          <SidebarBrand rail={rail} phone={phone} onToggle={() => (phone ? closeNav() : setSideCollapsed((c) => !c))} />
           <WorkspaceSwitcher
             snap={snap}
             mine={workspaces.mine}
@@ -655,26 +718,26 @@ export default function App() {
             moreItems={workspaceMenu}
           />
           <SidebarSearch rail={rail} onOpen={() => setModal('search')} />
-          <div className="side-scroll">
-            <CompanyNav rows={company} active={activeRow} rail={rail} onPick={pickRow} />
+          <SideScroll rail={rail} openRow={`${view} ${view === 'page' ? place.page : active}`}>
+            <CompanyNav rows={company} active={activeRow} rail={rail} more={collapsed.more === false} onMore={() => setCollapsed((c) => ({ ...c, more: c.more === false }))} onPick={pickRow} />
             {rail ? (
               <RailSpaces spaces={snap.teamspaces} onNew={() => setModal('spaces')} onPick={() => setSideCollapsed(false)} />
             ) : (
             <PageTree nodes={snap.pages} favorites={snap.pageFavorites} teamspaces={snap.teamspaces} me={snap.me} current={view === 'page' ? place.page ?? null : null} send={send} onOpen={openPage} onCreate={createPage} onLibrary={() => showView('library')} onManageSpaces={() => setModal('spaces')} between={<>
 
             {section('starred', 'Favorites')}
-            {!collapsed.starred && starred.map((c) => sidebarItem(c, 'starred'))}
-            {!collapsed.starred && starred.length === 0 && <p className="muted small side-hint">Star a channel from its header, or drag one here, to pin it.</p>}
+            {inSection('starred', starred).map((c) => sidebarItem(c, 'starred'))}
+            {!closed('starred') && starred.length === 0 && <p className="muted small side-hint">Star a channel, or drag one here.</p>}
 
             {snap.sections.map((sec) => (
               <div key={sec.id}>
-                {section(sec.id, sec.name, <button title="Remove section (channels move back to Channels)" onClick={() => removeSection(sec.id)}>×</button>)}
-                {!collapsed[sec.id] && sec.channelIds.map((id) => snap.channels[id]).filter((c) => c && c.members.includes(snap.me) && !starredIds.has(c.id)).map((c) => sidebarItem(c, sec.id))}
-                {!collapsed[sec.id] && sec.channelIds.length === 0 && <p className="muted small side-hint">Drag channels onto this section's name, or move them from a channel's details.</p>}
+                {section(sec.id, sec.name, <button className="icon-btn section-add-btn" title="Remove section (its channels move back to Channels)" aria-label={`Remove section ${sec.name}`} onClick={() => removeSection(sec.id)}><Icon n="close" size={12} /></button>)}
+                {inSection(sec.id, sec.channelIds.map((id) => snap.channels[id]).filter((c) => c && c.members.includes(snap.me) && !starredIds.has(c.id))).map((c) => sidebarItem(c, sec.id))}
+                {!closed(sec.id) && sec.channelIds.length === 0 && <p className="muted small side-hint">Drag channels onto this name.</p>}
               </div>
             ))}
-            {section('channels', 'Channels', may('manageChannels') ? <button title="New channel" aria-label="New channel" onClick={() => setModal('new')}>+</button> : undefined)}
-            {!collapsed.channels && joined.filter((c) => !sectioned.has(c.id) && !starredIds.has(c.id)).map((c) => sidebarItem(c, 'channels'))}
+            {section('channels', 'Channels', may('manageChannels') ? <button className="icon-btn section-add-btn" title="New channel" aria-label="New channel" onClick={() => setModal('new')}><Icon n="plus" size={12} /></button> : undefined)}
+            {inSection('channels', joined.filter((c) => !sectioned.has(c.id) && !starredIds.has(c.id))).map((c) => sidebarItem(c, 'channels'))}
             {!collapsed.channels && (
               <div className="menu-anchor">
                 <button className="side-item add" onClick={() => toggleMenu('addChannel')}><span className="hash"><Icon n="plus" size={13} /></span><span className="label">Add channels</span></button>
@@ -689,7 +752,7 @@ export default function App() {
             {!collapsed.channels && showBrowse && browse.map((c) => sidebarItem(c))}
 
             {section('dms', 'Direct messages')}
-            {!collapsed.dms && dms.filter((c) => !starredIds.has(c.id)).map((c) => sidebarItem(c, 'dms'))}
+            {inSection('dms', dms.filter((c) => !starredIds.has(c.id))).map((c) => sidebarItem(c, 'dms'))}
             {!collapsed.dms && people.filter((u) => !dms.some((d) => d.members.includes(u.id))).slice(0, 8).map((u) => (
               <button key={u.id} className="side-item" onClick={() => dmWith(u.id)}>
                 <span className="hash"><Avatar user={u} size={18} online={snap.online.includes(u.id)} /></span>
@@ -706,7 +769,7 @@ export default function App() {
             )}
             </>} />
             )}
-          </div>
+          </SideScroll>
           <SidebarUser me={me} customRole={snap.roles.find((r) => !r.builtIn && r.id === me?.customRole)?.name} connected={connected} dndActive={dnd.active} rail={rail} onOpen={() => setModal('profile')} controls={<>
               <button
                 className={`discord-ctrl-btn ${micMuted ? 'muted' : ''}`}
@@ -727,18 +790,18 @@ export default function App() {
                 <Icon n={deafened ? 'volumeX' : 'headphones'} size={18} />
               </button>
           </>} />
-          <div className={`side-resize apple-only ${resizing ? 'drag' : ''}`} role="separator" aria-orientation="vertical" aria-label="Resize sidebar" onPointerDown={startResize} onDoubleClick={() => setSideW(SIDE_DEFAULT)} />
+          <SideResize width={sideW} min={SIDE_MIN} max={SIDE_MAX} dragging={resizing} onStart={startResize} onWidth={(w) => setSideW(clampSide(w))} onReset={() => setSideW(SIDE_DEFAULT)} />
         </aside>
-        <button className="nav-scrim" aria-label="Close channels" tabIndex={-1} onClick={() => setNavOpen(false)} />
+        <button className="nav-scrim" aria-label="Close menu" tabIndex={-1} onClick={closeNav} />
 
-        <main className="main">
+        <main className="main" inert={phone && navOpen}>
           <Backdrop bg={appearance.background} dim={appearance.dim} />
-          {!connected && <div className="banner">Reconnecting…</div>}
-          {error && <div className="banner error" onClick={clearError}>{error} (click to dismiss)</div>}
+          {!connected && <div className="banner" role="status">Reconnecting…</div>}
+          {error && <div className="banner error" role="alert"><span>{error}</span><button className="icon-btn" aria-label="Dismiss" onClick={clearError}><Icon n="close" size={14} /></button></div>}
           {view === 'page' && place.page ? (snap.pages.find((n) => n.id === place.page)?.kind === 'board'
             ? <WhiteboardView key={place.page} pageId={place.page} />
             : <PageView key={place.page} pageId={place.page} onOpen={openPage} onGone={() => go({ view: 'channel' })} />)
-            : view === 'home' ? <HomeView onOpen={openPage} onNew={(db) => createPage(null, null, db ? { db: true } : {})} onLibrary={() => showView('library')} onCalendar={() => showView('calendar')} />
+            : view === 'home' ? <HomeView onOpen={openPage} onNew={(db) => createPage(null, null, db ? { db: true } : {})} onLibrary={() => showView('library')} onCalendar={() => showView('calendar')} onInbox={() => showView('activity')} onTasks={() => showView('tasks')} />
             : view === 'calendar' ? <CalendarApp onOpen={openPage} onPipelineItem={openPipelineItem} />
             : view === 'library' ? <LibraryView onOpen={openPage} />
             : view === 'workflows' ? <WorkflowsView />
@@ -755,61 +818,57 @@ export default function App() {
               <header className="channel-head">
                 <div className="channel-head-top">
                   <div className="head-nav">{historyNav}</div>
+                  <button className="icon-btn head-menu" aria-label="Show channels" onClick={() => setNavOpen(!navOpen)}><Icon n="menu" /></button>
                   <div className="channel-title">
                     <h2>
                       {ch.kind !== 'dm' && (
                         <button className={`star-btn ${starredIds.has(ch.id) ? 'on' : ''}`} aria-label={starredIds.has(ch.id) ? 'Unstar channel' : 'Star channel'} aria-pressed={starredIds.has(ch.id)} onClick={() => send({ t: 'star', channelId: ch.id })}><Icon n="star" fill={starredIds.has(ch.id)} size={15} /></button>
                       )}
-                      <button className="title-btn" onClick={() => togglePanel('details')}>
-                        <span className="channel-prefix">{ch.kind === 'dm' ? '' : ch.kind === 'private' ? <Icon n="lock" size={14} /> : '#'}</span>
+                      <button className="title-btn" title={`${channelLabel(ch, snap.users, snap.me)}: details`} onClick={() => togglePanel('details')}>
+                        {ch.kind !== 'dm' && <span className="channel-prefix">{ch.kind === 'private' ? <Icon n="lock" size={14} /> : '#'}</span>}
                         <span className="channel-name">{channelLabel(ch, snap.users, snap.me)}</span>
                       </button>
                     </h2>
-                    {ch.topic && (
-                      <>
-                        <span className="topic-divider" aria-hidden="true" />
-                        <p className="topic" title={ch.topic}>{ch.topic}</p>
-                      </>
-                    )}
+                    {/* Cut to what fits; pressing it shows all of it in the details. */}
+                    {ch.topic && <button className="topic" title={ch.topic} onClick={() => togglePanel('details')}>{ch.topic}</button>}
                   </div>
                   <nav className="channel-tabs" aria-label="Channel views" onClick={(e) => e.stopPropagation()}>
-                    <button className={!panel || panel.kind === 'thread' || panel.kind === 'details' ? 'on' : ''} onClick={() => setPanel(null)}><Icon n="message" size={14} /> Messages</button>
-                    <button className={panel?.kind === 'canvas' ? 'on' : ''} onClick={() => togglePanel('canvas')}><Icon n="file" size={14} /> Canvas</button>
-                    <button className={panel?.kind === 'list' ? 'on' : ''} onClick={() => togglePanel('list')}><Icon n="checkSquare" size={14} /> List</button>
-                    <button onClick={() => send({ t: 'send', channelId: ch.id, text: '/summarize' })}><Icon n="sparkles" size={14} /> Recap</button>
-                    <div className="menu-anchor">
-                      <button className="tab-add" aria-label="Add a tab" aria-expanded={menu === 'addTab'} onClick={() => toggleMenu('addTab')}><Icon n="plus" size={13} /></button>
-                      {menu === 'addTab' && (
-                        <div className="menu" role="menu">
-                          <button role="menuitem" onClick={() => { setPanel({ kind: 'canvas' }); setMenu(null); }}><Icon n="file" /> Canvas</button>
-                          <button role="menuitem" onClick={() => { setPanel({ kind: 'list' }); setMenu(null); }}><Icon n="checkSquare" /> List</button>
-                          <button role="menuitem" onClick={() => { showView('workflows'); setMenu(null); }}><Icon n="zap" /> Workflow</button>
-                        </div>
-                      )}
-                    </div>
+                    {([
+                      { label: 'Messages', icon: 'message', on: !panel || panel.kind === 'thread' || panel.kind === 'details', run: () => setPanel(null) },
+                      { label: 'Canvas', icon: 'file', on: panel?.kind === 'canvas', run: () => togglePanel('canvas') },
+                      { label: 'List', icon: 'checkSquare', on: panel?.kind === 'list', run: () => togglePanel('list') },
+                    ] as const).map((t) => (
+                      <button key={t.label} className={t.on ? 'on' : ''} aria-current={t.on ? 'true' : undefined} title={t.label} onClick={t.run}><Icon n={t.icon} size={14} /> <span className="tab-label">{t.label}</span></button>
+                    ))}
+                    <button title="Recap: post a summary of this channel" onClick={() => send({ t: 'send', channelId: ch.id, text: '/summarize' })}><Icon n="sparkles" size={14} /> <span className="tab-label">Recap</span></button>
                   </nav>
                   <div className="head-actions" onClick={(e) => e.stopPropagation()}>
-                    {ch.kind !== 'dm' && <button className="ghost-btn invite-btn" onClick={() => setModal('invite')} title="Invite teammates"><Icon n="user" size={13} /> <span>Invite</span></button>}
-                    <button className="member-stack" title={`Members (${ch.members.length})`} onClick={() => togglePanel('details')}>
-                      <div className="member-avatars">
+                    <button className="member-stack" title={`Members (${ch.members.length})`} aria-label={`Members: ${ch.members.length}`} onClick={() => togglePanel('details')}>
+                      <span className="member-avatars">
                         {ch.members.slice(0, 3).map((id) => <Avatar key={id} user={snap.users[id]} size={20} />)}
-                      </div>
+                      </span>
                       <b className="member-count">{ch.members.length}</b>
                     </button>
                     <button className="icon-btn head-icon" title="Start a huddle" aria-label="Start a huddle" onClick={() => send({ t: 'huddle', channelId: ch.id, action: 'join' })}><Icon n="headphones" size={15} /></button>
-                    <div className="menu-anchor">
+                    <div className="menu-anchor head-bell">
                       <button className={`icon-btn head-icon ${level !== 'mentions' ? 'lit' : ''}`} title={`Notifications: ${LEVEL_LABEL[level]}`} aria-label="Channel notifications" aria-expanded={menu === 'bell'} onClick={() => toggleMenu('bell')}>{level === 'mute' ? <Icon n="bellOff" size={15} /> : <Icon n="bell" size={15} />}</button>
-                      {menu === 'bell' && (
+                      {menu === 'bell' && <div className="menu" role="menu">{levelItems}</div>}
+                    </div>
+                    {/* What a narrow head has no room for (stylesheet: Channel head) is in here as well. */}
+                    <div className="menu-anchor">
+                      <button className="icon-btn head-icon" title="More" aria-label="More channel actions" aria-haspopup="menu" aria-expanded={menu === 'channel'} onClick={() => toggleMenu('channel')}><Icon n="more" size={15} /></button>
+                      {menu === 'channel' && (
                         <div className="menu" role="menu">
-                          <p className="menu-title">Notify me about…</p>
-                          {(['all', 'mentions', 'mute'] as ChannelLevel[]).map((l) => (
-                            <button key={l} role="menuitemradio" aria-checked={level === l} className={level === l ? 'checked' : ''} onClick={() => { levels.setLevel(ch.id, l); setMenu(null); }}>{level === l && <Icon n="check" size={14} />} {LEVEL_LABEL[l]}</button>
-                          ))}
+                          <button role="menuitem" onClick={pick(() => setPanel({ kind: 'details' }))}><Icon n="user" size={15} /> {ch.kind === 'dm' ? 'Conversation' : 'Channel'} details</button>
+                          {ch.kind !== 'dm' && <button role="menuitem" onClick={pick(() => send({ t: 'star', channelId: ch.id }))}><Icon n="star" size={15} fill={starredIds.has(ch.id)} /> {starredIds.has(ch.id) ? 'Remove from Favorites' : 'Add to Favorites'}</button>}
+                          {ch.kind !== 'dm' && <button role="menuitem" onClick={pick(() => setModal('invite'))}><Icon n="userPlus" size={15} /> Invite teammates</button>}
+                          <button role="menuitem" onClick={pick(() => setModal('search'))}><Icon n="search" size={15} /> Search</button>
+                          <button role="menuitem" onClick={pick(() => showView('workflows'))}><Icon n="zap" size={15} /> Add a workflow</button>
+                          <div className="menu-narrow"><hr />{levelItems}</div>
+                          <div className="menu-phone"><hr />{dndItems}</div>
                         </div>
                       )}
                     </div>
-                    <button className="icon-btn head-icon" title="Search" aria-label="Search" onClick={() => setModal('search')}><Icon n="search" size={15} /></button>
-                    <button className="icon-btn head-icon" title="Channel details" aria-label="Channel details" onClick={() => togglePanel('details')}><Icon n="more" size={15} /></button>
                     <span className="head-dnd">{dndControl}</span>
                   </div>
                 </div>
@@ -883,17 +942,21 @@ export default function App() {
         </main>
 
         {panel?.kind === 'thread' && <ThreadPanel key={panel.id} parentId={panel.id} onClose={() => setPanel(null)} />}
-        {panel?.kind === 'canvas' && ch && <CanvasPanel channelId={ch.id} onClose={() => setPanel(null)} />}
-        {panel?.kind === 'list' && ch && <ListPanel channelId={ch.id} onClose={() => setPanel(null)} />}
-        {panel?.kind === 'details' && ch && <DetailsPanel channelId={ch.id} onClose={() => setPanel(null)} />}
+        {/* Keyed by channel: going back or forward with a panel open must not carry one channel's text into the next. */}
+        {panel?.kind === 'canvas' && ch && <CanvasPanel key={ch.id} channelId={ch.id} onClose={() => setPanel(null)} />}
+        {panel?.kind === 'list' && ch && <ListPanel key={ch.id} channelId={ch.id} onClose={() => setPanel(null)} />}
+        {panel?.kind === 'details' && ch && <DetailsPanel key={ch.id} channelId={ch.id} onClose={() => setPanel(null)} />}
       </div>
 
-        <nav className="tabbar" aria-label="Sections">
-          <button className={navOpen ? 'on' : ''} onClick={() => setNavOpen(true)}><Icon n="home" size={20} /><span>Home</span></button>
-          <button className={!navOpen && view === 'dms' ? 'on' : ''} onClick={() => showView('dms')}><Icon n="message" size={20} /><span>DMs</span></button>
-          <button className={!navOpen && view === 'activity' ? 'on' : ''} onClick={() => showView('activity')}><Icon n="bell" size={20} /><span>Activity</span>{totalUnread > 0 && <b className="rail-badge">{totalUnread}</b>}</button>
-          <button className={!navOpen && view === 'saved' ? 'on' : ''} onClick={() => showView('saved')}><Icon n="bookmark" size={20} /><span>Later</span></button>
-          <button onClick={() => setModal('profile')}><Icon n="user" size={20} /><span>You</span></button>
+        {/* The first tab opens and closes the sidebar, where every other place is. */}
+        <nav className="tabbar" aria-label="Main">
+          <button className={navOpen ? 'on' : ''} aria-expanded={navOpen} onClick={navOpen ? closeNav : openNav}><Icon n="menu" size={20} /><span>Menu</span></button>
+          {(['dms', 'activity', 'saved'] as const).map((id) => {
+            const row = company.find((r) => r.id === id)!;
+            const on = !navOpen && view === id;
+            return <button key={id} className={on ? 'on' : ''} aria-current={on ? 'page' : undefined} onClick={() => showView(id)}><Icon n={row.icon as IconName} size={20} /><span>{row.label}</span>{row.badge > 0 && <b className="rail-badge" aria-label={`${row.badge} unread`}>{row.badge > 99 ? '99+' : row.badge}</b>}</button>;
+          })}
+          <button aria-haspopup="dialog" onClick={() => setModal('profile')}><Icon n="user" size={20} /><span>You</span></button>
         </nav>
       </div>
 
@@ -904,6 +967,7 @@ export default function App() {
           onCommand={runCommand}
           onPerson={dmWith}
           isAdmin={admin}
+          here={view === 'channel' ? `ch:${ch?.id}` : view === 'page' ? `p:${place.page}` : ''}
           onPick={(cid, tid) => {
             openChannel(cid);
             if (tid) setPanel({ kind: 'thread', id: tid });

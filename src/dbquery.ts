@@ -222,6 +222,8 @@ export function matchRule(rule: FilterRule, prop: Property | undefined, value: P
   const { op } = rule;
   if (op === 'empty') return isEmpty(value);
   if (op === 'notEmpty') return !isEmpty(value);
+  // A filter still being set up has no value to compare with: it leaves every row in, rather than hiding them all.
+  if (rule.value === undefined && !opsFor(prop.type).find((o) => o.op === op)?.noValue) return true;
   const today = todayFor(ctx);
   switch (prop.type) {
     case 'number':
@@ -251,8 +253,9 @@ export function matchRule(rule: FilterRule, prop: Property | undefined, value: P
     case 'createdBy':
     case 'editedBy': {
       const list = Array.isArray(value) ? value : [];
-      if (op === 'contains' || op === 'is') return typeof rule.value === 'string' && list.includes(rule.value);
-      if (op === 'notContains' || op === 'isNot') return !(typeof rule.value === 'string' && list.includes(rule.value));
+      const want = Array.isArray(rule.value) ? rule.value[0] : rule.value;
+      if (op === 'contains' || op === 'is') return typeof want === 'string' && list.includes(want);
+      if (op === 'notContains' || op === 'isNot') return !(typeof want === 'string' && list.includes(want));
       break;
     }
     case 'date':

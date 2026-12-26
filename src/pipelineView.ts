@@ -179,6 +179,9 @@ export function durationText(ms: number | null): string {
 export type NextAction = 'checklist' | 'handoff' | 'finish' | 'accept' | 'unblock';
 export interface NextStep { text: string; mine: boolean; tone: 'action' | 'waiting' | 'blocked' | 'done'; action?: NextAction }
 
+// "Development (Engineering)", or just "Design" when the stage and its team share a name.
+export const withTeam = (stage: string, team: string): string => (stage.trim().toLowerCase() === team.trim().toLowerCase() ? stage : `${stage} (${team})`);
+
 export function nextStep(p: Pipeline, item: WorkItem, a: Actor, teamOf: (t: Pipeline['stages'][number]['team']) => string): NextStep {
   if (item.state === 'done') return { text: 'Finished', mine: false, tone: 'done' };
   if (p.archived) return { text: 'This pipeline is archived', mine: false, tone: 'waiting' };
@@ -192,14 +195,14 @@ export function nextStep(p: Pipeline, item: WorkItem, a: Actor, teamOf: (t: Pipe
     const from = p.stages.find((s) => s.id === item.handoff!.from);
     return on(to)
       ? { text: `Your team’s turn: accept it, or send it back to ${from?.name ?? 'the last stage'} with a reason`, mine: true, tone: 'action', action: 'accept' }
-      : { text: `Waiting for ${to?.name ?? 'the next stage'} (${to ? teamOf(to.team) : 'its team'}) to accept`, mine: false, tone: 'waiting' };
+      : { text: `Waiting for ${withTeam(to?.name ?? 'the next stage', to ? teamOf(to.team) : 'its team')} to accept`, mine: false, tone: 'waiting' };
   }
   if (item.blocked) {
     return on(stage)
       ? { text: `Blocked: ${item.blocked.reason}. Unblock it when it can go on`, mine: true, tone: 'blocked', action: 'unblock' }
       : { text: `Blocked on ${stage?.name ?? 'its stage'}: ${item.blocked.reason}`, mine: false, tone: 'blocked' };
   }
-  if (!on(stage)) return { text: `With ${stage?.name ?? 'another stage'} (${stage ? teamOf(stage.team) : 'another team'})`, mine: false, tone: 'waiting' };
+  if (!on(stage)) return { text: `With ${withTeam(stage?.name ?? 'another stage', stage ? teamOf(stage.team) : 'another team')}`, mine: false, tone: 'waiting' };
   const left = (item.checks[item.stageId] ?? stage.checklist.map((text) => ({ text, done: false }))).filter((c) => !c.done).length;
   // Sent back: the reason stays in front of the team until they hand it off again.
   const back = sentBackOf(item, p);
@@ -337,6 +340,13 @@ export function dayText(day: string): string {
   if (!m) return day;
   const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   return `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+}
+
+// When something happened, the way due dates read: "Fri 19 Dec", with the year only when it isn't this one.
+export function whenText(ms: number, now: number): string {
+  const d = new Date(ms);
+  const text = `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+  return d.getFullYear() === new Date(now).getFullYear() ? text : `${text} ${d.getFullYear()}`;
 }
 
 // The board's "Show" choices for the redesign: active items only, and no "waiting" (that is Your turn's

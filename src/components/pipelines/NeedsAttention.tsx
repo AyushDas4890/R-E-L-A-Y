@@ -18,7 +18,7 @@ import { ScrollableArea } from '@astryxdesign/core/ScrollableArea';
 import { ToggleButton, ToggleButtonGroup } from '@astryxdesign/core/ToggleButton';
 import { useAnimatedLayout } from '@astryxdesign/core/hooks';
 import { stageOf } from '../../pipelines.ts';
-import { rowActions, type TokenColor } from '../../pipelineView.ts';
+import { dayText, dueText, rowActions, type TokenColor } from '../../pipelineView.ts';
 import { alsoText, healthOf, HEALTH_KINDS, healthLabel, type HealthKind, type HealthRow } from '../../workHealth.ts';
 import { setupProblems } from '../../pipelineSetup.ts';
 import { ItemRow, ownerText } from './ItemRow.tsx';
@@ -47,18 +47,29 @@ const RAIL: Record<HealthKind, 'info' | 'orange' | 'error' | 'neutral'> = {
 
 const needText = (n: number) => (n === 0 ? 'All clear' : `${n} ${n === 1 ? 'needs' : 'need'} attention`);
 
-// "Pipeline · Stage · Team · Sam", then the worst reason as a token and the others as muted text.
+// The token for the worst reason. An item due soon says when, so one due tomorrow doesn't read "in 3 days".
+const kindText = (row: HealthRow, today: string): string => (row.kind === 'dueSoon' && row.item.due ? `Due ${dueText(row.item.due, today).slice(1, -1)}` : healthLabel(row.kind));
+
+// What the token leaves out: why it is blocked, or how late it is.
+function moreText({ kind, item }: HealthRow, today: string): string {
+  if (kind === 'blocked' && item.blocked?.reason.trim()) return `“${item.blocked.reason.trim()}”`;
+  if (kind === 'overdue' && item.due) return `Due ${dayText(item.due)} ${dueText(item.due, today)}`;
+  return '';
+}
+
+// "Pipeline · Stage · Team · Sam", then the worst reason as a token, its detail, and the other reasons.
 function RowDescription({ ctx, row }: { ctx: PipelineCtx; row: HealthRow }) {
   const { pipeline, item } = row;
   const stage = stageOf(pipeline, item.stageId);
-  const where = [pipeline.name, stage?.name ?? 'a removed stage', stage ? ctx.teamLabel(stage.team) : '', ownerText(ctx, pipeline, item)]
+  const team = stage ? ctx.teamLabel(stage.team) : '';
+  const where = [pipeline.name, stage?.name ?? 'a removed stage', team.toLowerCase() === stage?.name.trim().toLowerCase() ? '' : team, ownerText(ctx, pipeline, item)]
     .filter(Boolean).join(' · ');
-  const also = alsoText(row);
+  const also = [moreText(row, ctx.today), alsoText(row)].filter(Boolean).join(' · ');
   return (
     <VStack as="span" gap={0.5}>
       <Text type="supporting" size="sm" maxLines={2}>{where}</Text>
       <HStack as="span" gap={1} wrap="wrap" vAlign="center">
-        <Token size="sm" label={healthLabel(row.kind)} color={KIND_COLOR[row.kind]} />
+        <Token size="sm" label={kindText(row, ctx.today)} color={KIND_COLOR[row.kind]} />
         {also && <Text type="supporting" size="sm">{also}</Text>}
       </HStack>
     </VStack>
@@ -77,7 +88,7 @@ export function NeedsAttention({ ctx }: NeedsAttentionProps) {
   if (!ctx.isManager) return null;
   if (!ctx.loaded) {
     return (
-      <VStack gap={2}>
+      <VStack gap={2} className="pl-turn">
         {[0, 1, 2, 3].map((i) => <Skeleton key={i} index={i} height="var(--spacing-12)" />)}
       </VStack>
     );
@@ -99,7 +110,7 @@ export function NeedsAttention({ ctx }: NeedsAttentionProps) {
     .filter((x) => x.kind === 'divider' || x.id === 'open' || x.id === 'move');
 
   return (
-    <VStack gap={4} ref={rootRef}>
+    <VStack gap={4} ref={rootRef} className="pl-turn">
       {flagged > 0 && (
         <Text as="p" size="lg">
           <Text type="inherit" weight="semibold" className="pl-count" key={flagged}>{flagged}</Text>

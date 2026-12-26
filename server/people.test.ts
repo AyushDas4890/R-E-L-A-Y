@@ -2,7 +2,7 @@
 // This server runs as production does: Relay HQ is closed and nobody is sent into it.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { emailsTo, serve, sleep, tabsOf, tokenOf, type Ev, type Served } from './testKit.ts';
+import { authCall, emailsTo, serve, sleep, tabsOf, tokenOf, type Ev, type Served } from './testKit.ts';
 
 let srv: Served;
 const Tab = tabsOf(() => srv.port);
@@ -208,4 +208,32 @@ test('people joining one after another share one welcome that names them; a mess
   assert.equal(after.length, 2);
   assert.match(after[1].text, /^Welcome, <@kim>!/);
   for (const t of [gail, hal, ivy, jo, kim]) t.ws.close();
+});
+
+test('a name set in a workspace survives the next sign-in; one never changed follows the account', async () => {
+  const token = await tokenOf(srv.port, 'lou');
+  const first = await Tab.open();
+  await first.ask({ t: 'auth', token }, 200);
+  const make = async (name: string) => (await first.ask({ t: 'createWorkspace', name }, 300)).find((e) => e.t === 'workspaceCreated')!.id as string;
+  const renamed = await make('Renamed');
+  const plain = await make('Plain');
+  first.ws.close();
+
+  let t = await Tab.join('lou', renamed);
+  assert.equal(t.snap.users.lou.name, 'lou');
+  await t.ask({ t: 'profile', name: 'Lou Reyes' });
+  t.ws.close();
+  (await Tab.join('lou', plain)).ws.close();
+  t = await Tab.join('lou', renamed);
+  assert.equal(t.snap.users.lou.name, 'Lou Reyes');
+  t.ws.close();
+
+  // The account itself gets a new name (a provider sends one the same way).
+  assert.ok((await authCall(srv.port, '/update-user', { name: 'Louise' }, { authorization: `Bearer ${token}` })).ok);
+  t = await Tab.join('lou', plain);
+  assert.equal(t.snap.users.lou.name, 'Louise');
+  t.ws.close();
+  t = await Tab.join('lou', renamed);
+  assert.equal(t.snap.users.lou.name, 'Lou Reyes');
+  t.ws.close();
 });

@@ -84,13 +84,17 @@ export function ItemRow({ ctx, pipeline, item, showPipeline, description, lead, 
   const active = item.state === 'active';
   const step = nextStep(pipeline, item, ctx.a, ctx.teamLabel);
   const tone = ageTone(item, ctx.now, ctx.today);
+  // The tint marks a long wait; an item that is late but only just reached this stage keeps plain text.
+  const tinted = tone !== 'neutral' && ctx.now - enteredStageAt(item) >= DAY;
   const fresh = active && ctx.now - enteredStageAt(item) < FRESH_MS;
   const run = onAction ?? ((id: RowActionId) => {
     if (id === 'unblock') ctx.send({ t: 'pipeline', op: 'block', id: item.id, reason: null });
     else ctx.openItem(item.id, panelFor(id));
   });
   const list = actions ?? rowActions(pipeline, item, ctx.a);
-  const meta = [lead, active ? ownerText(ctx, pipeline, item) : item.assignee ? ctx.nameOf(item.assignee) : '', tone === 'neutral' && active ? ageText(item, ctx.now) : '', active && item.due ? `Due ${dayText(item.due)}` : '']
+  // Each part stays in one piece when the line wraps ("Due Fri 1 Jan", "just arrived").
+  const whole = (s: string) => s.replace(/ /g, '\u00a0');
+  const meta = [lead, active ? ownerText(ctx, pipeline, item) : item.assignee ? ctx.nameOf(item.assignee) : '', !tinted && active ? whole(ageText(item, ctx.now)) : '', active && item.due ? whole(`Due ${dayText(item.due)}`) : '']
     .filter(Boolean).join(' · ');
 
   return (
@@ -110,7 +114,7 @@ export function ItemRow({ ctx, pipeline, item, showPipeline, description, lead, 
               <HStack gap={1} wrap="wrap" vAlign="center">
                 <StateTokens ctx={ctx} pipeline={pipeline} item={item} />
                 {/* Past a warning threshold the age shows as a tinted token instead of plain text. */}
-                {active && tone !== 'neutral' && <Token size="sm" label={ageText(item, ctx.now)} color={tone === 'error' ? 'red' : 'orange'} />}
+                {active && tinted && <Token size="sm" label={ageText(item, ctx.now)} color={tone === 'error' ? 'red' : 'orange'} />}
                 {meta && <Text type="supporting" size="sm">{meta}</Text>}
               </HStack>
             </>

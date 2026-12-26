@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { COMMANDS, rankCommands, pushRecent, trimRecent } from './commands.ts';
+import { COMMANDS, markParts, rankCommands, pushRecent, snippetAround, trimRecent } from './commands.ts';
+import { PLACE_NAME } from './sidebar.ts';
 
 const GROUPS = ['Navigate', 'Create', 'Preferences', 'Admin'];
 
@@ -44,7 +45,7 @@ test('no match returns nothing', () => {
 });
 
 test('the brief command ids are all present', () => {
-  const ids = ['go-home', 'go-dms', 'go-activity', 'go-saved', 'go-people', 'go-calendar', 'go-pages', 'new-channel', 'new-dm', 'set-status', 'toggle-density', 'theme-dark', 'theme-light', 'shortcuts', 'admin-console', 'invite-people'];
+  const ids = ['go-tasks', 'go-huddles', 'go-workflows', 'go-pipelines', 'go-decisions', 'go-library', 'go-home', 'go-dms', 'go-activity', 'go-saved', 'go-people', 'go-calendar', 'go-pages', 'new-channel', 'new-dm', 'set-status', 'toggle-density', 'theme-dark', 'theme-light', 'shortcuts', 'admin-console', 'invite-people'];
   assert.deepEqual(COMMANDS.map((c) => c.id).sort(), [...ids].sort());
 });
 
@@ -89,4 +90,28 @@ test('trimRecent caps the whole list', () => {
   const list = kinds.flatMap((k) => Array.from({ length: 12 }, (_, i) => ({ id: `${k}:${i}`, ts: i })));
   assert.equal(trimRecent(list).length, 48);
   assert.equal(trimRecent(list, 12, 10).length, 10);
+});
+
+test('the palette names places the way the sidebar does', () => {
+  const label = (id: string) => COMMANDS.find((c) => c.id === id)!.label;
+  const places = { 'go-pages': 'home', 'go-tasks': 'tasks', 'go-activity': 'activity', 'go-dms': 'dms', 'go-people': 'directory', 'go-calendar': 'calendar', 'go-huddles': 'huddles', 'go-saved': 'saved', 'go-workflows': 'workflows', 'go-pipelines': 'pipelines', 'go-decisions': 'decisions', 'go-library': 'library' } as const;
+  for (const [id, place] of Object.entries(places)) assert.equal(label(id), `Go to ${PLACE_NAME[place]}`);
+});
+
+test('matches are marked wherever they are, whatever their case, and nothing is lost', () => {
+  assert.deepEqual(markParts('Pricing page, pricing', 'pricing'), [{ text: 'Pricing', hit: true }, { text: ' page, ', hit: false }, { text: 'pricing', hit: true }]);
+  assert.deepEqual(markParts('Launch', ''), [{ text: 'Launch', hit: false }]);
+  assert.deepEqual(markParts('', 'x'), []);
+  assert.equal(markParts('İstanbul plan', 'plan').map((p) => p.text).join(''), 'İstanbul plan');
+});
+
+test('a long message is cut around its match, on word edges', () => {
+  const text = `${'filler words here '.repeat(20)}the pricing table fits now ${'and more words '.repeat(20)}`;
+  const cut = snippetAround(text, 'Pricing');
+  assert.match(cut, /pricing/);
+  assert.match(cut, /^… \S/);
+  assert.match(cut, /\S …$/);
+  assert.ok(cut.length <= 116);
+  assert.equal(snippetAround('Short\n\nmessage', 'x'), 'Short message');
+  assert.ok(snippetAround(text, 'nothing').startsWith('filler words'));
 });

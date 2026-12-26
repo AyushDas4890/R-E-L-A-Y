@@ -1,15 +1,18 @@
 import { gsap } from 'gsap';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type UIEvent } from 'react';
+import { BottomSheet } from '@astryxdesign/core/BottomSheet';
 import type { Message } from '../types.ts';
 import { useRelayCtx } from '../ctx.ts';
 import { buildRows, type Row } from '../messageRows.ts';
-import { dayLabel, EMOJI, RichText, safeUrl, timeLabel } from '../format.tsx';
+import { dayLabel, EMOJI, fileSize, RichText, safeUrl, timeLabel } from '../format.tsx';
+import { useDismiss } from '../dismiss.ts';
+import { decodeMentions, encodeMentions } from '../mentions.ts';
 import { pictures } from '../pictures.ts';
-import { isAdmin } from '../premium.ts';
+import { isAdmin, plainText } from '../premium.ts';
 import { Avatar } from './Avatar.tsx';
 import { Icon } from './Icon.tsx';
-import { confirmDialog, promptDialog } from '../dialogs.ts';
+import { confirmDialog, promptDialog, toast } from '../dialogs.ts';
 import { canStillEdit, editClosesAt, editedTitle } from '../editWindow.ts';
 import { actorFromSnapshot } from '../pipelineView.ts';
 import { AddToPipeline } from './AddToPipeline.tsx';
@@ -29,13 +32,50 @@ function useEditWindow(m: Message, mine: boolean): boolean {
   return open;
 }
 
+// Touch has no hover, so a message's actions open on a long press. A finger that moves is scrolling, and a press on
+// a link, picture or button belongs to that.
+const LONG_PRESS_MS = 450;
+const MOVE_TOLERANCE = 10;
+function useLongPress(open: () => void) {
+  const press = useRef<{ timer: number; x: number; y: number } | null>(null);
+  const cancel = () => {
+    if (press.current) window.clearTimeout(press.current.timer);
+    press.current = null;
+  };
+  useEffect(() => cancel, []);
+  const own = (target: EventTarget) => !(target as Element).closest('a, button, input, textarea, select, video, audio, dialog, [role="dialog"]');
+  return {
+    onPointerDown: (e: PointerEvent) => {
+      cancel();
+      if (e.pointerType !== 'touch' || !e.isPrimary || !own(e.target)) return;
+      press.current = { x: e.clientX, y: e.clientY, timer: window.setTimeout(() => { press.current = null; open(); }, LONG_PRESS_MS) };
+    },
+    onPointerMove: (e: PointerEvent) => {
+      if (press.current && Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > MOVE_TOLERANCE) cancel();
+    },
+    onPointerUp: cancel,
+    onPointerCancel: cancel,
+    // Android opens its own menu for a long press; a mouse keeps the browser's.
+    onContextMenu: (e: MouseEvent) => {
+      if ((e.nativeEvent as globalThis.PointerEvent).pointerType === 'touch' && own(e.target)) e.preventDefault();
+    },
+  };
+}
+
 const fullTime = (ts: number) => new Date(ts).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+// A time alone reads as today, so an older reply gets its day.
+const lastReply = (ts: number) => (new Date(ts).toDateString() === new Date().toDateString() ? timeLabel(ts) : new Date(ts).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
 
 export function MessageRow({ m, compact, inThread }: { m: Message; compact: boolean; inThread?: boolean }) {
   const { snap, send, openThread, openPipelineItem, openDecision } = useRelayCtx();
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(m.text);
+  // Mentions read as names while editing and are saved as ids again.
+  const [draft, setDraft] = useState<ReturnType<typeof decodeMentions>>({ text: '', mentions: [] });
   const [picker, setPicker] = useState(false);
+  const pickerRef = useRef<HTMLDivElement>(null);
+  useDismiss(pickerRef, picker, () => setPicker(false));
+  const [sheet, setSheet] = useState(false);
+  const press = useLongPress(() => setSheet(true));
   const [adding, setAdding] = useState(false);
   const [deciding, setDeciding] = useState(false);
   const user = snap.users[m.userId];
@@ -59,33 +99,81 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
     );
   }
 
+  const edit = () => { setDraft(decodeMentions(m.text, snap.users, snap.groups)); setEditing(true); };
+  const save = () => {
+    const text = encodeMentions(draft.text, draft.mentions);
+    if (!editOpen || (!text.trim() && !m.files?.length)) return;
+    if (text !== m.text) send({ t: 'edit', id: m.id, text });
+    setEditing(false);
+  };
+  const editKeys = (e: KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setEditing(false); }
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(); }
+  };
+  const copyText = async () => {
+    try {
+      await navigator.clipboard.writeText(decodeMentions(m.text, snap.users, snap.groups).text);
+      toast('Message copied.');
+    } catch (err) {
+      toast(`Couldn't copy the message: ${(err as Error).message}`, 'error');
+    }
+  };
+  // One list for the toolbar and the touch sheet, so neither can miss an action the other has.
+  const actions: { id: string; label: string; icon: Parameters<typeof Icon>[0]['n']; fill?: boolean; danger?: boolean; touchOnly?: boolean; run: () => void }[] = [
+    ...(inThread ? [] : [{ id: 'reply', label: 'Reply in thread', icon: 'message' as const, run: () => openThread(m.id) }]),
+    ...(m.text ? [{ id: 'copy', label: 'Copy text', icon: 'copy' as const, touchOnly: true, run: () => void copyText() }] : []),
+    { id: 'pin', label: m.pinned ? 'Unpin' : 'Pin', icon: 'pin', run: () => send({ t: 'pin', id: m.id }) },
+    { id: 'save', label: saved ? 'Unsave' : 'Save for later', icon: 'star', fill: saved, run: () => send({ t: 'save', id: m.id }) },
+    ...(!m.pipelineItem && startable().length > 0 ? [{ id: 'pipeline', label: 'Add to a pipeline', icon: 'route' as const, run: () => setAdding(true) }] : []),
+    ...(!m.decision && !m.pipelineItem ? [{ id: 'decision', label: 'Record decision', icon: 'gavel' as const, run: () => setDeciding(true) }] : []),
+    ...(mine && editOpen ? [{ id: 'edit', label: 'Edit', icon: 'pencil' as const, run: edit }] : []),
+    ...(!mine
+      ? [{
+          id: 'flag', label: 'Flag for admin review', icon: 'flag' as const,
+          run: async () => {
+            const reason = await promptDialog({ title: 'Flag for admin review', label: 'Why are you flagging this message?', confirmLabel: 'Flag' });
+            if (reason?.trim()) send({ t: 'flag', id: m.id, reason: reason.trim() });
+          },
+        }]
+      : []),
+    ...(mine || canModerate
+      ? [{
+          id: 'delete', label: 'Delete', icon: 'trash' as const, danger: true,
+          run: async () => { if (await confirmDialog({ title: 'Delete message?', message: 'This removes the message for everyone. It cannot be undone.', confirmLabel: 'Delete', danger: true })) send({ t: 'delete', id: m.id }); },
+        }]
+      : []),
+  ];
+  const react = (emoji: string) => send({ t: 'react', id: m.id, emoji });
+
   return (
-    <div className={`msg ${compact ? 'compact' : ''} ${m.pinned ? 'pinned' : ''} ${Date.now() - m.ts < 8000 ? 'fresh' : ''}`}>
+    <div className={`msg ${compact ? 'compact' : ''} ${m.pinned ? 'pinned' : ''} ${Date.now() - m.ts < 8000 ? 'fresh' : ''}`} {...(editing ? {} : press)}>
       <div className="gutter">
-        {compact ? <span className="hover-time">{timeLabel(m.ts)}</span> : <Avatar user={user} />}
+        {compact ? <><time className="hover-time" dateTime={new Date(m.ts).toISOString()} title={fullTime(m.ts)}>{timeLabel(m.ts)}</time>{m.pinned && <span className="gutter-pin" title="Pinned"><Icon n="pin" size={12} /></span>}</> : <Avatar user={user} />}
       </div>
       <div className="body">
         {!compact && (
           <div className="meta">
             <strong>{user?.name ?? 'Unknown'}</strong>
             {user?.status.emoji && <span title={user.status.text}>{user.status.emoji}</span>}
-            <time>{timeLabel(m.ts)}</time>
-            {m.pinned && <span className="badge"><Icon n="pin" size={12} /> pinned</span>}
+            <time dateTime={new Date(m.ts).toISOString()} title={fullTime(m.ts)}>{timeLabel(m.ts)}</time>
+            {m.pinned && <span className="badge"><Icon n="pin" size={12} /> Pinned</span>}
           </div>
         )}
         {editing ? (
           <div className="edit-box">
-            <textarea value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Edit message" />
+            <textarea autoFocus value={draft.text} onFocus={(e) => e.currentTarget.setSelectionRange(draft.text.length, draft.text.length)} onChange={(e) => setDraft({ ...draft, text: e.target.value })} onKeyDown={editKeys} aria-label="Edit message" />
             {/* The draft stays so it can be copied into a new message; only saving is blocked. */}
             {!editOpen && <p className="edit-closed" role="status">Editing window closed</p>}
             <div>
+              <span className="edit-hint" aria-hidden="true"><kbd>Esc</kbd> to cancel · <kbd>Enter</kbd> to save</span>
               <button className="ghost-btn" onClick={() => setEditing(false)}>Cancel</button>
-              <button className="send-btn" disabled={!editOpen} onClick={() => { send({ t: 'edit', id: m.id, text: draft }); setEditing(false); }}>Save</button>
+              <button className="send-btn" disabled={!editOpen || (!draft.text.trim() && !m.files?.length)} onClick={save}>Save</button>
             </div>
           </div>
-        ) : (
+        ) : (m.text || m.edited) && (
           <div className="text">
-            <RichText text={m.text} users={snap.users} groups={snap.groups} />
+            <RichText text={m.text} users={snap.users} groups={snap.groups} copy />
             {/* Next to the text rather than in the name row, so grouped (compact) rows show it too. */}
             {m.edited && <span className="edited" title={editedTitle(m, fullTime)}>(edited)</span>}
           </div>
@@ -101,7 +189,7 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
           ) : (
             <div key={i} className="attach-row">
               <a className="attach-file" href={src} download={f.name} target="_blank" rel="noopener noreferrer">
-                <Icon n="file" /> {f.name} <small>{Math.ceil(f.size / 1024)} KB</small>
+                <Icon n="file" /> <span className="attach-name" title={f.name}>{f.name}</span> <small>{fileSize(f.size)}</small>
               </a>
               <button className="ghost-btn" title="Summarize this file" onClick={() => send({ t: 'fileSummary', id: m.id, index: i })}><Icon n="sparkles" /> Summarize</button>
             </div>
@@ -134,8 +222,10 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
               <button
                 key={emoji}
                 className={ids.includes(snap.me) ? 'mine' : ''}
+                aria-pressed={ids.includes(snap.me)}
+                aria-label={`${emoji} ${ids.length}: ${ids.map((id) => snap.users[id]?.name ?? 'Someone').join(', ')}`}
                 title={ids.map((id) => snap.users[id]?.name).join(', ')}
-                onClick={() => send({ t: 'react', id: m.id, emoji })}
+                onClick={() => react(emoji)}
               >
                 {emoji} {ids.length}
               </button>
@@ -148,45 +238,72 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
               {repliers.map((id) => <Avatar key={id} user={snap.users[id]} size={18} />)}
             </span>
             {replies.length} {replies.length === 1 ? 'reply' : 'replies'}
-            <span> · last {timeLabel(replies[replies.length - 1].ts)}</span>
+            <span> · last {lastReply(replies[replies.length - 1].ts)}</span>
           </button>
         )}
       </div>
-      <div className="actions">
-        <button title="React" onClick={() => setPicker(!picker)}><Icon n="smile" /></button>
-        {!inThread && <button title="Reply in thread" onClick={() => openThread(m.id)}><Icon n="message" /></button>}
-        <button title={m.pinned ? 'Unpin' : 'Pin'} onClick={() => send({ t: 'pin', id: m.id })}><Icon n="pin" /></button>
-        <button title={saved ? 'Unsave' : 'Save for later'} onClick={() => send({ t: 'save', id: m.id })}><Icon n="star" fill={saved} /></button>
-        {!m.system && !m.pipelineItem && startable().length > 0 && <button title="Add to a pipeline" onClick={() => setAdding(true)}><Icon n="route" /></button>}
-        {!m.system && !m.decision && !m.pipelineItem && <button title="Record decision" onClick={() => setDeciding(true)}><Icon n="gavel" /></button>}
-        {mine && editOpen && <button title="Edit" onClick={() => { setDraft(m.text); setEditing(true); }}><Icon n="pencil" /></button>}
-        {(mine || canModerate) && <button title="Delete" onClick={async () => { if (await confirmDialog({ title: 'Delete message?', message: 'This removes the message for everyone. It cannot be undone.', confirmLabel: 'Delete', danger: true })) send({ t: 'delete', id: m.id }); }}><Icon n="trash" /></button>}
-        {!mine && (
-          <button
-            title="Flag for admin review"
-            onClick={async () => {
-              const reason = await promptDialog({ title: 'Flag for admin review', label: 'Why are you flagging this message?', confirmLabel: 'Flag' });
-              if (reason?.trim()) send({ t: 'flag', id: m.id, reason: reason.trim() });
-            }}
-          >
-            <Icon n="flag" />
-          </button>
-        )}
+      {!editing && <div className="actions">
+        <button title="React" aria-label="React" aria-expanded={picker} onClick={() => setPicker(!picker)}><Icon n="smile" /></button>
+        {actions.filter((a) => !a.touchOnly).map((a) => <button key={a.id} title={a.label} aria-label={a.label} onClick={a.run}><Icon n={a.icon} fill={a.fill} /></button>)}
         {picker && (
-          <div className="popover emoji-pop">
+          <div className="popover emoji-pop" role="group" aria-label="Reactions" ref={pickerRef}>
             {EMOJI.map((e) => (
-              <button key={e} onClick={() => { send({ t: 'react', id: m.id, emoji: e }); setPicker(false); }}>{e}</button>
+              <button key={e} onClick={() => { react(e); setPicker(false); }}>{e}</button>
             ))}
           </div>
         )}
-      </div>
+      </div>}
+      {/* On touch the toolbar is gone and a long press opens the sheet; this is the same for a screen reader or a keyboard. */}
+      <button className="msg-more" onClick={() => setSheet(true)}>Message actions</button>
+      {sheet && (
+        <MessageSheet
+          who={user?.name ?? 'Unknown'}
+          text={plainText(m.text, snap.users)}
+          actions={actions}
+          onReact={react}
+          onClose={() => setSheet(false)}
+        />
+      )}
       {adding && <AddToPipeline message={m} pipelines={startable()} onClose={() => setAdding(false)} />}
       {deciding && <RecordDecision message={m} onClose={() => setDeciding(false)} />}
     </div>
   );
 }
 
-export function MessageList({ messages, inThread, onOlder, lastReadAtOpen, newestAtOpen, onReadingBack }: {
+// The press that opens the sheet is still down when it appears, and lifting the finger can count as a tap on whatever
+// came up under it. So a tap counts only when its press began on the open sheet (a click by keyboard has detail 0).
+function MessageSheet({ who, text, actions, onReact, onClose }: {
+  who: string;
+  text: string;
+  actions: { id: string; label: string; icon: Parameters<typeof Icon>[0]['n']; fill?: boolean; danger?: boolean; run: () => void }[];
+  onReact: (emoji: string) => void;
+  onClose: () => void;
+}) {
+  const pressed = useRef(false);
+  const pick = (run: () => void) => () => { onClose(); run(); };
+  return (
+    // Escape closes the sheet only: stopped here, it doesn't reach the shortcut that closes the panel behind it.
+    <div
+      onPointerDownCapture={() => { pressed.current = true; }}
+      onClickCapture={(e) => { if (!pressed.current && e.detail !== 0) { e.preventDefault(); e.stopPropagation(); } }}
+      onKeyDown={(e) => { if (e.key === 'Escape') e.stopPropagation(); }}
+    >
+      <BottomSheet isOpen onOpenChange={(open) => { if (!open) onClose(); }} label="Message actions" height="hug" padding={0}>
+        <div className="msg-sheet">
+          <p className="msg-sheet-of"><b>{who}</b> {text || 'Shared a file'}</p>
+          <div className="msg-sheet-emoji" role="group" aria-label="React">
+            {EMOJI.map((e) => <button key={e} aria-label={`React with ${e}`} onClick={pick(() => onReact(e))}>{e}</button>)}
+          </div>
+          <div className="msg-sheet-list">
+            {actions.map((a) => <button key={a.id} className={a.danger ? 'danger' : ''} onClick={pick(a.run)}><Icon n={a.icon} size={18} fill={a.fill} /> {a.label}</button>)}
+          </div>
+        </div>
+      </BottomSheet>
+    </div>
+  );
+}
+
+export function MessageList({ messages, inThread, onOlder, lastReadAtOpen, newestAtOpen, onReadingBack, sameDayAs }: {
   messages: Message[];
   inThread?: boolean;
   onOlder?: () => void;
@@ -195,6 +312,8 @@ export function MessageList({ messages, inThread, onOlder, lastReadAtOpen, newes
   // What was unread when the channel opened; threads pass neither (no divider).
   lastReadAtOpen?: number;
   newestAtOpen?: number;
+  // A thread's first replies need no date when they are from the day of the message above them.
+  sameDayAs?: number;
 }) {
   const { snap } = useRelayCtx();
   const rows = useMemo(
@@ -202,7 +321,7 @@ export function MessageList({ messages, inThread, onOlder, lastReadAtOpen, newes
     [messages, inThread, lastReadAtOpen, newestAtOpen, snap.me],
   );
   // A thread is short and scrolls with its panel, so it is drawn whole.
-  if (inThread) return <ThreadList rows={rows} last={messages[messages.length - 1]?.id} />;
+  if (inThread) return <ThreadList rows={rows[0]?.kind === 'day' && sameDayAs !== undefined && dayLabel(rows[0].ts) === dayLabel(sameDayAs) ? rows.slice(1) : rows} last={messages[messages.length - 1]?.id} />;
   return <VirtualList rows={rows} messages={messages} onOlder={onOlder} onReadingBack={onReadingBack} />;
 }
 
@@ -237,7 +356,6 @@ function RowView({ row, inThread }: { row: Row; inThread?: boolean }) {
 }
 
 const NEAR_BOTTOM = 120;
-const JUMP_AFTER = 400;
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 function VirtualList({ rows, messages, onOlder, onReadingBack }: { rows: Row[]; messages: Message[]; onOlder?: () => void; onReadingBack?: (back: boolean) => void }) {
@@ -246,7 +364,8 @@ function VirtualList({ rows, messages, onOlder, onReadingBack }: { rows: Row[]; 
   // Our own scroll-to-end passes through the top of the list; only the reader's scrolling should load more.
   const autoScrollUntil = useRef(0);
   const nearBottom = useRef(true);
-  const [jump, setJump] = useState(false);
+  // The way back down: offered once the newest message is more than a screen away, and says so when one arrived.
+  const [jump, setJump] = useState<'' | 'back' | 'new'>('');
   // Reading back starts with the reader's own scroll upwards and ends near the newest message, so the list growing
   // or shrinking (as the tab bar steps aside or returns) can't flip it back and forth.
   const lastTop = useRef(0);
@@ -283,16 +402,15 @@ function VirtualList({ rows, messages, onOlder, onReadingBack }: { rows: Row[]; 
     if (!was || (first !== was.first && last !== was.last)) {
       // First render or another channel: start at the latest message.
       nearBottom.current = true;
-      setJump(false);
+      setJump('');
       toEnd();
     } else if (last !== was.last) {
       // A new message: follow it when the reader is at the bottom (or wrote it), else offer the pill.
       const lastMsg = messages[messages.length - 1];
-      const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
       if (nearBottom.current || lastMsg?.userId === snap.me) {
         toEnd();
         popIn.current = true;
-      } else if (distance > JUMP_AFTER) setJump(true);
+      } else setJump('new');
     } else if (was.first && first !== was.first) {
       // Older messages were added above: keep what the reader was looking at where it was.
       el.scrollTop += el.scrollHeight - was.height;
@@ -304,6 +422,15 @@ function VirtualList({ rows, messages, onOlder, onReadingBack }: { rows: Row[]; 
     // Skipped while the pane is collapsed (mid-animation, hidden), or it would pull in everything.
     if (onOlder && el.clientHeight > 100 && el.scrollHeight <= el.clientHeight) onOlder();
   });
+
+  // The composer growing (a longer draft, attached files) takes room from the list; at the newest message, stay there.
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const sized = new ResizeObserver(() => { if (nearBottom.current) el.scrollTop = el.scrollHeight; });
+    sized.observe(el);
+    return () => sized.disconnect();
+  }, []);
 
   // A message that just arrived pops in; the initial render is handled by the channel-switch stagger.
   useEffect(() => {
@@ -318,7 +445,10 @@ function VirtualList({ rows, messages, onOlder, onReadingBack }: { rows: Row[]; 
     const el = e.currentTarget;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     nearBottom.current = distance < NEAR_BOTTOM;
-    if (nearBottom.current && jump) setJump(false);
+    // Not during our own scroll to the end, which passes through the distance that offers the pill.
+    if (nearBottom.current) setJump('');
+    else if (distance > el.clientHeight && Date.now() > autoScrollUntil.current) setJump((j) => j || 'back');
+    else if (distance <= el.clientHeight) setJump((j) => (j === 'back' ? '' : j));
     const up = el.scrollTop < lastTop.current;
     lastTop.current = el.scrollTop;
     if (nearBottom.current) onReadingBack?.(false);
@@ -344,8 +474,8 @@ function VirtualList({ rows, messages, onOlder, onReadingBack }: { rows: Row[]; 
         </div>
       </div>
       {jump && (
-        <button className="jump-latest" onClick={() => { setJump(false); toEnd(); }}>
-          Jump to latest <span aria-hidden>↓</span>
+        <button className={`jump-latest ${jump}`} onClick={() => { setJump(''); toEnd(); }}>
+          {jump === 'new' ? 'New messages' : 'Jump to latest'} <span aria-hidden>↓</span>
         </button>
       )}
     </div>

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actorFromSnapshot, dayText, dropOn, dueText, durationText, flowOf, enteredStageAt, itemFlags, itemFromMessage, itemState, matchesText, nextStep, overdue, rowActions, sentBackOf, shows, teamFromValue, teamName, teamValue, timelineText, type RowAction } from './pipelineView.ts';
+import { actorFromSnapshot, dayText, dropOn, dueText, durationText, flowOf, enteredStageAt, itemFlags, itemFromMessage, itemState, matchesText, nextStep, overdue, rowActions, sentBackOf, shows, teamFromValue, teamName, teamValue, timelineText, whenText, type RowAction } from './pipelineView.ts';
 import type { Pipeline, WorkItem } from './pipelines.ts';
 import type { Snapshot, Teamspace, User } from './types.ts';
 
@@ -147,6 +147,7 @@ test('next step says plainly what happens next, and whose move it is', async () 
   const base = { id: 'i', pipelineId: 'p', title: 'Door', notes: '', stageId: 'a', state: 'active', checks: { a: [{ text: 'Mockups', done: false }] }, files: [], links: [], comments: [], timeline: [], createdBy: 'ann', createdAt: 0, updatedAt: 0 } as unknown as WorkItem;
   assert.deepEqual(nextStep(line, base, onA, team), { text: 'Your team’s turn: 1 checklist item left, then hand it to Build', mine: true, tone: 'action', action: 'checklist' });
   assert.equal(nextStep(line, base, onB, team).text, 'With Design (Team)');
+  assert.equal(nextStep(line, base, onB, () => 'design').text, 'With Design', 'a team named like its stage is said once');
   const ready = { ...base, checks: { a: [{ text: 'Mockups', done: true }] } } as WorkItem;
   assert.equal(nextStep(line, ready, onA, team).action, 'handoff');
   const sent = { ...ready, handoff: { from: 'a', to: 'b', by: 'ann', note: '', at: 0 } } as WorkItem;
@@ -258,6 +259,9 @@ test('dates read as days, never as yyyy-mm-dd', () => {
   assert.equal(dayText('2026-12-19'), 'Sat 19 Dec');
   assert.equal(dayText('1970-01-12'), 'Mon 12 Jan');
   assert.equal(dayText('not a date'), 'not a date');
+  const now = new Date(2026, 11, 26, 12).getTime();
+  assert.equal(whenText(new Date(2026, 11, 25, 9).getTime(), now), 'Fri 25 Dec');
+  assert.equal(whenText(new Date(2025, 11, 25, 9).getTime(), now), 'Thu 25 Dec 2025', 'another year is named');
 });
 
 test('the board’s Show choices count only active items, and have no "waiting"', () => {

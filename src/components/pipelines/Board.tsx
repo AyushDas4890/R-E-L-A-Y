@@ -484,7 +484,7 @@ export function Board({ ctx, pipeline, stageId, show: showProp }: BoardProps) {
       {emptyState()}
       {ctx.isNarrow ? narrow() : (
         <ScrollableArea axis="inline" label={`${pipeline.name} board`}>
-          <HStack gap={3} vAlign="start" paddingBlockEnd={2}>
+          <HStack gap={3} vAlign="start" paddingBlockEnd={2} className="pl-cols">
             {columns.map(wideColumn)}
             {doneColumn()}
           </HStack>

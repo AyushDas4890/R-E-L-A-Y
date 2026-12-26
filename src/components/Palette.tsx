@@ -3,14 +3,14 @@ import type { Message, SearchHit } from '../types.ts';
 import { findDecisions, findFiles, findItems, messageMatches, SEARCH_LIMITS } from '../findWork.ts';
 import { useRelayCtx } from '../ctx.ts';
 import { channelLabel } from '../format.tsx';
-import { searchAnswer } from '../premium.ts';
-import { COMMANDS, rankCommands, type Command } from '../commands.ts';
+import { plainText, searchAnswer } from '../premium.ts';
+import { COMMANDS, markParts, rankCommands, snippetAround, type Command } from '../commands.ts';
 import { readRecentEntries, recordRecent } from '../recent.ts';
 import { pageLabel } from '../sidebar.ts';
 import { Avatar } from './Avatar.tsx';
 import { Icon, type IconName } from './Icon.tsx';
 
-const COMMAND_ICONS: Record<Command['group'], IconName> = { Navigate: 'chevron', Create: 'plus', Preferences: 'settings', Admin: 'settings' };
+const COMMAND_ICONS: Record<Command['group'], IconName> = { Navigate: 'chevron', Create: 'plus', Preferences: 'sliders', Admin: 'settings' };
 
 // One rendered row. Every row in every section sits in a single flat list, so the arrow keys walk them in order.
 interface Row {
@@ -27,6 +27,9 @@ interface Row {
 const optionId = (key: string) => `palette-opt-${key.replace(/[^\w-]/g, '-')}`;
 const hitIcon = (h: SearchHit) => h.icon || (h.kind === 'database' ? '🗂️' : h.kind === 'row' ? '▫️' : '📄');
 
+// Text with the searched words marked.
+const Hit = ({ text, needle }: { text: string; needle: string }) => <>{markParts(text, needle).map((p, i) => (p.hit ? <mark key={i}>{p.text}</mark> : p.text))}</>;
+
 export interface SearchPaletteProps {
   onClose: () => void;
   onPick: (channelId: string, threadId?: string) => void;
@@ -34,14 +37,17 @@ export interface SearchPaletteProps {
   onCommand: (id: string) => void;
   onPerson: (userId: string) => void;
   isAdmin: boolean;
+  // The open channel or page (a Recent id): already here, so not offered as recent.
+  here?: string;
 }
 
-export function SearchPalette({ onClose, onPick, onOpenPage, onCommand, onPerson, isAdmin }: SearchPaletteProps) {
-  const { snap, send, listen, openPipelineItem, openDecision } = useRelayCtx();
+export function SearchPalette({ onClose, onPick, onOpenPage, onCommand, onPerson, isAdmin, here }: SearchPaletteProps) {
+  const { snap, send, listen, online, openPipelineItem, openDecision } = useRelayCtx();
   // Messages are searched on the server too, so older ones (not loaded in this tab) are found.
   const [older, setOlder] = useState<{ q: string; hits: Message[] } | null>(null);
   const [q, setQ] = useState('');
-  const [active, setActive] = useState(0);
+  // The highlighted row by key, so results that arrive late never move the highlight to another row.
+  const [active, setActive] = useState<string | null>(null);
   const [pages, setPages] = useState<{ q: string; hits: SearchHit[] } | null>(null);
   // Read once per opening, so picking something does not reshuffle the list underneath the pointer.
   const [recent] = useState(readRecentEntries);
@@ -68,21 +74,35 @@ export function SearchPalette({ onClose, onPick, onOpenPage, onCommand, onPerson
     return () => clearTimeout(t);
   }, [needle, commandMode, send]);
   const inputRef = useRef<HTMLInputElement>(null);
-  useEffect(() => inputRef.current?.focus(), []);
+  // Focus comes in with the palette and goes back where it was, unless picking a result opened another dialog.
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    inputRef.current?.focus();
+    return () => { setTimeout(() => { if (opener?.isConnected && (!document.activeElement || document.activeElement === document.body)) opener.focus(); }, 0); };
+  }, []);
+  // Escape works wherever the focus is, not only in the field.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); onClose(); } };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose]);
 
   const rows = useMemo<Row[]>(() => {
     const out: Row[] = [];
     const lower = needle.toLowerCase();
+    const hit = (text: string) => <Hit text={text} needle={needle} />;
+    // A message as plain words, cut around what was searched for.
+    const words = (text: string) => hit(snippetAround(plainText(text.replace(/<!g:([\w-]+)>/g, (_, id: string) => `@${snap.groups.find((g) => g.id === id)?.handle ?? 'group'}`), snap.users), needle));
     const allowed = rankCommands('', COMMANDS, isAdmin);
     const commandRow = (c: Command, section: string, key = `cmd-${c.id}`): Row => ({
-      key, section, icon: <Icon n={COMMAND_ICONS[c.group]} />, title: c.label, hint: c.hint ?? c.group,
+      key, section, icon: <Icon n={COMMAND_ICONS[c.group]} />, title: hit(c.label), hint: c.hint ?? (section === 'Commands' ? c.group : 'Command'),
       run: () => {
         recordRecent(`cmd:${c.id}`);
         onClose(); // First, so a command that opens another modal is the one left open.
         onCommand(c.id);
       },
     });
-    const channelIcon = (kind: string) => (kind === 'dm' ? '●' : kind === 'private' ? <Icon n="lock" size={14} /> : '#');
+    const channelIcon = (kind: string) => (kind === 'dm' ? <Icon n="message" /> : kind === 'private' ? <Icon n="lock" /> : <Icon n="hash" />);
     const openChannel = (id: string) => () => {
       recordRecent(`ch:${id}`);
       onPick(id);
@@ -102,9 +122,20 @@ export function SearchPalette({ onClose, onPick, onOpenPage, onCommand, onPerson
       return out;
     }
 
+    // A question's answer comes first: it is what Enter should open.
+    const answer = /\?\s*$/.test(q) ? searchAnswer(q, snap.messages) : null;
+    if (answer) {
+      out.push({
+        key: `a-${answer.id}`, section: 'Answer', className: 'answer', icon: <Icon n="sparkles" />,
+        title: <><strong>Best answer</strong> from {snap.users[answer.userId]?.name} in {channelLabel(snap.channels[answer.channelId], snap.users, snap.me)}</>,
+        detail: words(answer.text), run: () => onPick(answer.channelId, answer.threadId ?? answer.id),
+      });
+    }
+
     if (!lower) {
       for (const r of recent) {
         if (out.length >= 8) break;
+        if (r.id === here) continue;
         const sep = r.id.indexOf(':');
         if (sep < 0) continue; // Malformed entry with no kind.
         const kind = r.id.slice(0, sep);
@@ -115,7 +146,7 @@ export function SearchPalette({ onClose, onPick, onOpenPage, onCommand, onPerson
         const u = kind === 'u' && !snap.users[id]?.inactive ? snap.users[id] : undefined;
         const p = kind === 'p' && onOpenPage ? snap.pages.find((x) => x.id === id && !x.trashed) : undefined;
         if (c) out.push(commandRow(c, 'Recent', key));
-        else if (ch) out.push({ key, section: 'Recent', icon: channelIcon(ch.kind), title: channelLabel(ch, snap.users, snap.me), hint: 'Channel', run: openChannel(id) });
+        else if (ch) out.push({ key, section: 'Recent', icon: channelIcon(ch.kind), title: channelLabel(ch, snap.users, snap.me), hint: ch.kind === 'dm' ? 'Message' : 'Channel', run: openChannel(id) });
         else if (u) out.push({ key, section: 'Recent', icon: <Avatar user={u} size={20} />, title: u.name, hint: 'Person', run: openPerson(id) });
         else if (p) {
           // Where the page lives, so two pages of the same name (or two untitled ones) can be told apart.
@@ -123,32 +154,36 @@ export function SearchPalette({ onClose, onPick, onOpenPage, onCommand, onPerson
           out.push({ key, section: 'Recent', icon: <span aria-hidden>{p.icon || '📄'}</span>, title: pageLabel(p), hint: parent ? `in ${pageLabel(parent)}` : 'Page', run: openPage(id) });
         }
       }
-    } else {
-      for (const c of rankCommands(needle, COMMANDS, isAdmin).slice(0, 5)) out.push(commandRow(c, 'Commands'));
+    }
+
+    // Before typing, only channels that aren't in Recent already.
+    const shown = new Set(out.map((r) => r.key));
+    const channels = Object.values(snap.channels)
+      .map((c) => ({ c, label: channelLabel(c, snap.users, snap.me) }))
+      .filter((x) => (lower ? x.label.toLowerCase().includes(lower) : x.c.kind !== 'dm' && x.c.members.includes(snap.me) && !shown.has(`recent-ch:${x.c.id}`)))
+      .slice(0, 6);
+    for (const { c, label } of channels) out.push({ key: `ch-${c.id}`, section: 'Channels', icon: channelIcon(c.kind), title: hit(label), hint: !lower ? undefined : c.kind === 'dm' ? 'Message' : 'Channel', run: openChannel(c.id) });
+
+    if (lower) {
       const people = Object.values(snap.users)
         .filter((u) => !u.inactive && (u.name.toLowerCase().includes(lower) || (u.title ?? '').toLowerCase().includes(lower)))
         .slice(0, 5);
       for (const u of people) {
-        out.push({ key: `u-${u.id}`, section: 'People', icon: <Avatar user={u} size={20} />, title: u.name, detail: u.title || undefined, run: openPerson(u.id) });
+        out.push({ key: `u-${u.id}`, section: 'People', icon: <Avatar user={u} size={20} />, title: hit(u.name), detail: u.title ? hit(u.title) : undefined, run: openPerson(u.id) });
       }
+      for (const c of rankCommands(needle, COMMANDS, isAdmin).slice(0, 5)) out.push(commandRow(c, 'Commands'));
     }
-
-    const channels = Object.values(snap.channels)
-      .map((c) => ({ c, label: channelLabel(c, snap.users, snap.me) }))
-      .filter((x) => !lower || x.label.toLowerCase().includes(lower))
-      .slice(0, 6);
-    for (const { c, label } of channels) out.push({ key: `ch-${c.id}`, section: 'Channels', icon: channelIcon(c.kind), title: label, run: openChannel(c.id) });
 
     if (onOpenPage && pages && lower && pages.q === needle) {
       for (const h of pages.hits.slice(0, 8)) {
-        out.push({ key: `p-${h.id}`, section: 'Pages', icon: <span aria-hidden>{hitIcon(h)}</span>, title: h.title, detail: h.snippet ? h.snippet.slice(0, 100) : undefined, run: openPage(h.id) });
+        out.push({ key: `p-${h.id}`, section: 'Pages', icon: <span aria-hidden>{hitIcon(h)}</span>, title: hit(h.title || 'Untitled'), detail: h.snippet ? words(h.snippet) : undefined, run: openPage(h.id) });
       }
     }
 
     if (lower) {
       for (const d of findDecisions((snap.decisions ?? []).filter((x) => Object.hasOwn(snap.channels, x.channelId)), lower)) {
         out.push({
-          key: `d-${d.id}`, section: 'Decisions', icon: <Icon n="gavel" />, title: d.title,
+          key: `d-${d.id}`, section: 'Decisions', icon: <Icon n="gavel" />, title: hit(d.title),
           detail: `${d.status === 'open' ? 'Open' : d.status === 'done' ? 'Done' : 'Dropped'}${d.owner ? ` · ${snap.users[d.owner]?.name ?? 'Someone'}` : ''}${d.due ? ` · due ${d.due}` : ''}`,
           run: () => { onClose(); openDecision(d.id); },
         });
@@ -157,7 +192,7 @@ export function SearchPalette({ onClose, onPick, onOpenPage, onCommand, onPerson
         const p = snap.pipelines.pipelines.find((x) => x.id === i.pipelineId);
         const stage = p?.stages.find((st) => st.id === i.stageId)?.name;
         out.push({
-          key: `wi-${i.id}`, section: 'Pipeline items', icon: <Icon n="route" />, title: i.title,
+          key: `wi-${i.id}`, section: 'Pipeline items', icon: <Icon n="route" />, title: hit(i.title),
           detail: `${p?.name ?? ''} · ${i.state === 'done' ? 'Done' : stage ?? ''}${i.blocked ? ' · Blocked' : ''}`,
           run: () => { onClose(); openPipelineItem(i.id); },
         });
@@ -167,7 +202,7 @@ export function SearchPalette({ onClose, onPick, onOpenPage, onCommand, onPerson
       for (const f of findFiles([...snap.messages, ...fromServer], snap.pipelines, lower)) {
         const w = f.where;
         out.push({
-          key: `f-${f.key}`, section: 'Files', icon: <Icon n="file" />, title: f.name,
+          key: `f-${f.key}`, section: 'Files', icon: <Icon n="file" />, title: hit(f.name),
           detail: w.kind === 'item' ? `On “${w.title}” in Pipelines` : `In ${channelLabel(snap.channels[w.channelId], snap.users, snap.me)} · ${new Date(f.at).toLocaleDateString()}`,
           run: w.kind === 'item' ? () => { onClose(); openPipelineItem(w.itemId); } : () => onPick(w.channelId, w.threadId ?? w.messageId),
         });
@@ -178,25 +213,18 @@ export function SearchPalette({ onClose, onPick, onOpenPage, onCommand, onPerson
         out.push({
           key: `m-${m.id}`, section: 'Messages', icon: <Icon n="message" />,
           title: <><strong>{snap.users[m.userId]?.name}</strong> in {channelLabel(snap.channels[m.channelId], snap.users, snap.me)}</>,
-          detail: m.text.slice(0, 100), run: () => onPick(m.channelId, m.threadId ?? m.id),
+          detail: words(m.text), hint: new Date(m.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }), run: () => onPick(m.channelId, m.threadId ?? m.id),
         });
       }
     }
 
-    const answer = /\?\s*$/.test(q) ? searchAnswer(q, snap.messages) : null;
-    if (answer) {
-      out.push({
-        key: `a-${answer.id}`, section: 'Answer', className: 'answer', icon: <Icon n="sparkles" />,
-        title: <><strong>Best answer</strong> from {snap.users[answer.userId]?.name} in {channelLabel(snap.channels[answer.channelId], snap.users, snap.me)}</>,
-        detail: answer.text.slice(0, 200), run: () => onPick(answer.channelId, answer.threadId ?? answer.id),
-      });
-    }
     return out;
-  }, [q, needle, commandMode, snap, pages, older, recent, isAdmin, onClose, onPick, onOpenPage, onCommand, onPerson, openDecision, openPipelineItem]);
+  }, [q, needle, commandMode, snap, pages, older, recent, isAdmin, here, onClose, onPick, onOpenPage, onCommand, onPerson, openDecision, openPipelineItem]);
 
-  // A new query starts at the top; a shrinking list never leaves the highlight past the end.
-  useEffect(() => setActive(0), [q]);
-  const current = rows.length ? Math.min(active, rows.length - 1) : -1;
+  // A new query starts at the top, and so does a highlight whose row is gone.
+  const current = rows.length ? Math.max(0, rows.findIndex((r) => r.key === active)) : -1;
+  // Older messages and pages come from the server a moment after the rest.
+  const searching = online && !commandMode && ((needle.length >= 2 && !!onOpenPage && pages?.q !== needle) || (needle.length >= SEARCH_LIMITS.minQuery && older?.q !== needle));
   const activeId = current >= 0 ? optionId(rows[current].key) : undefined;
   useEffect(() => {
     if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: 'nearest' });
@@ -205,8 +233,10 @@ export function SearchPalette({ onClose, onPick, onOpenPage, onCommand, onPerson
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     const n = rows.length;
     let next: number | null = null;
-    if (e.key === 'Escape') onClose();
-    else if (e.key === 'Enter' && current >= 0) rows[current].run();
+    // One field, nothing to tab to: Tab stays here rather than wandering into the page behind.
+    if (e.key === 'Tab') return e.preventDefault();
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter' && current >= 0) rows[current].run();
     else if (!n) return;
     else if (e.key === 'ArrowDown') next = (current + 1) % n;
     else if (e.key === 'ArrowUp') next = (current - 1 + n) % n;
@@ -214,24 +244,34 @@ export function SearchPalette({ onClose, onPick, onOpenPage, onCommand, onPerson
     else if (e.key === 'End') next = n - 1;
     else return;
     e.preventDefault();
-    if (next !== null) setActive(next);
+    if (next !== null) setActive(rows[next].key);
   };
 
   return (
     <div className="scrim top" onMouseDown={onClose}>
-      <div className="palette" role="dialog" aria-label="Search and commands" onMouseDown={(e) => e.stopPropagation()}>
+      <div className="palette" role="dialog" aria-modal="true" aria-label="Search and commands" onMouseDown={(e) => e.stopPropagation()}>
+        <div className="palette-field">
+        <Icon n="search" size={18} />
         <input
           ref={inputRef}
           value={q}
-          placeholder="Search, type > for commands, or ask a question ending in ?"
+          type="text"
+          placeholder={`Search ${snap.workspace.name}`}
+          aria-label="Search or run a command"
+          enterKeyHint="go"
+          autoComplete="off"
+          spellCheck={false}
           role="combobox"
           aria-expanded={rows.length > 0}
           aria-controls="palette-listbox"
           aria-autocomplete="list"
           aria-activedescendant={activeId}
-          onChange={(e) => setQ(e.target.value)}
+          onChange={(e) => { setQ(e.target.value); setActive(null); }}
           onKeyDown={onKeyDown}
         />
+        {searching && <span className="palette-busy" aria-hidden />}
+        <button type="button" className="icon-btn" aria-label="Close search" tabIndex={-1} onClick={onClose}><Icon n="close" /></button>
+        </div>
         <div className="palette-results" role="listbox" id="palette-listbox" aria-label="Results">
           {rows.map((r, i) => (
             <div key={r.key} role="presentation">
@@ -241,11 +281,11 @@ export function SearchPalette({ onClose, onPick, onOpenPage, onCommand, onPerson
                 role="option"
                 aria-selected={i === current}
                 className={`palette-option${r.className ? ` ${r.className}` : ''}${i === current ? ' is-active' : ''}`}
-                onMouseMove={() => i !== current && setActive(i)}
+                onMouseMove={() => i !== current && setActive(r.key)}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={r.run}
               >
-                <span className="palette-icon">{r.icon}</span>
+                <span className="palette-icon" aria-hidden>{r.icon}</span>
                 <div className="palette-text">
                   <span className="palette-title">{r.title}</span>
                   {r.detail && <small>{r.detail}</small>}
@@ -254,7 +294,21 @@ export function SearchPalette({ onClose, onPick, onOpenPage, onCommand, onPerson
               </div>
             </div>
           ))}
-          {needle && rows.length === 0 && <p className="muted pad">No matches.</p>}
+        </div>
+        {rows.length === 0 && (
+          <div className="palette-none">
+            {searching ? <p>Searching…</p> : (
+              <>
+                <p>{needle ? <>Nothing found for <b>{needle}</b></> : 'Nothing here yet'}</p>
+                <small>{commandMode ? 'Clear the > to search messages, people and pages.' : online ? 'Try fewer or different words, or type > to see every command.' : 'You’re offline, so only what is already open was searched.'}</small>
+              </>
+            )}
+          </div>
+        )}
+        <p className="sr-only" role="status">{needle && !searching ? (rows.length === 1 ? '1 result' : `${rows.length} results`) : ''}</p>
+        <div className="palette-foot" aria-hidden>
+          <span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>↵</kbd> open</span><span><kbd>esc</kbd> close</span>
+          <span className="palette-tips"><kbd>&gt;</kbd> commands <kbd>?</kbd> ask a question</span>
         </div>
       </div>
     </div>

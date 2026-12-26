@@ -25,23 +25,38 @@ export interface CompanyCounts {
   decisionsDue: number;
 }
 
+// The one name of each place, used by the sidebar, the tab bar, the crumbs, the palette and the tab title.
+export const PLACE_NAME: Record<CompanyRow | 'library', string> = {
+  home: 'Overview', tasks: 'My tasks', activity: 'Inbox', dms: 'Messages', directory: 'People', huddles: 'Huddles', calendar: 'Calendar',
+  saved: 'Later', workflows: 'Workflows', pipelines: 'Pipelines', decisions: 'Decisions', analytics: 'Analytics', library: 'Templates',
+};
+
 /** The Company section, in order. Analytics only for admins, because only they can open the admin console. */
 export function companyRows(c: CompanyCounts): CompanyRowInfo[] {
-  const rows: CompanyRowInfo[] = [
-    { id: 'home', label: 'Overview', icon: 'home', badge: 0 },
-    { id: 'tasks', label: 'My tasks', icon: 'checkSquare', badge: 0 },
-    { id: 'activity', label: 'Updates', icon: 'inbox', badge: c.updates },
-    { id: 'dms', label: 'Messages', icon: 'message', badge: c.directMessages },
-    { id: 'directory', label: 'People', icon: 'users', badge: 0 },
-    { id: 'huddles', label: 'Huddles', icon: 'headphones', badge: c.liveHuddles, live: true },
-    { id: 'calendar', label: 'Calendar', icon: 'calendar', badge: 0 },
-    { id: 'saved', label: 'Later', icon: 'bookmark', badge: 0 },
-    { id: 'workflows', label: 'Workflows', icon: 'zap', badge: 0 },
-    { id: 'pipelines', label: 'Pipelines', icon: 'route', badge: c.handoffs },
-    { id: 'decisions', label: 'Decisions', icon: 'gavel', badge: c.decisionsDue },
+  const rows: Omit<CompanyRowInfo, 'label'>[] = [
+    { id: 'home', icon: 'home', badge: 0 },
+    { id: 'tasks', icon: 'checkSquare', badge: 0 },
+    { id: 'activity', icon: 'inbox', badge: c.updates },
+    { id: 'dms', icon: 'message', badge: c.directMessages },
+    { id: 'directory', icon: 'users', badge: 0 },
+    { id: 'huddles', icon: 'headphones', badge: c.liveHuddles, live: true },
+    { id: 'calendar', icon: 'calendar', badge: 0 },
+    { id: 'saved', icon: 'bookmark', badge: 0 },
+    { id: 'workflows', icon: 'zap', badge: 0 },
+    { id: 'pipelines', icon: 'route', badge: c.handoffs },
+    { id: 'decisions', icon: 'gavel', badge: c.decisionsDue },
   ];
-  if (c.admin) rows.push({ id: 'analytics', label: 'Analytics', icon: 'chart', badge: c.flagged });
-  return rows;
+  if (c.admin) rows.push({ id: 'analytics', icon: 'chart', badge: c.flagged });
+  return rows.map((r) => ({ ...r, label: PLACE_NAME[r.id] }));
+}
+
+// Always in the Company section. The rest folds behind "More", so channels start within the first screen.
+const EVERYDAY: CompanyRow[] = ['home', 'tasks', 'activity', 'dms', 'directory', 'calendar'];
+
+/** The Company rows to draw while "More" is closed, and how many it holds. One with a badge, or open right now, never hides. */
+export function foldRows(rows: CompanyRowInfo[], open: boolean, active: CompanyRow | null): { shown: CompanyRowInfo[]; hidden: number } {
+  const shown = open ? rows : rows.filter((r) => EVERYDAY.includes(r.id) || r.badge > 0 || r.id === active);
+  return { shown, hidden: rows.length - shown.length };
 }
 
 export const SPACES_SHOWN = 4;

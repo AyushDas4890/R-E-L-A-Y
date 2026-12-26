@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SPACES_SHOWN, companyRows, pageLabel, personLabel, roleLine, searchHint, spaceHue, visibleSpaceIds } from './sidebar.ts';
+import { PLACE_NAME, SPACES_SHOWN, companyRows, foldRows, pageLabel, personLabel, roleLine, searchHint, spaceHue, visibleSpaceIds } from './sidebar.ts';
 
 const counts = { admin: false, updates: 3, directMessages: 2, liveHuddles: 1, flagged: 4, handoffs: 5, decisionsDue: 6 };
 
@@ -17,6 +17,17 @@ test('company rows map to real views and carry their counts', () => {
 test('analytics shows only for admins, with flagged messages as its badge', () => {
   assert.equal(companyRows(counts).some((r) => r.id === 'analytics'), false);
   assert.equal(companyRows({ ...counts, admin: true }).at(-1)?.badge, 4);
+});
+
+test('the rarer company rows fold away, but never one with a badge or the open one', () => {
+  const quiet = companyRows({ admin: true, updates: 0, directMessages: 0, liveHuddles: 0, flagged: 0, handoffs: 0, decisionsDue: 0 });
+  const ids = (r: ReturnType<typeof foldRows>) => r.shown.map((x) => x.id);
+  assert.deepEqual(ids(foldRows(quiet, false, null)), ['home', 'tasks', 'activity', 'dms', 'directory', 'calendar']);
+  assert.equal(foldRows(quiet, false, null).hidden, 6);
+  assert.ok(ids(foldRows(quiet, false, 'saved')).includes('saved'));
+  assert.ok(ids(foldRows(companyRows(counts), false, null)).includes('pipelines'));
+  assert.deepEqual(foldRows(quiet, true, null), { shown: quiet, hidden: 0 });
+  assert.ok(quiet.every((r) => r.label === PLACE_NAME[r.id]));
 });
 
 test('spaces past the first four hide behind Show N more', () => {

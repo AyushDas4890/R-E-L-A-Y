@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSpan, endAt, lanes, localeFirstDay, moveToDay, moveToTime, nudge, sourceColor, spanOf, stepAnchor, stretch, viewDays } from './calendarMath.ts';
+import { buildSpan, endAt, lanes, localeFirstDay, moveToDay, moveToTime, nudge, sourceColor, sourceHues, spanOf, stepAnchor, stretch, viewDays } from './calendarMath.ts';
 
 test('moveToDay keeps time of day and length, across month ends', () => {
   assert.deepEqual(moveToDay({ start: '2026-11-20' }, '2026-12-02'), { start: '2026-12-02' });
@@ -60,6 +60,16 @@ test('weeks start on the locale’s first day', () => {
 test('a source keeps its colour', () => {
   assert.equal(sourceColor('db-1'), sourceColor('db-1'));
   assert.ok(['blue', 'green', 'purple', 'pink', 'yellow', 'red'].includes(sourceColor('anything')));
+});
+
+test('sources on one calendar get different colours, and Relay’s own never clash with a database', () => {
+  const dbs = ['a', 'g', 'm', 's', 'y', 'b'];
+  assert.equal(sourceColor('a'), sourceColor('g'), 'these two want the same colour');
+  const hues = sourceHues([...dbs, 'relay:reminders', 'relay:scheduled', 'relay:due']);
+  assert.equal(new Set(hues.values()).size, 9);
+  assert.equal(hues.get('a'), sourceColor('a'), 'the first keeps its usual one');
+  assert.equal(hues.get('relay:due'), 'teal');
+  assert.equal(sourceHues([...dbs, 'c']).get('c'), sourceColor('c'), 'a seventh database shares its usual one');
 });
 
 test('nudge moves by days and, when timed, by minutes, keeping length and shape', () => {

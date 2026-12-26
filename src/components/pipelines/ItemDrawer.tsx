@@ -37,7 +37,7 @@ import { List, ListItem } from '@astryxdesign/core/List';
 import { Icon as AxIcon } from '@astryxdesign/core/Icon';
 import { useAnimatedLayout, useAnnounce, useMediaQuery, type AnimatedLayout } from '@astryxdesign/core/hooks';
 import { checksAt, LIMITS, sees, stageIndex, stageOf, type Pipeline, type PipelineEvent, type TimelineEntry, type WorkItem } from '../../pipelines.ts';
-import { actorFromSnapshot, dueText, itemState, nextStep, rowActions, sentBackOf, timelineText, type ItemStateKind, type RowActionId } from '../../pipelineView.ts';
+import { actorFromSnapshot, dueText, itemState, nextStep, rowActions, sentBackOf, timelineText, whenText, type ItemStateKind, type RowActionId } from '../../pipelineView.ts';
 import { Icon } from '../Icon.tsx';
 import { ActionPanel } from './ActionPanel.tsx';
 import { NeedsFirst } from './NeedsFirst.tsx';
@@ -295,7 +295,7 @@ function ItemBody({ ctx, pipeline, item, panel, onPanelChange, moveTo, renaming,
     const finished = [...item.timeline].reverse().find((e) => e.kind === 'finished');
     const last = pipeline.stages.at(-1)?.name;
     helpers.push(finished
-      ? <>Finished {at(finished.at, 'date_weekday')}{last ? ` by ${last}` : ''}.</>
+      ? `Finished ${whenText(finished.at, ctx.now)}${last ? ` by ${last}` : ''}.`
       : 'Finished.');
   } else if (pipeline.archived) {
     // nextStep already says the pipeline is archived; nothing can be done to the item.
@@ -340,7 +340,7 @@ function ItemBody({ ctx, pipeline, item, panel, onPanelChange, moveTo, renaming,
     banner = <Banner status="warning" title={<>{sentBack.stageName} sent it back {at(sentBack.at, 'relative')}{said}. Fix what's missing, then hand it off again.</>} />;
   } else if (item.blocked && active) {
     const reason = item.blocked.reason.trim() ? `: “${item.blocked.reason.trim()}”` : '';
-    banner = <Banner status="error" title={<>Blocked since {at(item.blocked.at, 'date_weekday')} by {ctx.nameOf(item.blocked.by)}{reason}</>} />;
+    banner = <Banner status="error" title={`Blocked since ${whenText(item.blocked.at, ctx.now)} by ${ctx.nameOf(item.blocked.by)}${reason}`} />;
   } else if (active && lastDep?.kind === 'ready') {
     banner = <Banner status="success" title="Everything it needed first is finished." />;
   } else if (sourceChannel) {
@@ -351,6 +351,11 @@ function ItemBody({ ctx, pipeline, item, panel, onPanelChange, moveTo, renaming,
       </HStack>
     );
   }
+
+  // The banner already gives the reason, so the sentence under it says only what to do (or who has it).
+  let headline = step.text;
+  if (sentBack && !item.blocked && step.mine) headline = `Fix it, then hand it to ${next?.name ?? 'the next stage'} again`;
+  else if (item.blocked && active && !sentBack && !pipeline.archived) headline = step.mine ? 'Unblock it when it can go on' : `Blocked on ${stage?.name ?? 'its stage'}`;
 
   // More actions: Mark blocked, Take back (sender side), Send back (receiver side), then Move for managers.
   const more: DropdownMenuOption[] = [];
@@ -485,7 +490,7 @@ function ItemBody({ ctx, pipeline, item, panel, onPanelChange, moveTo, renaming,
             <HStack gap={2} vAlign="start">
               <StackItem size="fill">
                 <VStack gap={1}>
-                  <Heading level={4} color={step.mine ? 'accent' : 'primary'}>{step.text}</Heading>
+                  <Heading level={4} color={step.mine ? 'accent' : 'primary'}>{headline}</Heading>
                   <VStack className="pl-swap" data-showing={showing ? 'confirm' : 'state'} gap={0}>
                     <HStack className="pl-swap__a" gap={1} wrap="wrap" aria-hidden={showing || undefined}>
                       <StateTokens ctx={ctx} pipeline={pipeline} item={item} />
@@ -512,7 +517,7 @@ function ItemBody({ ctx, pipeline, item, panel, onPanelChange, moveTo, renaming,
         <Stepper activeStep={item.state === 'done' ? pipeline.stages.length : Math.max(0, at0)} orientation={ctx.isNarrow ? 'vertical' : 'horizontal'} label="Where it is"
           indicatorPosition="on-track" density="compact">
           {pipeline.stages.map((s, i) => (
-            <Step key={s.id} step={i} label={s.name} description={ctx.isEveryone(s.team) ? 'Everyone' : ctx.teamLabel(s.team)}
+            <Step key={s.id} step={i} label={s.name} description={ctx.teamLabel(s.team).toLowerCase() === s.name.trim().toLowerCase() ? undefined : ctx.teamLabel(s.team)}
               status={active && i === at0 && item.blocked ? 'error' : undefined} />
           ))}
         </Stepper>
@@ -559,7 +564,7 @@ function ItemBody({ ctx, pipeline, item, panel, onPanelChange, moveTo, renaming,
           <MetadataListItem label="Due">
             <VStack gap={1}>
               <DateInput label="Due" isLabelHidden value={item.due as ComponentProps<typeof DateInput>['value']} isDisabled={!working} onChange={(v) => setDue(v)} />
-              {item.due && active && <Text type="supporting" size="sm">{dueText(item.due, ctx.today)}</Text>}
+              {item.due && active && <Text type="supporting" size="sm">{dueText(item.due, ctx.today).replace(/^\((.)(.*)\)$/, (_, a: string, b: string) => a.toUpperCase() + b)}</Text>}
             </VStack>
           </MetadataListItem>
           <MetadataListItem label="Notes">
@@ -642,7 +647,7 @@ function ItemBody({ ctx, pipeline, item, panel, onPanelChange, moveTo, renaming,
         <VStack gap={3}>
           {history.map((g, gi) => (
             <VStack key={`${g.since}:${gi}`} gap={1}>
-              {g.stageId && <Heading level={4}>In {stageOf(pipeline, g.stageId)?.name ?? 'a removed stage'} · since {at(g.since, 'date_weekday')}</Heading>}
+              {g.stageId && <Heading level={4}>In {stageOf(pipeline, g.stageId)?.name ?? 'a removed stage'} · since {whenText(g.since, ctx.now)}</Heading>}
               <List density="compact">
                 {[...g.entries].reverse().map((e, i) => (
                   <ListItem key={`${e.at}:${i}`} label={timelineText(e, ctx.nameOf, pipeline)} description={at(e.at, 'auto')} />

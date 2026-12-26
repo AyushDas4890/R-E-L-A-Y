@@ -72,8 +72,8 @@ export function DatabaseView({ dbId, inline, onOpenRow }: Props) {
 
   const rows = useMemo(() => (db && view ? viewRows(db, view, api.ctx, search) : []), [db, view, api.ctx, search]);
 
-  if (api.state === 'denied') return <p className="muted db-empty">You no longer have access to this database.</p>;
-  if (!db || !view || !base) return <p className="muted db-empty">Loading database…</p>;
+  if (api.state === 'denied') return <p className="muted db-empty db">You no longer have access to this database.</p>;
+  if (!db || !view || !base) return <p className="muted db-empty db" role="status">Loading database…</p>;
 
   const readOnly = !api.canEdit;
   const patch = (p: Partial<View>) => setDrafts((d) => ({ ...d, [base.id]: { ...d[base.id], ...p } }));
@@ -97,7 +97,7 @@ export function DatabaseView({ dbId, inline, onOpenRow }: Props) {
     api.createRow({ ...seeded, ...values }, undefined, after);
   };
   const open = (rowId: string) => onOpenRow(dbId, rowId);
-  const props: ViewProps = { api, db, view, rows, onOpen: open, addRow, onEditProp: (p, a) => setEditing({ prop: p, anchor: a }), patch, readOnly };
+  const props: ViewProps = { api, db, view, rows, onOpen: open, addRow, onEditProp: (p, a) => setEditing({ prop: p, anchor: a }), patch, readOnly, searching: !!search.trim() };
 
   const body = (() => {
     switch (view.layout) {
@@ -114,33 +114,34 @@ export function DatabaseView({ dbId, inline, onOpenRow }: Props) {
 
   return (
     <section className={`db ${inline ? 'inline' : ''}`} aria-label={api.meta?.title || 'Database'}>
-      {inline && <h3 className="db-inline-title"><button onClick={() => onOpenRow(dbId, '')}>{api.meta?.icon || '🗂️'} {api.meta?.title || 'Untitled'}</button></h3>}
+      {inline && <h3 className="db-inline-title"><button onClick={() => onOpenRow(dbId, '')}>{api.meta?.icon && api.meta.icon !== '🗂️' ? api.meta.icon : <Icon n="database" size={15} />} {api.meta?.title || 'Untitled'}</button></h3>}
       <div className="db-tabs" role="tablist" aria-label="Views">
         {db.views.map((v) => (
           <button key={v.id} role="tab" aria-selected={v.id === base.id} className={`db-tab ${v.id === base.id ? 'on' : ''}`} onClick={() => setViewId(v.id)} onDoubleClick={(e) => { if (canSaveView && v.id === base.id) tab.toggle(e); }}>
-            <b aria-hidden>{layoutGlyph(drafts[v.id]?.layout ?? v.layout)}</b> {v.name}
+            {layoutGlyph(drafts[v.id]?.layout ?? v.layout)}<span>{v.name}</span>
           </button>
         ))}
-        {canSaveView && <button className="db-tab" onClick={newView.toggle} aria-label="Add a view" aria-haspopup="dialog">+</button>}
-        {canSaveView && <button className="db-tab" onClick={tab.toggle} aria-label="View options" aria-haspopup="dialog">⋯</button>}
+        {canSaveView && <button className="db-tab" onClick={newView.toggle} aria-label="Add a view" title="Add a view" aria-haspopup="dialog"><Icon n="plus" size={13} /></button>}
+        {canSaveView && <button className="db-tab" onClick={tab.toggle} aria-label="View options" title="View options" aria-haspopup="dialog"><Icon n="more" size={15} /></button>}
       </div>
       <div className="db-toolbar" role="toolbar" aria-label="Database controls">
-        <FilterButton db={db} view={view} patch={patch} />
+        <div className="db-tools">
+        <FilterButton related={api.related} db={db} view={view} patch={patch} />
         <SortButton db={db} view={view} patch={patch} />
         {(view.layout === 'table' || view.layout === 'board') && <GroupButton db={db} view={view} patch={patch} />}
         <PropsButton db={db} view={view} patch={patch} canEdit={api.canDesign && (!db.locked || api.canManage)} onNew={(a) => setEditing({ prop: null, anchor: a })} onEdit={(p, a) => setEditing({ prop: p, anchor: a })} />
-        <LayoutButton db={db} view={view} patch={patch} onSettings={() => setSettings(true)} />
-        <span className="db-spacer" />
+        <LayoutButton related={api.related} db={db} view={view} patch={patch} onSettings={() => setSettings(true)} />
+        </div>
         {searching ? (
           <input className="db-search-box" autoFocus aria-label="Search rows" placeholder="Type to search…" value={search} onChange={(e) => setSearch(e.target.value)} onBlur={() => { if (!search) setSearching(false); }} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') { setSearch(''); setSearching(false); } }} />
         ) : (
-          <button className="icon-btn" aria-label="Search rows" onClick={() => setSearching(true)}><Icon n="search" /></button>
+          <button className="icon-btn" aria-label="Search rows" title="Search rows" onClick={() => setSearching(true)}><Icon n="search" /></button>
         )}
         {db.form.enabled && <button className="db-tool" onClick={() => setForm(true)}>Form</button>}
         {!readOnly && (
           <span className="db-new">
             <button className="primary" onClick={() => addRow()}>New</button>
-            {db.templates.length > 0 && <button className="primary caret" aria-label="New from template" aria-haspopup="menu" onClick={newMenu.toggle}>▾</button>}
+            {db.templates.length > 0 && <button className="primary caret" aria-label="New from template" title="New from template" aria-haspopup="menu" onClick={newMenu.toggle}><Icon n="chevronDown" size={12} /></button>}
           </span>
         )}
       </div>
@@ -152,7 +153,7 @@ export function DatabaseView({ dbId, inline, onOpenRow }: Props) {
         </div>
       )}
       {db.locked && <p className="muted db-note">This database is locked. Its properties and views can’t be changed until it’s unlocked.</p>}
-      <div className="db-body">{body}</div>
+      <div className={`db-body lay-${view.layout}`}>{body}</div>
 
       {newMenu.isOpen && (
         <Popover anchor={newMenu.anchor} onClose={newMenu.close} width={220} align="end" label="New row">
@@ -163,7 +164,7 @@ export function DatabaseView({ dbId, inline, onOpenRow }: Props) {
       {newView.isOpen && (
         <Popover anchor={newView.anchor} onClose={newView.close} width={240} label="Add a view">
           {(Object.keys(LAYOUT_LABEL) as ViewLayout[]).map((l) => (
-            <button key={l} className="db-opt" onClick={() => { newView.close(); addView({ op: 'add', view: { layout: l } }); }}><span><b aria-hidden>{layoutGlyph(l)}</b> {LAYOUT_LABEL[l]}</span></button>
+            <button key={l} className="db-opt" onClick={() => { newView.close(); addView({ op: 'add', view: { layout: l } }); }}><span className="db-opt-name">{layoutGlyph(l)} {LAYOUT_LABEL[l]}</span></button>
           ))}
         </Popover>
       )}

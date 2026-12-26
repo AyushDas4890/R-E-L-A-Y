@@ -909,8 +909,8 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
           user.inactive = false;
           joinDefaultChannels(userId);
         }
-        // Keep profile details fresh from the identity provider.
-        user.name = name;
+        // Follow the account's name only while the person still uses it here: a name set in Settings stays.
+        if (!user.name || user.name === identity.formerName) user.name = name;
         user.avatarUrl = avatarUrl ?? user.avatarUrl;
         user.email = email ?? user.email;
         if (role === 'owner') user.role = 'owner';
@@ -2639,6 +2639,9 @@ async function route(ws: WebSocket, ev: ClientEvent): Promise<void> {
     }
     conn.onSignIn?.();
     conn.identity = identity;
+    // `seen` 0 is a profile copied from a workspace at startup: its name says nothing about the account's.
+    const before = Object.hasOwn(people.profiles, identity.userId) ? people.profiles[identity.userId] : undefined;
+    identity.formerName = before?.seen ? before.name : undefined;
     touchProfile(identity.userId, identity.name, identity.email, identity.avatarUrl);
     send(ws, { t: 'connections', state: connectionsState(identity.userId) });
     giveImageKey(ws, conn);

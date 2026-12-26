@@ -162,7 +162,6 @@
 
 /* ---------- Page header: the channel name in hand lettering on a pink marker swipe, the pen asterisk ---------- */
 [data-theme='apple-notebook'] .channel-head { background: var(--nb-sheet); backdrop-filter: none; -webkit-backdrop-filter: none; border-bottom: 1px solid var(--line); }
-[data-theme='apple-notebook'] .topic-divider { background: rgba(27, 27, 27, .2); }
 [data-theme='apple-notebook'] .channel-title h2 { font-family: var(--nb-hand); font-size: 30px; font-weight: 400; letter-spacing: 0; line-height: 1.1; color: var(--nb-ink); }
 [data-theme='apple-notebook'] :is(.channel-prefix, .channel-name) { font-family: var(--nb-hand); font-size: inherit; font-weight: 400; color: var(--nb-ink); }
 [data-theme='apple-notebook'] .channel-prefix { color: var(--muted); }
@@ -176,6 +175,12 @@
   transform: rotate(8deg);
 }
 [data-theme='apple-notebook'] .channel-title .topic { color: var(--muted); }
+/* The app's own pages carry their name in the same hand. */
+[data-theme='apple-notebook'] :is(.page-title, h1.page-title.page-title) { font-family: var(--nb-hand); font-size: 30px; font-weight: 400; letter-spacing: 0; line-height: 1.1; color: var(--nb-ink); }
+@container (max-width: 900px) {
+  [data-theme='apple-notebook'] .channel-head-top .channel-title h2 { font-size: 26px; }
+  [data-theme='apple-notebook'] .channel-head-top .channel-title h2::after { display: none; }
+}
 /* Tabs: plain Figtree labels; the open one is a scrap of yellow tape. */
 [data-theme='apple-notebook'] .channel-tabs { background: transparent; padding: 0; gap: 4px; border-radius: 0; }
 [data-theme='apple-notebook'] .channel-tabs button { font-size: 13.5px; font-weight: 500; color: var(--muted); border-radius: 6px; padding: 4px 12px; }
@@ -186,10 +191,10 @@
 }
 [data-theme='apple-notebook'] .star-btn { color: var(--nb-ink); }
 /* Secondary buttons are the site's grey "Follow a day in Relay" button. */
-[data-theme='apple-notebook'] :is(.huddle-btn, .member-stack, .invite-btn) {
+[data-theme='apple-notebook'] :is(.huddle-btn, .member-stack) {
   background: rgba(27, 27, 27, .05); border: 0; border-radius: 8px; box-shadow: none; color: var(--nb-ink);
 }
-[data-theme='apple-notebook'] :is(.huddle-btn, .member-stack, .invite-btn):hover { background: rgba(27, 27, 27, .09); box-shadow: none; }
+[data-theme='apple-notebook'] :is(.huddle-btn, .member-stack):hover { background: rgba(27, 27, 27, .09); box-shadow: none; }
 
 /* ---------- Buttons: the site's black primary and grey secondary ---------- */
 [data-theme='apple-notebook'] .icon-btn { border-radius: 6px; }
@@ -199,12 +204,12 @@
 [data-theme='apple-notebook'] .ghost-btn:hover:not(:disabled), [data-theme='apple-notebook'] .ghost-btn.on { background: rgba(27, 27, 27, .09); box-shadow: none; }
 [data-theme='apple-notebook'] :is(.chip-btn, .send-btn) { background: var(--nb-ink); color: #fff; border-radius: 8px; font-weight: 600; box-shadow: none; }
 [data-theme='apple-notebook'] .send-btn:hover:not(:disabled) { background: #3a3a3a; }
-[data-theme='apple-notebook'] .send-btn:disabled { background: rgba(27, 27, 27, .12); color: rgba(27, 27, 27, .45); opacity: 1; }
+[data-theme='apple-notebook'] .send-btn:disabled { background: rgba(27, 27, 27, .1); color: rgba(27, 27, 27, .68); opacity: 1; }
 [data-theme='apple-notebook'] .link-btn, [data-theme='apple-notebook'] .alert-banner .link-btn { color: var(--accent-2); }
 
 /* ---------- Messages: crisp, like the demo window ---------- */
 [data-theme='apple-notebook'] .msg { border-radius: 8px; }
-[data-theme='apple-notebook'] .msg:hover { background: rgba(27, 27, 27, .03); }
+@media (hover: hover) { [data-theme='apple-notebook'] .msg:not(.pinned):hover { background: rgba(27, 27, 27, .03); } }
 [data-theme='apple-notebook'] .msg.pinned { background: rgba(250, 225, 158, .28); box-shadow: inset 3px 0 var(--nb-yellow); }
 [data-theme='apple-notebook'] .avatar { border-radius: 50%; }
 [data-theme='apple-notebook'] .msg .actions { background: var(--nb-sheet); backdrop-filter: none; -webkit-backdrop-filter: none; border-radius: 8px; box-shadow: 0 0 0 1.5px var(--nb-ink), 3px 3px 0 rgba(27, 27, 27, .08); }
@@ -273,10 +278,9 @@
 [data-theme='apple-notebook'] .palette-results .answer { background: var(--nb-tape); }
 [data-theme='apple-notebook'] :is(.alert-banner, .link-card) { border-radius: 10px; }
 [data-theme='apple-notebook'] .alert-banner { background: var(--nb-yellow); box-shadow: 0 0 0 1.5px var(--nb-ink); }
-[data-theme='apple-notebook'] :is(.workflow, .stat, .list-item, .feed-item, .person-card, .huddle-card, .plan-card) {
+[data-theme='apple-notebook'] :is(.workflow, .stat, .plan-card) {
   background: var(--nb-sheet); border-radius: 10px; box-shadow: var(--lift);
 }
-[data-theme='apple-notebook'] :is(.feed-item, .person-card):hover { box-shadow: 0 0 0 1.5px var(--nb-ink), 3px 4px 0 rgba(27, 27, 27, .1); }
 @layer app-base {
   [data-theme='apple-notebook'] input:not([type='checkbox']):not([type='radio']), [data-theme='apple-notebook'] select, [data-theme='apple-notebook'] textarea { border-radius: 8px; }
   [data-theme='apple-notebook'] input:focus, [data-theme='apple-notebook'] select:focus, [data-theme='apple-notebook'] textarea:focus { border-color: var(--nb-ink); }

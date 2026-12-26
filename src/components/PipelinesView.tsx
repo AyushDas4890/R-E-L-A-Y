@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { VStack } from '@astryxdesign/core/VStack';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
+import { Text } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Link } from '@astryxdesign/core/Link';
@@ -225,17 +226,20 @@ export function PipelinesView({ openItem, onOpened, onOpenAdmin }: { openItem?: 
   const showPicker = !archivedView && live.length >= 2 && (current === 'board' || current === 'how');
 
   const header = (
-    <HStack gap={2} hAlign="between" vAlign="center" wrap="wrap">
-      <Heading level={1}>Pipelines</Heading>
-      <HStack gap={2} vAlign="end" wrap="wrap">
-        {showPicker && pipeline && (
-          <Selector label="Pipeline" value={pipeline.id} onChange={pickPipeline} presentation="adaptive"
-            options={live.map((p) => ({ value: p.id, label: p.name }))} />
-        )}
-        {newItemButton}
-        {isManager && <MoreMenu label="Pipeline settings" alignment="end" presentation="adaptive" items={settings} />}
+    <VStack gap={1}>
+      <HStack gap={2} hAlign="between" vAlign="center" wrap="wrap">
+        <Heading level={1} className="page-title">Pipelines</Heading>
+        <HStack gap={2} vAlign="end" wrap="wrap">
+          {showPicker && pipeline && (
+            <Selector label="Pipeline" value={pipeline.id} onChange={pickPipeline} presentation="adaptive"
+              options={live.map((p) => ({ value: p.id, label: p.name }))} />
+          )}
+          {newItemButton}
+          {isManager && <MoreMenu label="Pipeline settings" alignment="end" presentation="adaptive" items={settings} />}
+        </HStack>
       </HStack>
-    </HStack>
+      <Text type="supporting">Work that moves from team to team, one stage at a time.</Text>
+    </VStack>
   );
 
   // --- Tab content ---

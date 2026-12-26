@@ -1,8 +1,8 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState } from 'react';
 import { ACTION_LABEL, personAction } from '../connect.ts';
-import type { Message } from '../types.ts';
+import type { Message, User } from '../types.ts';
 import { useRelayCtx } from '../ctx.ts';
-import { channelLabel, RichText, timeLabel } from '../format.tsx';
+import { channelLabel, RichText } from '../format.tsx';
 import { mentionsUser } from '../premium.ts';
 import { Avatar } from './Avatar.tsx';
 import { Icon } from './Icon.tsx';
@@ -10,37 +10,48 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Text } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
+import { IconButton } from '@astryxdesign/core/IconButton';
+import { Badge } from '@astryxdesign/core/Badge';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
+import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
+import { EmptyState } from '@astryxdesign/core/EmptyState';
+import { ListItem } from '@astryxdesign/core/List';
+import { ScrollableArea } from '@astryxdesign/core/ScrollableArea';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import { Token } from '@astryxdesign/core/Token';
+import { ToggleButton, ToggleButtonGroup } from '@astryxdesign/core/ToggleButton';
 import { FormDialog } from './ui/FormDialog.tsx';
+import { PageFrame } from './ui/PageHeader.tsx';
+import { Rows, When } from './ui/Rows.tsx';
 
 type ActivityTab = 'all' | 'mentions' | 'threads' | 'dms';
+const ACTIVITY_TABS: { id: ActivityTab; label: string }[] = [{ id: 'all', label: 'All' }, { id: 'mentions', label: 'Mentions' }, { id: 'threads', label: 'Threads' }, { id: 'dms', label: 'Direct' }];
 
-function Empty({ mark, title, text }: { mark: ReactNode; title: string; text: string }) {
-  return (
-    <div className="empty">
-      <div className="empty-mark" aria-hidden>{mark}</div>
-      <h3>{title}</h3>
-      <p className="muted">{text}</p>
-    </div>
-  );
-}
-
-function FeedRow({ m, verb }: { m: Message; verb: string }) {
+// One message as a row: who, where, the first lines of it, and when. Opens it in its conversation.
+function MessageRow({ m, verb, onRemove }: { m: Message; verb: string; onRemove?: () => void }) {
   const { snap, openChannel, openThread } = useRelayCtx();
   const ch = snap.channels[m.channelId];
+  // Someone's own direct message says who it is from already.
+  const where = !ch ? 'in a conversation' : ch.kind !== 'dm' ? `in #${ch.name}` : ch.members.length > 2 ? `in ${channelLabel(ch, snap.users, snap.me)}` : m.userId === snap.me ? `to ${channelLabel(ch, snap.users, snap.me)}` : verb ? '' : 'in your messages';
   return (
-    <button className="feed-item" onClick={() => { openChannel(m.channelId); if (m.threadId) openThread(m.threadId); }}>
-      <Avatar user={snap.users[m.userId]} size={36} />
-      <div className="feed-body">
-        <small><b>{snap.users[m.userId]?.name ?? 'Someone'}</b> {verb} {ch ? channelLabel(ch, snap.users, snap.me) : ''} · {timeLabel(m.ts)}</small>
-        <RichText text={m.text} users={snap.users} groups={snap.groups} />
-      </div>
-    </button>
+    <ListItem
+      align="start"
+      label={<Text maxLines={1}><Text weight="semibold">{snap.users[m.userId]?.name ?? 'Someone'}</Text> <Text color="secondary">{verb} {where}</Text></Text>}
+      description={<span className="page-quote"><RichText text={m.text || (m.files?.length ? 'Sent a file' : '')} users={snap.users} groups={snap.groups} /></span>}
+      startContent={<Avatar user={snap.users[m.userId]} size={32} />}
+      endContent={(
+        <HStack gap={1} vAlign="center">
+          <When at={m.ts} />
+          {onRemove && <IconButton size="sm" variant="ghost" label="Remove from Later" tooltip="Remove from Later" icon={<Icon n="check" size={15} />} onClick={onRemove} />}
+        </HStack>
+      )}
+      onClick={() => { openChannel(m.channelId); if (m.threadId) openThread(m.threadId); }}
+    />
   );
 }
 
-// Activity: everything that's about you, with Slack-style tabs.
-export function ActivityView({ embedded = false }: { embedded?: boolean } = {}) {
+// The Inbox's Messages tab: everything people said to you, with filters.
+export function ActivityView() {
   const { snap } = useRelayCtx();
   const [tab, setTab] = useState<ActivityTab>('all');
   const items = useMemo(() => {
@@ -60,36 +71,30 @@ export function ActivityView({ embedded = false }: { embedded?: boolean } = {}) 
     }).filter((x): x is { m: Message; kind: Exclude<ActivityTab, 'all'> } => !!x.kind);
     return tagged.filter((x) => tab === 'all' || x.kind === tab).reverse().slice(0, 100);
   }, [snap.messages, tab]);
-  const verbs: Record<ActivityTab, string> = { all: '', mentions: 'mentioned you in', threads: 'replied in a thread in', dms: 'messaged you in' };
+  const verbs: Record<ActivityTab, string> = { all: '', mentions: 'mentioned you', threads: 'replied in a thread', dms: 'messaged you' };
   return (
-    <>
-      <header className="channel-head">
-        {!embedded && <div className="channel-title"><h2>Activity</h2></div>}
-        <nav className="channel-tabs" aria-label="Activity filters">
-          {(['all', 'mentions', 'threads', 'dms'] as ActivityTab[]).map((t) => (
-            <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{{ all: 'All', mentions: 'Mentions', threads: 'Threads', dms: 'DMs' }[t]}</button>
-          ))}
-        </nav>
-      </header>
-      <div className="feed">
-        {items.length === 0 && <Empty mark={<Icon n="bell" size={28} />} title="You’re all caught up" text="Mentions, replies to your threads and DMs show up here." />}
-        {items.map(({ m, kind }) => <FeedRow key={m.id} m={m} verb={verbs[kind]} />)}
-      </div>
-    </>
+    <VStack gap={2}>
+      <ScrollableArea axis="inline" label="Filters" className="pipeline-filters">
+        <ToggleButtonGroup label="Show messages" size="sm" value={tab} onChange={(v) => setTab(typeof v === 'string' ? (v as ActivityTab) : 'all')}>
+          {ACTIVITY_TABS.map((t) => <ToggleButton key={t.id} value={t.id} label={t.label} />)}
+        </ToggleButtonGroup>
+      </ScrollableArea>
+      {items.length === 0
+        ? <EmptyState headingLevel={2} icon={<Icon n="message" size={24} />} title="No messages about you yet" description="Mentions, replies to your threads and direct messages show up here." />
+        : <Rows label="Messages about you">{items.map(({ m, kind }) => <MessageRow key={m.id} m={m} verb={verbs[kind]} />)}</Rows>}
+    </VStack>
   );
 }
 
 export function SavedView() {
-  const { snap } = useRelayCtx();
+  const { snap, send } = useRelayCtx();
   const saved = snap.messages.filter((m) => snap.saved.includes(m.id)).reverse();
   return (
-    <>
-      <header className="channel-head"><div className="channel-title"><h2>Later</h2><p className="topic">Messages you saved to come back to</p></div></header>
-      <div className="feed">
-        {saved.length === 0 && <Empty mark={<Icon n="bookmark" size={28} />} title="Nothing saved yet" text="Hover a message and use the star to keep it here." />}
-        {saved.map((m) => <FeedRow key={m.id} m={m} verb="in" />)}
-      </div>
-    </>
+    <PageFrame title="Later" description="Messages you saved to come back to.">
+      {saved.length === 0
+        ? <EmptyState headingLevel={2} icon={<Icon n="bookmark" size={24} />} title="Nothing saved yet" description="Point at a message and press its star to keep it here until you are done with it." />
+        : <Rows label="Saved messages">{saved.map((m) => <MessageRow key={m.id} m={m} verb="" onRemove={() => send({ t: 'save', id: m.id })} />)}</Rows>}
+    </PageFrame>
   );
 }
 
@@ -97,35 +102,45 @@ export function SavedView() {
 export function DmsView({ onNew }: { onNew: () => void }) {
   const { snap, openChannel } = useRelayCtx();
   const [grouping, setGrouping] = useState(false);
-  const rows = Object.values(snap.channels)
-    .filter((c) => c.kind === 'dm')
-    .map((c) => ({ c, last: [...snap.messages].reverse().find((m) => m.channelId === c.id && !m.threadId) }))
-    .sort((a, b) => (b.last?.ts ?? 0) - (a.last?.ts ?? 0));
+  const rows = useMemo(() => {
+    const last = new Map<string, Message>();
+    const unread = new Map<string, number>();
+    for (const m of snap.messages) {
+      if (snap.channels[m.channelId]?.kind !== 'dm') continue;
+      if (!m.threadId) last.set(m.channelId, m);
+      if (m.userId !== snap.me && !m.system && m.ts > (snap.prefs.lastRead[m.channelId] ?? 0)) unread.set(m.channelId, (unread.get(m.channelId) ?? 0) + 1);
+    }
+    return Object.values(snap.channels).filter((c) => c.kind === 'dm')
+      .map((c) => ({ c, last: last.get(c.id), unread: unread.get(c.id) ?? 0 }))
+      .sort((a, b) => (b.last?.ts ?? 0) - (a.last?.ts ?? 0));
+  }, [snap.messages, snap.channels, snap.prefs.lastRead, snap.me]);
+  const preview = (m: Message) => `${m.userId === snap.me ? 'You: ' : ''}${m.text.replace(/<@([\w-]+)>/g, (_m, id: string) => `@${snap.users[id]?.name ?? 'someone'}`).slice(0, 160) || (m.files?.length ? 'Sent a file' : '')}`;
   return (
-    <>
-      <header className="channel-head">
-        <div className="channel-head-top">
-          <div className="channel-title"><h2>Direct messages</h2></div>
-          <div className="head-actions"><button className="ghost-btn" onClick={() => setGrouping(true)}>New group</button><button className="send-btn" onClick={onNew}>New message</button></div>
-        </div>
-      </header>
-      <div className="feed">
-        {rows.length === 0 && <Empty mark={<Icon n="message" size={28} />} title="No conversations yet" text="Start one from the People directory." />}
-        {rows.map(({ c, last }) => {
-          const other = c.members.find((m) => m !== snap.me) ?? snap.me;
-          return (
-            <button key={c.id} className="feed-item" onClick={() => openChannel(c.id)}>
-              {c.members.length > 2 ? <span className="group-dm-mark" aria-hidden><Icon n="users" size={18} /></span> : <Avatar user={snap.users[other]} size={36} online={snap.online.includes(other)} />}
-              <div className="feed-body">
-                <small><b>{channelLabel(c, snap.users, snap.me)}</b>{last ? ` · ${timeLabel(last.ts)}` : ''}</small>
-                <p className="feed-preview">{last ? `${last.userId === snap.me ? 'You: ' : ''}${last.text.replace(/<@[^>]+>/g, '@…').slice(0, 120)}` : 'No messages yet'}</p>
-              </div>
-            </button>
-          );
-        })}
-      </div>
+    <PageFrame
+      title="Messages"
+      description="Your direct and group conversations, newest first."
+      actions={<><Button label="New group" onClick={() => setGrouping(true)} /><Button variant="primary" label="New message" icon={<Icon n="plus" size={15} />} onClick={onNew} /></>}
+    >
+      {rows.length === 0 && <EmptyState headingLevel={2} icon={<Icon n="message" size={24} />} title="No conversations yet" description="Pick someone from People to start one." actions={<Button label="Find someone" onClick={onNew} />} />}
+      {rows.length > 0 && (
+        <Rows label="Conversations">
+          {rows.map(({ c, last, unread }) => {
+            const other = c.members.find((m) => m !== snap.me) ?? snap.me;
+            return (
+              <ListItem
+                key={c.id}
+                label={<Text weight={unread ? 'semibold' : 'medium'} maxLines={1}>{channelLabel(c, snap.users, snap.me)}</Text>}
+                description={<Text type="supporting" color={unread ? 'primary' : 'secondary'} maxLines={1}>{last ? preview(last) : 'No messages yet'}</Text>}
+                startContent={c.members.length > 2 ? <span className="group-dm-mark" aria-hidden><Icon n="users" size={18} /></span> : <Avatar user={snap.users[other]} size={36} online={snap.online.includes(other)} />}
+                endContent={<HStack gap={2} vAlign="center">{unread > 0 && <Badge label={<>{unread}<span className="sr-only"> unread</span></>} variant="info" />}{last && <When at={last.ts} />}</HStack>}
+                onClick={() => openChannel(c.id)}
+              />
+            );
+          })}
+        </Rows>
+      )}
       {grouping && <NewGroup onClose={() => setGrouping(false)} />}
-    </>
+    </PageFrame>
   );
 }
 
@@ -158,64 +173,99 @@ function NewGroup({ onClose }: { onClose: () => void }) {
   );
 }
 
+const PEOPLE_STEP = 100;
+const ROLE_NAME: Partial<Record<NonNullable<User['role']>, string>> = { owner: 'Owner', admin: 'Admin', guest: 'Guest' };
+
 // People directory: everyone in the workspace, searchable, one click to DM.
 export function DirectoryView({ onMessage }: { onMessage: (userId: string) => void }) {
   const { snap, connections } = useRelayCtx();
   const [q, setQ] = useState('');
-  const people = Object.values(snap.users)
-    .filter((u) => !u.bot && !u.inactive && (u.name + ' ' + u.title).toLowerCase().includes(q.toLowerCase()))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  const everyone = useMemo(() => Object.values(snap.users).filter((u) => !u.bot && !u.inactive).sort((a, b) => a.name.localeCompare(b.name)), [snap.users]);
+  const needle = q.trim().toLowerCase().replace(/^@/, '');
+  const people = everyone.filter((u) => `${u.name}\n${u.title}\n${u.handle ?? ''}`.toLowerCase().includes(needle));
+  const online = new Set(snap.online);
+  // Hundreds of rows at once make the page slow to open; searching covers everyone either way.
+  const [limit, setLimit] = useState(PEOPLE_STEP);
   return (
-    <>
-      <header className="channel-head">
-        <div className="channel-title"><h2>People</h2><p className="topic">{Object.values(snap.users).filter((u) => !u.bot && !u.inactive).length} members of {snap.workspace.name}</p></div>
-      </header>
-      <div className="feed">
-        <input className="dir-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name or title" aria-label="Search people" />
-        <div className="people-grid">
-          {people.map((u) => (
-            <div key={u.id} className="person-card">
-              <Avatar user={u} size={64} online={snap.online.includes(u.id)} />
-              <strong>{u.name}{u.id === snap.me ? ' (you)' : ''}</strong>
-              <small className="muted">{u.title || (u.role && u.role !== 'member' ? u.role : 'Member')}</small>
-              {u.status.text && <small>{u.status.emoji} {u.status.text}</small>}
-              {u.handle && <small className="muted">@{u.handle}</small>}
-              {u.id !== snap.me && (() => {
-                // Colleagues are DMed once connected; until then the button asks to connect (src/connect.ts).
-                const next = personAction(connections, snap.me, u.id);
-                return <button className="ghost-btn" disabled={next.kind === 'requested'} onClick={() => onMessage(u.id)}>{ACTION_LABEL[next.kind]}</button>;
-              })()}
-            </div>
-          ))}
-        </div>
-      </div>
-    </>
+    <PageFrame
+      title="People"
+      description={`${everyone.length} ${everyone.length === 1 ? 'person' : 'people'} in ${snap.workspace.name}, ${everyone.filter((u) => online.has(u.id)).length} online.`}
+      toolbar={<HStack gap={3} vAlign="center" wrap="wrap"><TextInput type="search" label="Search people" isLabelHidden width="min(360px, 100%)" placeholder="Search by name, title or handle" hasClear value={q} onChange={setQ} />{needle && <Text type="supporting" role="status">{people.length} found</Text>}</HStack>}
+    >
+      {people.length === 0 ? (
+        <EmptyState headingLevel={2} icon={<Icon n="users" size={24} />} title={`Nobody matches “${q.trim()}”`} description="Try part of a name, a job title or a handle." actions={<Button label="Show everyone" onClick={() => setQ('')} />} />
+      ) : (
+        <VStack gap={4}>
+          <Rows label="People">
+            {people.slice(0, limit).map((u) => {
+              // Colleagues are DMed once connected; until then the button asks to connect (src/connect.ts).
+              const next = personAction(connections, snap.me, u.id);
+              const role = (u.role && ROLE_NAME[u.role]) ?? snap.roles.find((r) => !r.builtIn && r.id === u.customRole)?.name;
+              const status = `${u.status.emoji} ${u.status.text}`.trim();
+              return (
+                <ListItem
+                  key={u.id}
+                  className="person-row"
+                  label={<HStack gap={2} vAlign="center"><Text weight="medium" maxLines={1}>{u.name}</Text>{u.id === snap.me && <Token size="sm" label="You" />}{role && <Token size="sm" color="gray" label={role} />}</HStack>}
+                  description={<Text type="supporting" maxLines={1}>{[u.title, u.handle && `@${u.handle}`].filter(Boolean).join(' · ')}{status && <span className="person-status-inline"> · {status}</span>}</Text>}
+                  startContent={<Avatar user={u} size={36} online={online.has(u.id)} />}
+                  endContent={(
+                    <HStack gap={3} vAlign="center">
+                      <Text type="supporting" maxLines={1} className="person-status">{status || (online.has(u.id) ? 'Online' : '')}</Text>
+                      <span className="person-action">{u.id !== snap.me && <Button size="sm" width="100%" variant={next.kind === 'accept' ? 'primary' : 'secondary'} label={ACTION_LABEL[next.kind]} aria-label={`${ACTION_LABEL[next.kind]}: ${u.name}`} isDisabled={next.kind === 'requested'} onClick={() => onMessage(u.id)} />}</span>
+                    </HStack>
+                  )}
+                />
+              );
+            })}
+          </Rows>
+          {people.length > limit && <HStack gap={3} hAlign="center" vAlign="center"><Text type="supporting">Showing {limit} of {people.length}</Text><Button size="sm" label="Show more" onClick={() => setLimit(limit + PEOPLE_STEP)} /></HStack>}
+        </VStack>
+      )}
+    </PageFrame>
   );
 }
 
 export function HuddlesView() {
   const { snap, send, openChannel } = useRelayCtx();
+  const live = snap.huddles.filter((h) => snap.channels[h.channelId]);
+  const busy = new Set(live.map((h) => h.channelId));
+  const channels = Object.values(snap.channels).filter((c) => c.kind !== 'dm' && c.members.includes(snap.me) && !busy.has(c.id)).sort((a, b) => a.name.localeCompare(b.name));
+  const start = (primary: boolean) => channels.length > 0 && (
+    <DropdownMenu
+      button={{ label: 'Start a huddle', variant: primary ? 'primary' : 'secondary', icon: <Icon n="headphones" size={15} /> }}
+      alignment="end"
+      items={channels.map((c) => ({ label: `#${c.name}`, onClick: () => send({ t: 'huddle', channelId: c.id, action: 'join' }) }))}
+    />
+  );
   return (
-    <>
-      <header className="channel-head"><div className="channel-title"><h2>Huddles</h2><p className="topic">Live conversations happening now</p></div></header>
-      <div className="feed">
-        {snap.huddles.length === 0 && <Empty mark={<Icon n="headphones" size={28} />} title="No huddles right now" text="Start one from any channel with the headphones button or /huddle." />}
-        {snap.huddles.map((h) => {
-          const ch = snap.channels[h.channelId];
-          if (!ch) return null;
-          const joined = h.participants.includes(snap.me);
-          return (
-            <div key={h.channelId} className="huddle-card">
-              <div className="grow">
-                <strong>{channelLabel(ch, snap.users, snap.me)}</strong>
-                <div className="huddle-people">{h.participants.map((id) => <Avatar key={id} user={snap.users[id]} size={28} />)}</div>
-              </div>
-              <button className="ghost-btn" onClick={() => openChannel(ch.id)}>Open</button>
-              <button className="send-btn" onClick={() => send({ t: 'huddle', channelId: ch.id, action: joined ? 'leave' : 'join' })}>{joined ? 'Leave' : 'Join'}</button>
-            </div>
-          );
-        })}
-      </div>
-    </>
+    <PageFrame title="Huddles" description="Live voice conversations happening now." actions={live.length > 0 ? start(false) : undefined}>
+      {live.length === 0 ? (
+        <EmptyState headingLevel={2} icon={<Icon n="headphones" size={24} />} title="No huddles right now" description="Start one in a channel, and anyone in that channel can join." actions={start(true) || undefined} />
+      ) : (
+        <Rows label="Live huddles">
+          {live.map((h) => {
+            const ch = snap.channels[h.channelId];
+            const joined = h.participants.includes(snap.me);
+            const names = h.participants.map((id) => (id === snap.me ? 'You' : snap.users[id]?.name ?? 'Someone'));
+            return (
+              <ListItem
+                key={h.channelId}
+                label={<Text weight="medium" maxLines={1}>{ch.kind === 'dm' ? channelLabel(ch, snap.users, snap.me) : `#${ch.name}`}</Text>}
+                description={names.length > 4 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ')}
+                startContent={<span className="page-mark" aria-hidden><Icon n="headphones" size={16} /></span>}
+                endContent={(
+                  <HStack gap={2} vAlign="center">
+                    <span className="page-kind huddle-people" aria-hidden>{h.participants.slice(0, 4).map((id) => <Avatar key={id} user={snap.users[id]} size={24} />)}</span>
+                    <Button size="sm" variant={joined ? 'secondary' : 'primary'} label={joined ? 'Leave' : 'Join'} onClick={() => send({ t: 'huddle', channelId: ch.id, action: joined ? 'leave' : 'join' })} />
+                  </HStack>
+                )}
+                onClick={() => openChannel(ch.id)}
+              />
+            );
+          })}
+        </Rows>
+      )}
+    </PageFrame>
   );
 }

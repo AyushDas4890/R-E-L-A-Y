@@ -1,22 +1,78 @@
 /* Home, templates, calendar, inbox, share menu and the panels beside a page. */
 .pg-wrap { display: flex; flex: 1; min-height: 0; min-width: 0; }
+/* The app's own pages share one frame (components/ui/PageHeader.tsx). Astryx controls inside follow the person's
+   accent; it is darkened when needed so white text on a primary button stays readable. */
+.page-view, .fd-accent { --color-accent: var(--accent); --color-on-accent: var(--on-accent, #fff); --color-accent-muted: color-mix(in srgb, var(--accent) 24%, transparent); }
+@supports (color: oklch(from red l c h)) {
+  .page-view, .fd-accent { --color-accent: oklch(from var(--accent) min(l, .54) c h); }
+}
+.page-view { flex: 1; min-height: 0; }
+.page-names { min-width: 0; }
+.page-head .page-names { flex: 1 1 240px; }
+.page-view .page-section { font-size: 15px; line-height: 20px; }
+.page-section-head { min-height: 32px; }
+/* The words of a tab or a quiet button line up with the text above and below them, not their padding. */
+.page-head .astryx-tab-list { margin-inline-start: -12px; }
+.page-section-head > .astryx-button { margin-inline-end: -12px; }
+.page-rows .astryx-badge[data-variant='info'] { background: var(--color-accent); color: var(--color-on-accent); }
+/* A square behind a page's or an item's icon, the size of an avatar. */
+.page-mark { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 8px; background: color-mix(in srgb, currentColor 10%, transparent); color: var(--color-text-secondary); }
+.page-mark .icon { margin: 0; }
+/* Nobody reads one word on a line of its own. */
+.page-view .astryx-empty-state-description { text-wrap: balance; }
+/* Astryx draws the ring on the field or the row itself; the app's own ring would be a second one inside it. */
+.page-view :is(.astryx-text-input input, .astryx-text-area textarea, .astryx-time-input input, .astryx-date-input input, .page-rows li > button):focus-visible, .fd-accent :is(.astryx-text-input input, .astryx-text-area textarea, .astryx-date-input input):focus-visible { outline: none; box-shadow: none; }
+/* Rows: the times line up in one column at the end. */
+.page-rows li { min-height: 56px; }
+.page-when { display: inline-block; min-width: 76px; text-align: end; white-space: nowrap; }
+.page-late, .page-late .page-when { color: var(--color-error); font-weight: 500; }
+.page-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.page-dot.on { background: var(--color-accent); }
+.page-quote { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.page-quote pre { margin: 0; white-space: pre-wrap; }
+/* People: status and action keep their own columns, so the buttons line up however long the names are. */
+.person-row { content-visibility: auto; contain-intrinsic-size: auto 56px; }
+.person-status { width: 200px; }
+.person-action { flex: none; width: 124px; }
+.person-row .astryx-token { flex: none; }
+/* Overview: what to act on first, what is coming beside it; one column when there isn't room for both. */
+.start-main { flex: 3 1 420px; min-width: 0; }
+.start-side { flex: 2 1 300px; min-width: 0; }
+.decision-focus { box-shadow: 0 0 0 2px var(--color-accent); }
+/* Workflows: what Relay Bot says, as a quote. */
+.wf-says { margin: 0; padding: 4px 0 4px 12px; border-left: 3px solid var(--color-border-emphasized); color: var(--color-text-secondary); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+.wf-off p { color: var(--color-text-secondary); }
+.wf-editing { box-shadow: 0 0 0 2px var(--color-accent); }
+.wf-when > * { flex: 1 1 180px; min-width: 0; }
+.wf-branch { padding-left: 12px; border-left: 3px solid var(--color-border-emphasized); }
+@media (max-width: 600px) {
+  .page-kind { display: none; }
+  .person-status { display: none; }
+  /* The header's buttons keep to one line. */
+  .page-head .astryx-button :is(span, div):has(> .icon) { display: none; }
+  .page-when { min-width: 0; }
+  .start-main, .start-side { flex-basis: 100%; }
+}
+@media (min-width: 601px) { .person-status-inline { display: none; } }
+@media (pointer: coarse) {
+  .page-view .astryx-button { min-height: 40px; }
+  .page-view .astryx-icon-button { min-width: 40px; }
+  .page-view .astryx-text-input { min-height: 40px; }
+  /* The box keeps its size; the invisible control over it, which takes the tap, grows. */
+  .page-view :is(.astryx-checkbox-input, .astryx-switch) input { width: 44px; height: 44px; }
+}
 .home-view { flex: 1; min-height: 0; overflow-y: auto; padding: 48px max(24px, 8vw) 96px; max-width: 1040px; margin: 0 auto; width: 100%; box-sizing: border-box; }
 .home-view h1 { font-size: 2rem; margin: 0 0 16px; }
 .home-view h2 { font-size: 14px; font-weight: 600; color: var(--muted); margin: 28px 0 8px; }
-.home-row { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; }
-.home-row.wrap { flex-wrap: wrap; overflow: visible; }
-.home-card { flex: 0 0 168px; display: grid; gap: 4px; align-content: start; text-align: left; padding: 12px; border-radius: 10px; box-shadow: 0 0 0 1px var(--line); min-height: 92px; }
-.home-card:hover { box-shadow: 0 0 0 1px var(--accent); }
-.home-card.tpl { flex-basis: 220px; }
-.home-card small { color: var(--muted); font-size: 12px; }
-.home-icon { font-size: 22px; }
 .home-list { list-style: none; margin: 0; padding: 0; }
 .home-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: 1px solid var(--line); }
 .home-list li > button:not(.ghost-btn) { display: grid; text-align: left; width: 100%; }
 .home-list small { color: var(--muted); }
 .empty-card { padding: 20px; border-radius: 10px; box-shadow: 0 0 0 1px var(--line); max-width: 420px; }
-.cal-head { display: flex; justify-content: space-between; align-items: center; }
-.cal-filters { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 8px; }
+.cal-head { display: flex; align-items: flex-start; }
+.cal-title { flex: 1 1 260px; min-width: 0; }
+.cal-title p { margin: 4px 0 0; font-size: 13px; }
+.cal-filters { display: flex; gap: 4px 16px; flex-wrap: wrap; margin-top: 12px; }
 .cal-filters label { white-space: nowrap; }
 .cal-filters :is(input, .cal-swatch) { flex: none; }
 .cal-filters input { width: auto; }
@@ -25,11 +81,18 @@
 .cal-app .db-cal-day.sel { box-shadow: inset 0 0 0 2px var(--accent); }
 .cal-app .db-cal-num { background: none; }
 .cal-app .db-cal-day.today .db-cal-num { background: var(--accent); }
-.cal-day h2 { margin-top: 0; }
+.cal-day h2 { margin-top: 0; color: var(--text); }
+.cal-row { display: contents; } /* a week for screen readers; the cells sit in the grid */
+.cal-app .db-cal-num { border-radius: 50%; }
+.home-list li > button.cal-day-item { grid-template-columns: 10px minmax(0, 1fr); gap: 0 10px; align-items: baseline; }
+.cal-day-item small { grid-column: 2; }
+.cal-day-item b { overflow-wrap: anywhere; }
 .cal-head { flex-wrap: wrap; gap: 8px; }
+.cal-back { display: inline-flex; transform: scaleX(-1); }
 .cal-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.cal-views { display: inline-flex; margin-right: 6px; box-shadow: 0 0 0 1px var(--line); border-radius: 8px; overflow: hidden; }
-.cal-views .ghost-btn { border-radius: 0; }
+.cal-views { display: inline-flex; margin-right: 6px; padding: 2px; background: var(--raised); border-radius: 9px; }
+.cal-views .ghost-btn, [data-theme] .cal-views .ghost-btn { border: 0; border-radius: 7px; box-shadow: none; background: transparent; }
+[data-theme] .cal-views .ghost-btn:hover:not(:disabled) { box-shadow: none; background: var(--hover); }
 /* The themes grey every pressed or hovered ghost button and keep this white text, which hid the chosen view;
    the extra [data-theme] outranks their rules, hover included. */
 .cal-views .ghost-btn.on,
@@ -37,7 +100,7 @@
 [data-theme] .cal-views .ghost-btn.on:hover:not(:disabled) { background: var(--accent); color: var(--on-accent, #fff); }
 /* A grid, not a document: the calendar uses the page's full width and height. */
 .home-view.cal-app { max-width: none; padding: 28px 28px 24px; display: flex; flex-direction: column; }
-.home-view.cal-app h1 { margin: 0; }
+.home-view.cal-app h1 { margin: 0; font-size: 1.75rem; line-height: 1.2; }
 .cal-app .cal-layout { flex: 1; min-height: 0; align-items: stretch; margin-top: 12px; }
 .cal-app .db-cal-grid { grid-auto-rows: minmax(96px, 1fr); grid-template-rows: auto; align-content: stretch; min-height: 0; }
 .cal-app .cal-time { display: flex; flex-direction: column; min-height: 0; }
@@ -47,8 +110,15 @@
 .cal-now::before { content: ''; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: #e03e3e; }
 .db-cal-more { background: none; border: 0; padding: 0 2px; font: inherit; font-size: 12px; color: var(--muted); text-align: left; cursor: pointer; }
 .db-cal-more:hover { color: var(--text); text-decoration: underline; }
-.cal-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; vertical-align: -1px; }
-.cal-undo { margin: 4px 0 8px; }
+.cal-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; vertical-align: -1px; background: var(--src); }
+/* One colour per source (sourceHues in src/calendarMath.ts): solid on the filter's swatch and an item's edge, a tint behind its words. */
+.src-blue { --src: #2d83d6; } .src-green { --src: #2f9e6d; } .src-purple { --src: #9a6dd7; } .src-pink { --src: #d9488f; } .src-yellow { --src: #d9a40b; } .src-red { --src: #e03e3e; }
+.src-teal { --src: #14a3a3; } .src-gray { --src: #8a8a90; } .src-brown { --src: #a8795a; }
+:is(.cal-app, .cal-more) :is(.db-cal-item, .cal-event) { background: color-mix(in srgb, var(--src) 17%, var(--surface)); box-shadow: inset 3px 0 0 var(--src); padding-left: 8px; border-radius: 4px; }
+:is(.cal-app, .cal-more) :is(.db-cal-item, .cal-event):hover { background: color-mix(in srgb, var(--src) 28%, var(--surface)); }
+.popover.cal-more h2 { margin: 2px 4px 8px; font-size: 13px; font-weight: 600; }
+.popover.cal-more .db-cal-item { display: block; width: 100%; margin-bottom: 3px; padding: 5px 8px 5px 10px; }
+.cal-undo { margin: 12px 0 0; }
 .cal-app .db-cal-item[draggable="true"] { cursor: grab; }
 .cal-app .db-cal-day.out { opacity: .75; }
 .cal-form { display: flex; flex-direction: column; gap: 8px; }
@@ -71,25 +141,14 @@
 .cal-day-col { position: relative; border-right: 1px solid var(--line); min-width: 0; }
 .cal-day-col.today { background: rgba(127, 127, 127, .05); }
 .cal-slot { box-sizing: border-box; border-bottom: 1px solid var(--line); cursor: pointer; }
-.cal-event { position: absolute; text-align: left; font-size: 12px; padding: 2px 5px; border-radius: 5px; overflow: hidden; color: var(--text); box-sizing: border-box; line-height: 1.25; }
+.cal-event { position: absolute; text-align: left; font-size: 12px; padding: 2px 5px; border-radius: 5px; overflow: hidden; color: var(--text); box-sizing: border-box; line-height: 1.25; display: flex; flex-direction: column; align-items: flex-start; overflow-wrap: anywhere; }
+[data-theme] .cal-event b { flex: none; white-space: nowrap; }
+/* Under about 45 minutes there is one line: the time, then the title. */
+.cal-event.short { flex-direction: row; gap: 4px; white-space: nowrap; padding-block: 1px; }
 .cal-event[draggable="true"] { cursor: grab; }
 /* The bottom edge of an event you can edit: drag it to change when the event ends. */
 .cal-resize { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; cursor: ns-resize; touch-action: none; }
 .cal-resize:hover { background: color-mix(in srgb, currentColor 18%, transparent); }
-.inbox-list { max-width: 760px; }
-.inbox-tools { display: flex; gap: 8px; margin-bottom: 8px; }
-.inbox-item { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
-.inbox-main { flex: 1; display: grid; grid-template-columns: 14px 1fr auto; gap: 8px; align-items: start; text-align: left; padding: 10px 4px; }
-.inbox-main:disabled { cursor: default; }
-.inbox-dot { width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: transparent; }
-.inbox-item.unread .inbox-dot { background: var(--accent); }
-/* Needs you: a label for what kind of thing it is, colored by how urgent that kind is. */
-.needs-list .inbox-main { grid-template-columns: 108px 1fr auto; }
-.need-kind { justify-self: start; margin-top: 1px; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
-.need-kind.need-handoff, .need-kind.need-overdue, .need-kind.need-blocked { color: var(--danger, #c62828); background: color-mix(in srgb, var(--danger, #c62828) 12%, transparent); }
-.need-kind.need-dueToday, .need-kind.need-ready { color: #b45309; background: color-mix(in srgb, #f59e0b 16%, transparent); }
-@media (max-width: 520px) { .needs-list .inbox-main { grid-template-columns: 1fr auto; } .needs-list .need-kind { grid-column: 1 / -1; } }
-.inbox-text { display: block; color: var(--muted); margin-top: 2px; }
 .share-menu .db-tabs { margin-bottom: 8px; }
 .share-add { display: flex; gap: 6px; margin-bottom: 8px; }
 .share-add select:first-child { flex: 1; min-width: 0; }
@@ -101,21 +160,30 @@
 .share-list small, .share-hint { display: block; color: var(--muted); font-size: 12px; }
 .share-url { width: 100%; box-sizing: border-box; margin: 8px 0; }
 .ts-name { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; text-align: left; }
+.ts-title { display: flex; align-items: center; gap: 8px; }
+.ts-name { align-items: center; }
 .ts-name small { grid-column: 2; color: var(--muted); }
 .ts-icon { width: 3em; text-align: center; }
 .ts-create { margin-top: 16px; }
 .pg-share { padding: 2px 10px; }
 .pg-verified { font-size: 12px; color: var(--accent); }
 .pg-verified.expired { color: var(--muted); }
-.pg-actions sup { font-size: 10px; margin-left: 1px; }
 .side-panel { flex: 0 0 320px; max-width: 40vw; overflow-y: auto; padding: 10px 14px 40px; border-left: 1px solid var(--line); background: var(--surface); box-sizing: border-box; }
 .side-panel > header { display: flex; justify-content: space-between; align-items: center; }
+.side-panel > header { position: sticky; top: -10px; z-index: 1; margin: -10px -14px 4px; padding: 7px 8px 7px 14px; background: var(--surface); }
 .side-panel h2 { font-size: 15px; margin: 0; }
+.side-panel summary { font-size: 13px; color: var(--muted); padding: 6px 0; cursor: pointer; }
+.side-panel .cm-row select, .cm-suggest select { width: auto; min-width: 0; max-width: 100%; font-size: 13px; }
+.side-empty { display: grid; justify-items: center; gap: 4px; padding: 32px 16px; text-align: center; font-size: 14px; color: var(--muted); }
+.side-empty b { color: var(--text); }
+.side-empty p { margin: 0; font-size: 13px; }
 .side-panel textarea, .side-panel input:not([type]) { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; color: var(--text); background: var(--field, var(--surface)); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
 .cm-list { list-style: none; margin: 8px 0; padding: 0; }
 .cm-thread { padding: 8px 0; border-bottom: 1px solid var(--line); }
 .cm-thread.done { opacity: .7; }
-.cm-msg header { display: flex; gap: 8px; align-items: baseline; }
+.cm-msg header { display: flex; gap: 8px; align-items: center; font-size: 14px; }
+.cm-msg time { font-size: 12px; }
+.cm-msg p { font-size: 14px; }
 .cm-msg header .icon-btn { margin-left: auto; }
 .cm-msg p { margin: 2px 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .cm-anchor { display: block; max-width: 100%; text-align: left; font-size: 12px; color: var(--muted); border-left: 2px solid var(--accent); padding-left: 6px; margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -132,7 +200,8 @@
 .ai-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .ai-out { margin-top: 10px; padding: 10px; border-radius: 8px; background: rgba(127, 127, 127, .08); }
 .ai-out h3 { margin: 0 0 6px; font-size: 13px; }
-.ai-out ul { margin: 0; padding-left: 18px; }
+.ai-out ul { margin: 0; padding-left: 18px; list-style: disc; }
+.ai-out { font-size: 14px; line-height: 1.45; }
 .cite { font-size: 12px; color: var(--accent); text-decoration: underline; }
 .pt-pub { margin-left: 4px; font-size: 11px; }
 .pt-more { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -144,6 +213,25 @@
   .home-view.cal-app { padding: 20px 12px 96px; display: block; }
   .cal-app .db-cal-grid { grid-auto-rows: minmax(64px, auto); }
   .cal-app .cal-time-scroll { max-height: 60vh; }
+}
+@media (max-width: 700px) {
+  /* Title and New event on the first row, the view and the date on the second. */
+  .cal-title { flex-basis: 0; }
+  .home-view.cal-app h1 { font-size: 1.3rem; line-height: 36px; }
+  .cal-title p { display: none; }
+  .cal-controls { order: 1; flex: 1 0 100%; justify-content: space-between; gap: 4px; }
+  .cal-views { margin: 0; }
+  .cal-controls { flex-wrap: nowrap; }
+  .cal-controls .ghost-btn { padding: 6px 9px; font-size: 12.5px; white-space: nowrap; }
+  .cal-event { padding-left: 5px; font-size: 11px; }
+  .cal-time:has(.cal-day-col:nth-of-type(3)) .cal-event b { display: none; } /* a week's columns have no room for the time */
+  /* A day is about 50px wide: too narrow for words. Items show as bars; tapping the day lists them below. */
+  .cal-app .db-cal-day { min-height: 56px; }
+  .cal-app .db-cal-item { flex: none; height: 6px; padding: 0; font-size: 0; background: var(--src); box-shadow: none; pointer-events: none; }
+  .cal-app .db-cal-more { pointer-events: none; font-size: 11px; line-height: 1; }
+  .db-cal-more span, .cal-app .db-cal-add { display: none; }
+  .cal-day { margin-top: 4px; }
+  .cal-day .ghost-btn { min-height: 40px; }
 }
 
 /* Touch targets and keyboard focus for the new views */

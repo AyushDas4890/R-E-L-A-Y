@@ -10,7 +10,7 @@ export function ResetPassword({ onDone, onCancel }: { onDone: () => void; onCanc
   const linkError = params.get('error');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
-  const [error, setError] = useState<string | null>(linkError ? friendlyAuthError({ code: linkError }) : token ? null : 'This link is missing its code. Request a new one from the sign-in page.');
+  const [error, setError] = useState<string | null>(linkError ? friendlyAuthError({ code: linkError }) : token ? null : 'It’s missing its code. On the sign-in page, choose Forgot password to get a new one.');
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
 
@@ -25,6 +25,17 @@ export function ResetPassword({ onDone, onCancel }: { onDone: () => void; onCanc
     setPassword('');
     setConfirm('');
     setDone(true);
+  }
+
+  // Without a code no password can be set here, so don't ask for one.
+  if (!token) {
+    return (
+      <>
+        <h1>This link can’t be used</h1>
+        <p className="ap-si-sub" role="alert">{error}</p>
+        <Button variant="primary" size="lg" width="100%" label="Go to sign in" onClick={onCancel} />
+      </>
+    );
   }
 
   if (done) {
@@ -51,7 +62,7 @@ export function ResetPassword({ onDone, onCancel }: { onDone: () => void; onCanc
           Confirm password
           <input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="Type it again" maxLength={128} required />
         </label>
-        <Button type="submit" variant="primary" size="lg" width="100%" isDisabled={busy || !token} label={busy ? 'Saving…' : 'Update password'} />
+        <Button type="submit" variant="primary" size="lg" width="100%" isDisabled={busy} label={busy ? 'Saving…' : 'Update password'} />
       </form>
       <p className="si-switch"><button type="button" onClick={onCancel}>Back to sign in</button></p>
     </>

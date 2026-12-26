@@ -22,7 +22,7 @@ import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { StackItem } from '@astryxdesign/core/Stack';
 import { useAnimatedLayout, type AnimatedLayout } from '@astryxdesign/core/hooks';
 import { stageIndex, stageOf, type Pipeline, type WorkItem } from '../../pipelines.ts';
-import { dueText, itemFlags, rowActions, teamValue } from '../../pipelineView.ts';
+import { dayText, dueText, itemFlags, rowActions, teamValue } from '../../pipelineView.ts';
 import { stageTeams, yourTurn, type TurnMore, type TurnRow, type TurnSection } from '../../yourTurn.ts';
 import { ItemRow, ownerText } from './ItemRow.tsx';
 import { LineGlyph } from './StageMarks.tsx';
@@ -57,12 +57,6 @@ function spanText(ms: number): string {
 // Timestamp takes seconds or an ISO string; the model keeps milliseconds.
 const iso = (ms: number): string => new Date(ms).toISOString();
 
-// A yyyy-mm-dd due date as a local date, so it never shifts a day across time zones.
-function localDue(day: string): string | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(day);
-  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toISOString() : null;
-}
-
 // "Design", "Design or Build", "Design, Build or QA".
 function orText(names: string[]): string {
   return names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`;
@@ -76,9 +70,9 @@ function checkCount(p: Pipeline, item: WorkItem): { done: number; total: number 
 
 const quoted = (note: string | undefined): string => (note?.trim() ? `: “${note.trim()}”` : '');
 
-// One line of supporting text in a row's description.
+// The supporting text in a row's description: up to three lines, so a phone still shows the due date and the note.
 function Line({ children }: { children: ReactNode }) {
-  return <Text type="supporting" size="sm" maxLines={1}>{children}</Text>;
+  return <Text type="supporting" size="sm" maxLines={3}>{children}</Text>;
 }
 
 // A Your turn row: the shared ItemRow with this section's description and buttons. The buttons live in the
@@ -151,13 +145,14 @@ function WorkingRow({ ctx, row, showPipeline }: { ctx: PipelineCtx; row: TurnRow
     row.stage?.name ?? 'A removed stage',
     total ? `${done} of ${total} checks` : '',
     ownerText(ctx, p, item),
+    // Date and distance each stay in one piece when the line wraps.
+    item.due ? `Due ${dayText(item.due)}`.replace(/ /g, '\u00a0') + ` ${dueText(item.due, ctx.today).replace(/ /g, '\u00a0')}` : '',
   ].filter(Boolean).join(' · ');
-  const due = item.due ? localDue(item.due) : null;
   // At most one token: late comes first, then what it still needs first.
   const flag = itemFlags(item, ctx.today)[0];
   return (
     <TurnItem ctx={ctx} row={row} showPipeline={showPipeline}
-      text={<>{parts}{due && item.due && <>{' · Due '}<Timestamp value={due} format="date_weekday" type="inherit" color="inherit" />{` ${dueText(item.due, ctx.today)}`}</>}</>}
+      text={parts}
       end={flag ? <Token size="sm" label={flag.text} color={flag.color} /> : undefined} />
   );
 }

@@ -402,7 +402,7 @@ export function PipelineSetup({ ctx, mode, initial, section: startSection, stage
   ) : (
     <HStack gap={2} hAlign="between" vAlign="center" wrap="wrap" width="100%">
       <Button variant="ghost" label="Archive pipeline…" isDisabled={busy} onClick={() => { archive.reset(); setAskArchive(true); }} />
-      <HStack gap={2} hAlign="end" vAlign="center" wrap="wrap">
+      <HStack gap={2} hAlign="end" vAlign="center" wrap="wrap" className="pl-foot-end">
         {reasonText(saveReason)}
         <Button variant="ghost" label="Cancel" onClick={onClose} />
         <Button variant="primary" label="Save changes" isLoading={save.isBusy} isDisabled={!!saveReason || archive.isBusy} onClick={submit} />

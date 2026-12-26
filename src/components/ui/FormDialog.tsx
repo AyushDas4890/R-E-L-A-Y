@@ -7,7 +7,7 @@ import { Layout, LayoutContent } from '@astryxdesign/core/Layout';
 export function FormDialog({ title, width = 480, onClose, children }: { title: string; width?: number; onClose: () => void; children: ReactNode }) {
   const close = (open: boolean) => { if (!open) onClose(); };
   return (
-    <Dialog isOpen onOpenChange={close} width={width} maxHeight="88dvh" purpose="form" aria-label={title}>
+    <Dialog isOpen onOpenChange={close} width={width} maxHeight="88dvh" purpose="form" className="fd-accent" aria-label={title}>
       <Layout header={<DialogHeader title={title} onOpenChange={close} />} content={<LayoutContent>{children}</LayoutContent>} />
     </Dialog>
   );

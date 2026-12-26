@@ -128,7 +128,7 @@ function FormSettings({ api, db, manage }: { api: DatabaseApi; db: DbData; manag
         return (
           <div key={p.id} className="db-list-item">
             <label className="db-check-row"><input type="checkbox" checked={on} onChange={(e) => patch({ fields: e.target.checked ? [...f.fields, p.id] : f.fields.filter((x) => x !== p.id), required: e.target.checked ? f.required : f.required.filter((x) => x !== p.id) })} /> {p.name}</label>
-            {on && <label className="db-check-row"><input type="checkbox" checked={f.required.includes(p.id)} onChange={(e) => patch({ required: e.target.checked ? [...f.required, p.id] : f.required.filter((x) => x !== p.id) })} /> Required</label>}
+            {on && p.type !== 'relation' && p.type !== 'file' && <label className="db-check-row"><input type="checkbox" checked={f.required.includes(p.id)} onChange={(e) => patch({ required: e.target.checked ? [...f.required, p.id] : f.required.filter((x) => x !== p.id) })} /> Required</label>}
           </div>
         );
       })}
@@ -316,7 +316,7 @@ export function FormModal({ api, onClose }: { api: DatabaseApi; onClose: () => v
     <Modal title={db.form.title || api.meta?.title || 'Form'} onClose={onClose}>
       <div className="db-modal-body">
         {done ? (
-          <div><p>Thanks — your answer was added.</p><div className="db-row-btns"><button onClick={() => { setValues({}); setDone(false); }}>Submit another</button><button className="primary" onClick={onClose}>Close</button></div></div>
+          <div><p>Thanks. Your answer was added.</p><div className="db-row-btns"><button onClick={() => { setValues({}); setDone(false); }}>Submit another</button><button className="primary" onClick={onClose}>Close</button></div></div>
         ) : (
           <form onSubmit={(e) => { e.preventDefault(); if (missing) return; send({ t: 'formSubmit', id, values }); setDone(true); }}>
             {db.form.description && <p className="muted">{db.form.description}</p>}
@@ -324,8 +324,8 @@ export function FormModal({ api, onClose }: { api: DatabaseApi; onClose: () => v
               <label key={p.id} className="db-field">{p.name}{db.form.required.includes(p.id) ? ' *' : ''}
                 {p.type === 'multi' ? (
                   <span className="db-chip-row">{p.options?.map((o) => { const cur = (values[p.id] as string[] | undefined) ?? []; return <label key={o.id} className="db-check-row"><input type="checkbox" checked={cur.includes(o.id)} onChange={(e) => setValues({ ...values, [p.id]: e.target.checked ? [...cur, o.id] : cur.filter((x) => x !== o.id) })} /> {o.name}</label>; })}</span>
-                ) : p.type === 'person' || p.type === 'relation' || p.type === 'file' ? (
-                  <span className="muted">Not available in forms</span>
+                ) : p.type === 'relation' || p.type === 'file' ? (
+                  <span className="muted">Fill this in on the row, after you submit.</span>
                 ) : (
                   <ValueInput prop={p} value={values[p.id] ?? null} onChange={(v) => setValues({ ...values, [p.id]: v })} />
                 )}

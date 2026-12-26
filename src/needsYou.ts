@@ -13,7 +13,8 @@ export type NeedTarget =
   | { kind: 'decision'; id: string }
   | { kind: 'channel'; id: string; threadId?: string }
   | { kind: 'page'; id: string; inboxId: string };
-export interface Need { key: string; kind: NeedKind; title: string; detail: string; at: number; target: NeedTarget }
+// `by` is the person behind it, for the rows that come from someone (messages, mentions, pages).
+export interface Need { key: string; kind: NeedKind; title: string; detail: string; at: number; target: NeedTarget; by?: string }
 
 // Lower comes first.
 const RANK: Record<NeedKind, number> = { handoff: 0, overdue: 1, blocked: 2, dueToday: 3, ready: 4, mention: 5, dm: 5, page: 6 };
@@ -75,12 +76,12 @@ export function needsYou(x: NeedsInput): Need[] {
     const from = x.nameOf(u.last.userId);
     const title = u.kind === 'dm' ? `${from} messaged you` : `${from} mentioned you in #${ch.name}`;
     const detail = `${u.count > 1 ? `${u.count} unread · ` : ''}${u.last.text.replace(/<@([\w-]+)>/g, (_m, id: string) => `@${x.nameOf(id)}`).replace(/<!g:[\w-]+>/g, '@group').slice(0, 140)}`;
-    out.push({ key: `${u.kind}-${channelId}`, kind: u.kind, title, detail, at: u.last.ts, target: { kind: 'channel', id: channelId, threadId: u.last.threadId } });
+    out.push({ key: `${u.kind}-${channelId}`, kind: u.kind, title, detail, at: u.last.ts, by: u.last.userId, target: { kind: 'channel', id: channelId, threadId: u.last.threadId } });
   }
   for (const i of x.inbox) {
     if (i.read || i.archived || !['mention', 'assigned', 'request', 'reply'].includes(i.kind) || !i.pageId) continue;
     const what = i.kind === 'mention' ? 'mentioned you on a page' : i.kind === 'assigned' ? 'assigned you on a page' : i.kind === 'reply' ? 'replied to you on a page' : 'asked for access to a page';
-    out.push({ key: `page-${i.id}`, kind: 'page', title: `${x.nameOf(i.by)} ${what}`, detail: i.text.replace(/@\[([\w-]+)\]/g, (_m, id: string) => `@${x.nameOf(id)}`).slice(0, 140), at: i.at, target: { kind: 'page', id: i.pageId, inboxId: i.id } });
+    out.push({ key: `page-${i.id}`, kind: 'page', title: `${x.nameOf(i.by)} ${what}`, detail: i.text.replace(/@\[([\w-]+)\]/g, (_m, id: string) => `@${x.nameOf(id)}`).slice(0, 140), at: i.at, by: i.by, target: { kind: 'page', id: i.pageId, inboxId: i.id } });
   }
   // Most urgent kind first; within work, the oldest first (it has waited longest); within reading, the newest.
   return out.sort((a, b) => RANK[a.kind] - RANK[b.kind] || (RANK[a.kind] >= RANK.mention ? b.at - a.at : a.at - b.at));

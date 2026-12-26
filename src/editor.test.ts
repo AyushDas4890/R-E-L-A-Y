@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Block, Rich } from './types.ts';
 import {
-  counts, dateChoices, filterChoices, formatRange, hasFlag, headings, BLOCK_CHOICES, inlineMarkdown, inlineSpans, joinRich, lineShortcut,
+  counts, dateChoices, draftsToBlocks, dropAfter, filterChoices, formatRange, hasFlag, headings, BLOCK_CHOICES, inlineMarkdown, inlineSpans, joinRich, lineShortcut,
   parseMarkdown, plain, replaceRange, sameRich, setLink, splitRich, tidy, toMarkdown, trigger,
 } from './editor.ts';
 
@@ -106,6 +106,27 @@ test('pasted markdown becomes blocks, with nesting, to-dos and fenced code', () 
   assert.equal(got[6].language, 'ts');
   assert.equal(plain(got[6].text), 'const a = 1;\n\nconst b = 2;');
   assert.deepEqual(got[7].text, [r('plain '), r('link', { link: 'https://a.dev' })]);
+});
+
+test('pasted markdown: a list item with a box is a to-do, and a table keeps its cells', () => {
+  const got = parseMarkdown('- [x] done\n- [ ] open\n\n| A | B |\n| --- | --- |\n| 1 | 2 | 3 |\nafter');
+  assert.deepEqual(got.map((d) => [d.type, d.checked, plain(d.text)]), [['todo', true, 'done'], ['todo', false, 'open'], ['table', undefined, ''], ['text', undefined, 'after']]);
+  assert.deepEqual(got[2].rows, [['A', 'B', ''], ['1', '2', '3']]);
+  assert.deepEqual(draftsToBlocks(got)[2].rows, got[2].rows);
+  // One line with pipes is only text.
+  assert.deepEqual(parseMarkdown('| not a table |').map((d) => d.type), ['text']);
+});
+
+test('dropping a block says what it comes after, or that nothing moves', () => {
+  const ids = ['a', 'b', 'c'];
+  assert.equal(dropAfter(ids, 'c', 'a', false), null);
+  assert.equal(dropAfter(ids, 'a', 'b', true), 'b');
+  assert.equal(dropAfter(ids, 'c', 'b', false), 'a');
+  // Right above the next block, or right below the one before, is where it already is (this used to send it to the top).
+  assert.equal(dropAfter(ids, 'b', 'c', false), 'stay');
+  assert.equal(dropAfter(ids, 'b', 'a', true), 'stay');
+  assert.equal(dropAfter(ids, 'a', 'a', false), 'stay');
+  assert.equal(dropAfter(ids, 'from-elsewhere', 'a', false), null);
 });
 
 test('inline spans ignore marks that are not closed and unsafe links', () => {

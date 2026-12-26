@@ -1,10 +1,14 @@
 // The date-based and visual layouts: calendar, timeline and chart.
 import { useMemo, useState } from 'react';
 import { addDays, aggregate, cellValue, groupRows, titleOf, todayFor, weekStart } from '../../dbquery.ts';
+import { localeFirstDay, viewDays } from '../../calendarMath.ts';
 import type { DateValue, PropValue, Row } from '../../types.ts';
 import { tintOf, titleProp, type ViewProps } from './Views.tsx';
 
+// Weeks begin on the locale's first day, as on the Calendar page.
+const FIRST_DAY = localeFirstDay(typeof navigator === 'undefined' ? 'en-US' : navigator.language);
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const WEEKDAYS = [...DAYS.slice(FIRST_DAY), ...DAYS.slice(0, FIRST_DAY)];
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const isDate = (v: PropValue): v is DateValue => !!v && typeof v === 'object' && !Array.isArray(v);
 const span = (v: PropValue): { start: string; end: string } | null => (isDate(v) ? { start: v.start.slice(0, 10), end: (v.end ?? v.start).slice(0, 10) } : null);
@@ -18,11 +22,7 @@ export function CalendarView({ api, db, view, rows, onOpen, addRow, readOnly }: 
   if (!dateProp) return <p className="muted db-empty">Choose a date property to show on the calendar (Layout).</p>;
   const editable = dateProp.type === 'date' && !readOnly;
 
-  const first = `${month}-01`;
-  const gridStart = weekStart(first);
-  const days = Array.from({ length: 42 }, (_, i) => addDays(gridStart, i));
-  // Only show the last row when the month reaches it.
-  const shown = days[35].slice(0, 7) === month || days[28].slice(0, 7) === month ? days : days.slice(0, 35);
+  const shown = viewDays('month', `${month}-01`, FIRST_DAY);
   const by = new Map<string, Row[]>();
   for (const row of rows) {
     const s = span(cellValue(db, row, dateProp, api.ctx));
@@ -60,7 +60,7 @@ export function CalendarView({ api, db, view, rows, onOpen, addRow, readOnly }: 
         </span>
       </div>
       <div className="db-cal-grid" role="grid" aria-label={`${MONTHS[m - 1]} ${y}`}>
-        {DAYS.map((d) => <div key={d} className="db-cal-dow" role="columnheader">{d}</div>)}
+        {WEEKDAYS.map((d) => <div key={d} className="db-cal-dow" role="columnheader">{d}</div>)}
         {shown.map((day) => (
           <div
             key={day}

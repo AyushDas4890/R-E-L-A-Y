@@ -1,28 +1,30 @@
 // One open page: cover, icon, title, and the block editor. All edits go through usePageDoc.
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as RKE, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as RKE, type ReactNode } from 'react';
 import { useRelayCtx } from '../../ctx.ts';
 import { cloneBlocks } from '../../../server/pages.ts';
 import {
-  BLOCK_CHOICES, LISTY, TEXTY, counts, dateChoices, emptyBlock, filterChoices, formatDateId, headings, joinRich, lineShortcut, plain,
+  BLOCK_CHOICES, LISTY, TEXTY, counts, dateChoices, draftsToBlocks, dropAfter, emptyBlock, filterChoices, formatDateId, headings, joinRich, lineShortcut, plain,
   replaceRange, richLength, splitRich, toMarkdown, type BlockChoice, type Draft,
 } from '../../editor.ts';
 import { findBlock, locateBlock, usePageDoc, type PageDocApi } from '../../pages-store.ts';
-import type { Block, BlockType, PageNode, Rich } from '../../types.ts';
+import type { Block, BlockOp, BlockType, PageNode, Rich } from '../../types.ts';
 import { useDatabase } from '../../db-store.ts';
 import { pictures } from '../../pictures.ts';
 import { Icon } from '../Icon.tsx';
+import { Glyph } from '../db/Cell.tsx';
 import { DatabaseView } from '../db/DatabaseView.tsx';
 import { RowProps } from '../db/RowProps.tsx';
 import { usePopover } from '../ui/Popover.tsx';
 import { ShareMenu } from './ShareMenu.tsx';
-import { AssistantPanel, CommentsPanel, HistoryPanel } from './SidePanels.tsx';
-import { Editable, caretLine, formatSelection, selectionIn, setSelection, type CaretInfo, type MentionLabel } from './Editable.tsx';
+import { AssistantPanel, CommentsPanel, HistoryPanel, ago } from './SidePanels.tsx';
+import { Editable, caretLine, formatSelection, selectionFlags, selectionIn, setSelection, type CaretInfo, type MentionLabel } from './Editable.tsx';
 import { confirmDialog, promptDialog, toast } from '../../dialogs.ts';
 
 const COLORS = ['gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'];
 const COVERS = ['sunrise', 'ocean', 'forest', 'dusk', 'slate', 'rose', 'sand', 'mint'];
 const EMOJI = ['📄', '📝', '📚', '📌', '📅', '✅', '🎯', '🚀', '💡', '🔥', '⭐', '🧠', '🛠️', '📊', '📈', '🗂️', '🧪', '🎨', '🎵', '🏠', '🌱', '🌍', '☕', '🍀', '🧩', '🔒', '❤️', '🎉', '📦', '🧭', '🪄', '🐛'];
 const CALLOUT_ICONS = ['💡', '⚠️', '✅', '❗', 'ℹ️', '🔥', '📌', '🚧'];
+const LINK = 'M9.5 14.5l5-5M11 6.5 12.5 5a4.2 4.2 0 0 1 6 6L17 12.5M13 17.5 11.5 19a4.2 4.2 0 0 1-6-6L7 11.5';
 const NUMBER_MARK = (n: number) => `${n}.`;
 
 type Popup =
@@ -30,8 +32,11 @@ type Popup =
   | { kind: 'pages' | 'turn' | 'handle' | 'color' | 'callout'; blockId: string; rect: DOMRect; dbOnly?: boolean }
   | { kind: 'icon' | 'cover' | 'pageMenu'; rect: DOMRect };
 
-interface Item { key: string; label: string; hint?: string; icon?: string; run: () => void; danger?: boolean }
+interface Item { key: string; label: string; hint?: string; icon?: string; run: () => void; danger?: boolean; swatch?: string; wide?: boolean }
 
+const copyText = (text: string, done: string) => {
+  navigator.clipboard.writeText(text).then(() => toast(done), () => toast('The browser blocked copying.', 'error'));
+};
 const rectOf = (el: Element | null): DOMRect => (el ?? document.body).getBoundingClientRect();
 function caretRect(el: HTMLElement): DOMRect {
   const sel = window.getSelection();
@@ -91,8 +96,20 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
     askedForTitle.current = true;
     titleBox.current?.focus();
   }, [meta, canEdit]);
-  useEffect(() => {
-  }, [doc.state]);
+  // The first line of the page, for Enter and the arrow keys in the title, and the way back up.
+  const enterBody = (tail = '') => {
+    const first = blocks[0];
+    if (!tail && first && els.current.has(first.id)) return focus(first.id, 0), doc.update(first.id, {});
+    const nb = emptyBlock('text', { text: tail ? [{ t: tail }] : [] });
+    insertAfter(null, null, nb);
+    focus(nb.id, 0);
+  };
+  const enterTitle = () => {
+    const el = titleBox.current;
+    if (!el) return;
+    el.focus();
+    setSelection(el, Infinity);
+  };
 
   // Access taken away while the page was open: leave it.
   useEffect(() => {
@@ -143,8 +160,14 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
       setBar({ rect: s.getRangeAt(0).getBoundingClientRect(), el });
     };
     document.addEventListener('selectionchange', onSel);
-    return () => document.removeEventListener('selectionchange', onSel);
-  }, []);
+    // The bar is placed on the screen, so it follows the text when the page scrolls.
+    const box = root.current;
+    box?.addEventListener('scroll', onSel, { passive: true });
+    return () => {
+      document.removeEventListener('selectionchange', onSel);
+      box?.removeEventListener('scroll', onSel);
+    };
+  }, [doc.state]);
 
   const register = (id: string, el: HTMLElement | null) => {
     if (el) els.current.set(id, el);
@@ -171,6 +194,9 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
     if (text) patch.text = text;
     if (type === 'todo' && extra.checked === undefined) patch.checked = false;
     doc.update(id, patch);
+    // A block of another type is drawn anew: put the caret back in it, where it was.
+    const el = els.current.get(id);
+    if (el && document.activeElement === el) focus(id, selectionIn(el)?.start ?? 'end');
   };
 
   const remove = (id: string) => {
@@ -220,27 +246,56 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
     const b = findBlock(blocks, id);
     const at = parentOf(id);
     if (!b || !at) return;
-    const [head, tail] = splitRich(b.text, info.start);
-    const [first, ...rest] = drafts;
-    // The first pasted line joins the text before the caret; the rest become blocks after it.
-    doc.update(id, { text: joinRich(head, first.text), ...(first.type !== 'text' && !richLength(head) ? { type: first.type } : {}) });
-    let after = id;
-    const ops = rest.map((d) => {
-      const nb = emptyBlock(d.type, { text: d.text, checked: d.checked, language: d.language, id: doc.newId() });
-      const op = { op: 'insert' as const, parent: at.parent?.id ?? null, after, block: nb };
-      after = nb.id;
-      return op;
-    });
-    if (richLength(tail)) {
-      const nb = emptyBlock('text', { text: tail });
-      ops.push({ op: 'insert', parent: at.parent?.id ?? null, after, block: nb });
-      after = nb.id;
+    const parent = at.parent?.id ?? null;
+    const head = splitRich(info.spans, info.start)[0];
+    const tail = splitRich(info.spans, info.end)[1];
+    const fresh = draftsToBlocks(drafts);
+    const ops: BlockOp[] = [];
+    // The first pasted line joins the text before the caret (and gives an empty line its type); the rest follow as blocks.
+    const lead = fresh[0];
+    const joins = TEXTY.has(lead.type);
+    if (joins) {
+      fresh.shift();
+      const takes = !richLength(head) && (b.type === 'text' || !richLength(tail));
+      ops.push({ op: 'update', id, baseRev: b.rev, patch: { text: joinRich(head, lead.text), ...(takes && lead.type !== 'text' ? { type: lead.type, ...(lead.type === 'todo' ? { checked: !!lead.checked } : {}) } : {}) } });
+      let under = b.children.at(-1)?.id ?? null;
+      for (const kid of lead.children) {
+        ops.push({ op: 'insert', parent: id, after: under, block: kid });
+        under = kid.id;
+      }
+    } else if (richLength(head) || b.children.length) ops.push({ op: 'update', id, baseRev: b.rev, patch: { text: head } });
+    // The text after the caret goes on the end of the last pasted line.
+    const last = fresh.at(-1);
+    const lands = last && TEXTY.has(last.type) && !last.children.length ? last : null;
+    let caret: [string, number] = joins ? [id, richLength(head) + richLength(lead.text)] : [id, richLength(head)];
+    if (lands) {
+      caret = [lands.id, richLength(lands.text)];
+      lands.text = joinRich(lands.text, tail);
+    } else if (!last && joins) {
+      const own = ops[0];
+      if (own.op === 'update') own.patch.text = joinRich(own.patch.text ?? [], tail);
+    } else if (richLength(tail) || last) {
+      const rest = emptyBlock('text', { text: tail });
+      fresh.push(rest);
+      caret = [rest.id, 0];
     }
+    let after = id;
+    for (const block of fresh) {
+      ops.push({ op: 'insert', parent, after, block });
+      after = block.id;
+    }
+    if (!joins && !richLength(head) && !b.children.length) ops.push({ op: 'remove', id });
     doc.edit(ops);
-    focus(after, 'end');
+    focus(caret[0], caret[1]);
   };
 
   // ---- Keyboard ----
+  // Out of a code block, where Enter only adds a line.
+  const leaveDown = (b: Block) => {
+    const nb = emptyBlock('text');
+    insertAfter(b.id, parentOf(b.id)?.parent?.id ?? null, nb);
+    focus(nb.id, 0);
+  };
   const onKey = (b: Block) => (e: RKE<HTMLElement>, info: CaretInfo): boolean => {
     // Menu first.
     if (popup && (popup.kind === 'slash' || popup.kind === 'mention' || popup.kind === 'link') && popup.blockId === b.id) {
@@ -265,6 +320,7 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
       e.preventDefault();
       if (b.type === 'todo') doc.update(b.id, { checked: !b.checked });
       else if (b.type === 'toggle') doc.update(b.id, { open: !b.open });
+      else if (b.type === 'code' || b.type === 'equation') leaveDown(b);
       return true;
     }
     if (mod && e.key.toLowerCase() === 'd') {
@@ -305,8 +361,10 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
         else convert(b.id, 'text');
         return true;
       }
-      const [head, tail] = splitRich(b.text, info.start);
-      const keep = LISTY.has(b.type) ? b.type : b.type === 'toggle' && b.open ? 'text' : 'text';
+      // Selected text is replaced by the break, as in any editor.
+      const head = splitRich(b.text, info.start)[0];
+      const tail = splitRich(b.text, info.end)[1];
+      const keep = LISTY.has(b.type) ? b.type : 'text';
       const next = emptyBlock(keep as BlockType, { text: tail, ...(keep === 'todo' ? { checked: false } : {}) });
       const intoToggle = b.type === 'toggle' && b.open;
       doc.edit([
@@ -328,6 +386,23 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
       if (at?.parent && at.index === 0) {
         e.preventDefault();
         outdent(b.id);
+        return true;
+      }
+      // A block with no text of its own right above (a divider, an image, a table): the first Backspace picks it, the next removes it.
+      const above = at && at.index > 0 ? at.list[at.index - 1] : null;
+      if (above && !TEXTY.has(above.type)) {
+        e.preventDefault();
+        if (above.type === 'divider') doc.edit([{ op: 'remove', id: above.id }]);
+        else {
+          setPicked(above.id);
+          root.current?.focus();
+        }
+        return true;
+      }
+      if (!prev && !rowRef) {
+        e.preventDefault();
+        if (richLength(b.text) === 0 && !b.children.length && blocks.length > 1) doc.edit([{ op: 'remove', id: b.id }]);
+        enterTitle();
         return true;
       }
       if (prev && TEXTY.has(prev.type) && b.children.length === 0) {
@@ -366,6 +441,9 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
         want.current = null;
         return true;
       }
+      e.preventDefault();
+      enterTitle();
+      return true;
     }
     if (e.key === 'ArrowDown' && !e.shiftKey && caretLine(info.el).last) {
       const ids = order();
@@ -375,6 +453,11 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
         const ne = els.current.get(next);
         ne?.focus();
         if (ne) setSelection(ne, 0);
+        return true;
+      }
+      if (b.type === 'code' || b.type === 'equation') {
+        e.preventDefault();
+        leaveDown(b);
         return true;
       }
     }
@@ -414,7 +497,8 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
     };
     if (popup.kind === 'slash') {
       return filterChoices(BLOCK_CHOICES, popup.query).map((c) => ({
-        key: c.label, label: c.label, hint: c.hint, run: () => { withBlock((b) => runChoice(b, c, popup.from, popup.query)); close(); },
+        key: c.label, label: c.label, hint: c.hint, // Closed first: some choices open a menu of their own (which page, which database).
+        run: () => { close(); withBlock((b) => runChoice(b, c, popup.from, popup.query)); },
       }));
     }
     if (popup.kind === 'mention' || popup.kind === 'link') {
@@ -431,7 +515,7 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
       return list.slice(0, 12);
     }
     if (popup.kind === 'pages') {
-      return nodes.filter((n) => !n.trashed && n.id !== pageId && (!popup.dbOnly || n.kind === 'database')).slice(0, 30).map((n) => ({
+      return nodes.filter((n) => !n.trashed && n.id !== pageId && (!popup.dbOnly || n.kind === 'database')).map((n) => ({
         key: n.id, label: `${n.icon || (n.kind === 'database' ? '🗂️' : '📄')} ${n.title || 'Untitled'}`, run: () => { doc.update(popup.blockId, popup.dbOnly ? { type: 'database', pageId: n.id, name: '' } : { type: 'pageLink', pageId: n.id }); close(); },
       }));
     }
@@ -443,8 +527,8 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
     if (popup.kind === 'color') {
       return [
         { key: 'default', label: 'Default', run: () => { doc.update(popup.blockId, { color: '', bg: '' }); close(); } },
-        ...COLORS.map((c) => ({ key: `t-${c}`, label: `${c[0].toUpperCase()}${c.slice(1)} text`, run: () => { doc.update(popup.blockId, { color: c }); close(); } })),
-        ...COLORS.map((c) => ({ key: `b-${c}`, label: `${c[0].toUpperCase()}${c.slice(1)} background`, run: () => { doc.update(popup.blockId, { bg: c }); close(); } })),
+        ...COLORS.map((c) => ({ key: `t-${c}`, label: `${c[0].toUpperCase()}${c.slice(1)} text`, swatch: `tc-${c}`, run: () => { doc.update(popup.blockId, { color: c }); close(); } })),
+        ...COLORS.map((c) => ({ key: `b-${c}`, label: `${c[0].toUpperCase()}${c.slice(1)} background`, swatch: `bg-${c}`, run: () => { doc.update(popup.blockId, { bg: c }); close(); } })),
       ];
     }
     if (popup.kind === 'callout') return CALLOUT_ICONS.map((i) => ({ key: i, label: i, run: () => { doc.update(popup.blockId, { icon: i }); close(); } }));
@@ -454,15 +538,18 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
       if (b && (TEXTY.has(b.type) || b.type === 'code')) out.push({ key: 'turn', label: 'Turn into…', run: () => setPopup({ kind: 'turn', blockId: b.id, rect: popup.rect }) });
       out.push({ key: 'color', label: 'Color…', run: () => setPopup({ kind: 'color', blockId: popup.blockId, rect: popup.rect }) });
       out.push({ key: 'comment', label: 'Comment', run: () => { setAboutBlock(popup.blockId); setPanel('comments'); close(); } });
+      const at = parentOf(popup.blockId);
+      if (at && at.index > 0) out.push({ key: 'up', label: 'Move up', hint: 'Ctrl+Shift+↑', run: () => { moveBy(popup.blockId, -1); close(); } });
+      if (at && at.index < at.list.length - 1) out.push({ key: 'down', label: 'Move down', hint: 'Ctrl+Shift+↓', run: () => { moveBy(popup.blockId, 1); close(); } });
       out.push({ key: 'dup', label: 'Duplicate', run: () => { duplicate(popup.blockId); close(); } });
-      out.push({ key: 'link', label: 'Copy link to block', run: () => { void navigator.clipboard?.writeText(`${location.origin}/?p=${pageId}#${popup.blockId}`); close(); } });
+      out.push({ key: 'link', label: 'Copy link to block', run: () => { copyText(`${location.origin}/?p=${pageId}#${popup.blockId}`, 'Link to block copied.'); close(); } });
       out.push({ key: 'del', label: 'Delete', danger: true, run: () => { remove(popup.blockId); close(); } });
       return out;
     }
     if (popup.kind === 'icon') {
       return [
         ...EMOJI.map((e) => ({ key: e, label: e, run: () => { patchMeta({ icon: e }); close(); } })),
-        { key: 'none', label: 'Remove icon', run: () => { patchMeta({ icon: '' }); close(); } },
+        { key: 'none', label: 'Remove icon', wide: true, run: () => { patchMeta({ icon: '' }); close(); } },
       ];
     }
     if (popup.kind === 'cover') {
@@ -527,9 +614,8 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
     if (!drag || drag.from === drag.over) return setDrag(null);
     const target = parentOf(drag.over);
     if (!target) return setDrag(null);
-    const after = drag.below ? drag.over : target.index > 0 ? target.list[target.index - 1].id : null;
-    // Dropping right where it already is does nothing.
-    doc.edit([{ op: 'move', id: drag.from, parent: target.parent?.id ?? null, after: after === drag.from ? null : after }]);
+    const after = dropAfter(target.list.map((x) => x.id), drag.from, drag.over, drag.below);
+    if (after !== 'stay') doc.edit([{ op: 'move', id: drag.from, parent: target.parent?.id ?? null, after }]);
     setDrag(null);
   };
 
@@ -540,9 +626,10 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
     );
   }
   if (doc.state === 'denied') return null;
-  if (doc.state === 'loading' || !meta) return <div className="pg-page"><p className="muted pg-loading">Opening page…</p></div>;
+  if (doc.state === 'loading' || !meta) return <div className="pg-page" aria-busy="true"><div className="pg-head pg-ghost" aria-hidden><i /><i /><i /><i /></div><p className="sr-only" role="status">Opening page…</p></div>;
 
   const editable = canEdit;
+  const isDb = meta.kind === 'database' && !rowRef;
   const node = nodeById.get(pageId);
   const trail = (() => {
     const out: PageNode[] = [];
@@ -557,8 +644,9 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
   })();
   const isFav = snap.pageFavorites.includes(pageId);
   const stats = counts(blocks);
+  const openComments = doc.comments.filter((c) => !c.parent && !c.resolved).length;
 
-  const textEditor = (b: Block, cls = '', ph = ''): ReactNode => (
+  const textEditor = (b: Block, cls = '', ph = '', multiline = false): ReactNode => (
     <Editable
       key={b.id}
       blockId={b.id}
@@ -566,6 +654,8 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
       editable={editable}
       className={cls}
       placeholder={ph}
+      name={b.type === 'image' ? 'Caption' : BLOCK_CHOICES.find((c) => c.type === b.type)?.label ?? 'Text'}
+      multiline={multiline}
       label={label}
       register={register}
       onChange={onChange(b)}
@@ -578,13 +668,15 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
 
   const renderList = (list: Block[], depth: number): ReactNode => {
     let n = 0;
-    return list.map((b) => {
+    return list.map((b, i) => {
       n = b.type === 'number' ? n + 1 : 0;
-      return renderBlock(b, n, depth);
+      // An empty line under a heading is where that section starts: it says so, instead of looking like a gap.
+      const lead = b.type === 'text' && i > 0 && /^h[123]$/.test(list[i - 1].type);
+      return renderBlock(b, n, depth, lead);
     });
   };
 
-  const body = (b: Block, n: number, depth: number): ReactNode => {
+  const body = (b: Block, n: number, depth: number, lead?: boolean): ReactNode => {
     switch (b.type) {
       case 'h1': case 'h2': case 'h3':
         return textEditor(b, `pg-${b.type}`, b.type === 'h1' ? 'Heading 1' : b.type === 'h2' ? 'Heading 2' : 'Heading 3');
@@ -624,13 +716,13 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
               <select value={b.language ?? 'plain'} disabled={!editable} aria-label="Language" onChange={(e) => doc.update(b.id, { language: e.target.value })}>
                 {['plain', 'javascript', 'typescript', 'python', 'java', 'c', 'cpp', 'go', 'rust', 'html', 'css', 'json', 'sql', 'bash', 'markdown'].map((l) => <option key={l}>{l}</option>)}
               </select>
-              <button className="ghost-btn" onClick={() => void navigator.clipboard?.writeText(plain(b.text))}>Copy</button>
+              <button className="ghost-btn" onClick={() => copyText(plain(b.text), 'Code copied.')}>Copy</button>
             </div>
-            {textEditor(b, 'pg-code-body', 'Code')}
+            {textEditor(b, 'pg-code-body', 'Code', true)}
           </div>
         );
       case 'equation':
-        return <div className="pg-equation"><span className="muted">Equation</span>{textEditor(b, 'pg-code-body', 'E = mc^2')}</div>;
+        return <div className="pg-equation"><span className="muted">Equation</span>{textEditor(b, 'pg-code-body', 'E = mc^2', true)}</div>;
       case 'image':
         return b.url ? (
           <figure className="pg-image"><img src={pictures.src(b.url)} alt={b.name || ''} loading="lazy" decoding="async" />{textEditor(b, 'pg-caption', editable ? 'Write a caption' : '')}</figure>
@@ -659,22 +751,22 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
       case 'subpage': {
         const target = b.pageId ? nodeById.get(b.pageId) : undefined;
         if (!b.pageId && b.type === 'subpage') return <span className="muted">Creating page…</span>;
-        if (!b.pageId) return <button className="pg-card" onClick={(e) => setPopup({ kind: 'pages', blockId: b.id, rect: rectOf(e.currentTarget) })}>Choose a page…</button>;
+        if (!b.pageId) return <button className="pg-card" disabled={!editable} onClick={(e) => setPopup({ kind: 'pages', blockId: b.id, rect: rectOf(e.currentTarget) })}><Icon n="file" />Choose a page…</button>;
         return target
           ? <button className="pg-pagelink" onClick={() => onOpen(target.id)}><span>{target.icon || '📄'}</span><span>{target.title || 'Untitled'}</span></button>
           : <span className="pg-pagelink muted">No access to this page</span>;
       }
       case 'database':
-        if (!b.pageId) return <span className="muted">{pendingDb.current === b.id ? 'Creating database…' : 'Choose a database…'}</span>;
+        if (!b.pageId) return pendingDb.current === b.id ? <span className="muted">Creating database…</span> : <button className="pg-card" disabled={!editable} onClick={(e) => setPopup({ kind: 'pages', blockId: b.id, rect: rectOf(e.currentTarget), dbOnly: true })}><Icon n="database" />Choose a database…</button>;
         return nodeById.get(b.pageId) ? <DatabaseView dbId={b.pageId} inline onOpenRow={(d, r) => onOpen(r ? `${d}.${r}` : d)} /> : <span className="pg-pagelink muted">No access to this database</span>;
       case 'column':
         return renderList(b.children, depth);
       default:
-        return textEditor(b, 'pg-t', 'Type / for commands');
+        return textEditor(b, `pg-t ${lead ? 'lead' : ''}`, lead ? 'Write something, or press / for commands' : 'Type / for commands');
     }
   };
 
-  const renderBlock = (b: Block, n: number, depth: number): ReactNode => {
+  const renderBlock = (b: Block, n: number, depth: number, lead?: boolean): ReactNode => {
     const showKids = b.type !== 'columns' && b.type !== 'column' && b.children.length > 0 && (b.type !== 'toggle' || b.open);
     return (
       <div
@@ -693,7 +785,7 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
       >
         {editable && (
           <div className="pg-handles" contentEditable={false}>
-            <button className="pg-h" aria-label="Add a block below" title="Click to add a block below" onClick={() => { const at = parentOf(b.id); const nb = emptyBlock('text'); insertAfter(b.id, at?.parent?.id ?? null, nb); focus(nb.id, 0); }}><Icon n="plus" size={14} /></button>
+            <button className="pg-h" aria-label="Add a block below" title="Add a block below" onClick={() => { const at = parentOf(b.id); const nb = emptyBlock('text'); insertAfter(b.id, at?.parent?.id ?? null, nb); focus(nb.id, 0); }}><Icon n="plus" size={14} /></button>
             <button
               className="pg-h grab"
               aria-label="Drag to move, click for options"
@@ -702,10 +794,10 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
               onDragStart={(e) => { e.dataTransfer.setData('text/plain', b.id); e.dataTransfer.effectAllowed = 'move'; setDrag({ from: b.id, over: b.id, below: true }); }}
               onDragEnd={() => setDrag(null)}
               onClick={(e) => setPopup({ kind: 'handle', blockId: b.id, rect: rectOf(e.currentTarget) })}
-            >⋮⋮</button>
+            ><svg viewBox="0 0 10 16" width="10" height="16" fill="currentColor" aria-hidden>{[3, 8, 13].flatMap((y) => [2, 8].map((x) => <circle key={`${x}${y}`} cx={x} cy={y} r="1.4" />))}</svg></button>
           </div>
         )}
-        {body(b, n, depth)}
+        {body(b, n, depth, lead)}
         {showKids && <div className="pg-kids">{renderList(b.children, depth + 1)}</div>}
         {b.type === 'toggle' && b.open && b.children.length === 0 && <div className="pg-kids muted pg-empty-toggle">Empty toggle. Press Enter inside it to add a line.</div>}
       </div>
@@ -753,7 +845,10 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
     setUploading(blockId);
     const reader = new FileReader();
     reader.onload = () => send({ t: 'pageUpload', id: pageId, blockId, file: { name: file.name, type: file.type, size: file.size, dataUrl: String(reader.result) } });
-    reader.onerror = () => setUploading(null);
+    reader.onerror = () => {
+      setUploading(null);
+      toast('That file could not be read.', 'error');
+    };
     reader.readAsDataURL(file);
     // Give up waiting after a minute.
     setTimeout(() => setUploading((u) => (u === blockId ? null : u)), 60_000);
@@ -776,7 +871,17 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
 
   return (
     <div className="pg-wrap">
-    <div className={`pg-page font-${font} ${meta.smallText ? 'small' : ''} ${meta.fullWidth ? 'wide' : ''}`} ref={root} tabIndex={-1} onKeyDown={onContainerKey} onKeyDownCapture={onUndoKey} onClick={(e) => { if (!(e.target as HTMLElement).closest('.pg-menu')) setPopup((p) => (p && (p.kind === 'slash' || p.kind === 'mention' || p.kind === 'link') ? p : null)); }}>
+    <div className={`pg-page font-${font} ${meta.smallText ? 'small' : ''} ${meta.fullWidth ? 'wide' : ''} ${isDb ? 'is-db' : ''}`} ref={root} tabIndex={-1} onKeyDown={onContainerKey} onKeyDownCapture={onUndoKey}>
+      <div className="pg-actions">
+        {meta.verified && meta.verified.until > Date.now() && <span className="pg-verified" title={`Verified by ${snap.users[meta.verified.by]?.name ?? 'someone'} until ${new Date(meta.verified.until).toLocaleDateString()}`}><Icon n="check" size={14} /> Verified</span>}
+        {meta.verified && meta.verified.until <= Date.now() && <span className="pg-verified expired">Verification expired</span>}
+        <time className="muted pg-edited" dateTime={new Date(meta.editedAt).toISOString()} title={new Date(meta.editedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}>Edited {ago(meta.editedAt)}</time>
+        {!rowRef && !trashed && <button className="ghost-btn pg-share" aria-haspopup="dialog" aria-expanded={share.isOpen} onClick={share.toggle}>Share</button>}
+        <button className={`icon-btn ${panel === 'comments' ? 'lit' : ''}`} aria-label={openComments ? `Comments, ${openComments} open` : 'Comments'} title="Comments" aria-pressed={panel === 'comments'} onClick={() => setPanel(panel === 'comments' ? null : 'comments')}><Icon n="message" />{openComments > 0 && <span className="pg-count" aria-hidden>{openComments}</span>}</button>
+        <button className={`icon-btn ${panel === 'assistant' ? 'lit' : ''}`} aria-label="Assistant" title="Assistant" aria-pressed={panel === 'assistant'} onClick={() => setPanel(panel === 'assistant' ? null : 'assistant')}><Icon n="bot" /></button>
+        {!rowRef && <button className={`icon-btn ${isFav ? 'lit' : ''}`} aria-label="Favorite" title={isFav ? 'Remove from favorites' : 'Add to favorites'} aria-pressed={isFav} onClick={() => send({ t: 'pageFavorite', id: pageId, on: !isFav })}><Icon n="star" fill={isFav} /></button>}
+        <button className={`icon-btn ${popup?.kind === 'pageMenu' ? 'lit' : ''}`} aria-label="Page options" title="Page options" aria-haspopup="menu" aria-expanded={popup?.kind === 'pageMenu'} data-opens onClick={(e) => { const rect = rectOf(e.currentTarget); setPopup((p) => (p?.kind === 'pageMenu' ? null : { kind: 'pageMenu', rect })); }}><Icon n="more" /></button>
+      </div>
       {trashed && (
         <div className="pg-banner">
           <span>This page is in the trash.</span>
@@ -784,19 +889,8 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
           <button className="ghost-btn danger" onClick={async () => { if (await confirmDialog({ title: 'Delete this page for good?', message: 'The page and everything inside it are removed. This cannot be undone.', confirmLabel: 'Delete permanently', danger: true })) send({ t: 'pageDelete', id: pageId }); }}>Delete permanently</button>
         </div>
       )}
-      {meta.locked && !trashed && <div className="pg-banner"><Icon n="lock" size={14} /> <span>This page is locked. {doc.level === 'full' ? 'Unlock it from the ••• menu to edit.' : 'Ask someone with full access to unlock it.'}</span></div>}
-      {doc.notice && <div className="pg-banner warn" role="status"><span>{doc.notice}</span><button className="icon-btn" aria-label="Dismiss" onClick={doc.dismissNotice}>×</button></div>}
-
-      <div className="pg-actions">
-        {meta.verified && meta.verified.until > Date.now() && <span className="pg-verified" title={`Verified by ${snap.users[meta.verified.by]?.name ?? 'someone'} until ${new Date(meta.verified.until).toLocaleDateString()}`}><Icon n="check" size={14} /> Verified</span>}
-        {meta.verified && meta.verified.until <= Date.now() && <span className="pg-verified expired">Verification expired</span>}
-        <span className="muted pg-edited">Edited {new Date(meta.editedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
-        {!rowRef && !trashed && <button className="ghost-btn pg-share" aria-haspopup="dialog" onClick={share.toggle}>Share</button>}
-        <button className={`icon-btn ${panel === 'comments' ? 'lit' : ''}`} aria-label="Comments" aria-pressed={panel === 'comments'} onClick={() => setPanel(panel === 'comments' ? null : 'comments')}><Icon n="message" />{doc.comments.filter((c) => !c.parent && !c.resolved).length > 0 && <sup>{doc.comments.filter((c) => !c.parent && !c.resolved).length}</sup>}</button>
-        <button className={`icon-btn ${panel === 'assistant' ? 'lit' : ''}`} aria-label="Assistant" aria-pressed={panel === 'assistant'} onClick={() => setPanel(panel === 'assistant' ? null : 'assistant')}><Icon n="bot" /></button>
-        {!rowRef && <button className={`icon-btn ${isFav ? 'lit' : ''}`} aria-label={isFav ? 'Remove from favorites' : 'Add to favorites'} aria-pressed={isFav} onClick={() => send({ t: 'pageFavorite', id: pageId, on: !isFav })}><Icon n="star" fill={isFav} /></button>}
-        <button className="icon-btn" aria-label="Page options" onClick={(e) => setPopup({ kind: 'pageMenu', rect: rectOf(e.currentTarget) })}><Icon n="more" /></button>
-      </div>
+      {meta.locked && !trashed && <div className="pg-banner"><Icon n="lock" size={14} /> <span>This page is locked. {doc.level === 'full' ? 'Unlock it under Page options to edit.' : 'Ask someone with full access to unlock it.'}</span></div>}
+      {doc.notice && <div className="pg-banner warn" role="status"><span>{doc.notice}</span><button className="icon-btn" aria-label="Dismiss" title="Dismiss" onClick={doc.dismissNotice}>✕</button></div>}
 
       {meta.cover && <div className={`pg-cover ${meta.cover.startsWith('preset:') ? `cv-${meta.cover.slice(7)}` : ''}`} style={meta.cover.startsWith('preset:') ? undefined : { backgroundImage: `url("${(pictures.src(meta.cover) ?? '').replace(/"/g, '%22')}")` }} />}
       <div className="pg-head">
@@ -804,7 +898,7 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
         {editable && (!meta.icon || (!meta.cover && !rowRef)) && (
           <div className="pg-add">
             {!meta.icon && <button className="ghost-btn" onClick={(e) => setPopup({ kind: 'icon', rect: rectOf(e.currentTarget) })}><Icon n="smile" /> Add icon</button>}
-            {!meta.cover && !rowRef && <button className="ghost-btn" onClick={(e) => setPopup({ kind: 'cover', rect: rectOf(e.currentTarget) })}>▣ Add cover</button>}
+            {!meta.cover && !rowRef && <button className="ghost-btn" onClick={(e) => setPopup({ kind: 'cover', rect: rectOf(e.currentTarget) })}><Icon n="template" /> Add cover</button>}
           </div>
         )}
         <h1
@@ -819,51 +913,64 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
           onBlur={() => { titleFocus.current = false; }}
           onInput={(e) => {
             const t = e.currentTarget.textContent ?? '';
+            if (!t && e.currentTarget.firstChild) e.currentTarget.innerHTML = '';
             setTitle(t);
             patchMeta({ title: t });
           }}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+            const el = e.currentTarget;
+            const at = selectionIn(el) ?? { start: 0, end: 0 };
             if (e.key === 'Enter') {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               e.preventDefault();
-              const first = blocks[0] ?? (() => { const nb = emptyBlock('text'); insertAfter(null, null, nb); return nb; })();
-              focus(first.id, 0);
-              doc.update(first.id, {});
+              // On a database or a row the title is a name, not the first line of a text.
+              if (isDb || rowRef) return isDb ? el.blur() : enterBody();
+              const tail = title.slice(at.end);
+              if (tail.trim() || at.start !== at.end) {
+                const head = title.slice(0, at.start);
+                el.textContent = head;
+                setTitle(head);
+                patchMeta({ title: head });
+              }
+              enterBody(tail.trimStart());
+            } else if (e.key === 'ArrowDown' && !e.shiftKey && !isDb && caretLine(el).last) {
+              e.preventDefault();
+              enterBody();
             }
           }}
           onPaste={(e) => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain').replace(/\s+/g, ' ')); }}
         />
       </div>
 
-      {meta.kind === 'database' && !rowRef && <DatabaseView dbId={pageId} onOpenRow={(d, r) => onOpen(r ? `${d}.${r}` : d)} />}
+      {isDb && <DatabaseView dbId={pageId} onOpenRow={(d, r) => onOpen(r ? `${d}.${r}` : d)} />}
       {rowRef && <RowProps dbId={rowRef.dbId} rowId={rowRef.rowId} onBack={() => onOpen(rowRef.dbId)} />}
 
       <div className="pg-body">
         {renderList(blocks, 0)}
         {editable && (
-          <button className="pg-tail" onClick={() => {
+          <button className="pg-tail" aria-label={blocks.length ? 'Add a line at the end' : undefined} onClick={() => {
             const last = blocks[blocks.length - 1];
             if (last && last.type === 'text' && richLength(last.text) === 0) { focus(last.id, 0); doc.update(last.id, {}); return; }
             const nb = emptyBlock('text');
             insertAfter(last?.id ?? null, null, nb);
             focus(nb.id, 0);
-          }}>{blocks.length === 0 ? 'Click here to start writing, or press / for commands' : ''}</button>
+          }}>{blocks.length > 0 ? '' : isDb ? 'Add notes under this database' : 'Click here to start writing, or press / for commands'}</button>
         )}
       </div>
 
       {bar && editable && <SelectionBar rect={bar.rect} el={bar.el} onTurn={(r) => setPopup({ kind: 'turn', blockId: bar.el.dataset.bid!, rect: r })} />}
 
-      {popup && popup.kind !== 'pageMenu' && items.length > 0 && <Menu rect={popup.rect} items={items} sel={sel} onClose={() => setPopup(null)} grid={popup.kind === 'icon' || popup.kind === 'callout'} />}
+      {popup && popup.kind !== 'pageMenu' && (items.length > 0 || popup.kind === 'pages') && <Menu key={popup.kind} kind={popup.kind} rect={popup.rect} items={items} sel={sel} onClose={() => setPopup(null)} />}
       {popup?.kind === 'pageMenu' && (
-        <div className="pg-menu menu" role="menu" style={menuPos(popup.rect, 250)} onClick={(e) => e.stopPropagation()}>
+        <FloatMenu rect={popup.rect} width={250} own role="menu" label="Page options" onClose={() => setPopup(null)}>
           <p className="menu-title">Style</p>
-          <div className="pg-fonts">{(['default', 'serif', 'mono'] as const).map((f) => <button key={f} role="menuitemradio" aria-checked={meta.font === f} className={`pg-font-${f} ${meta.font === f ? 'on' : ''}`} disabled={!editable} onClick={() => patchMeta({ font: f })}><b>Ag</b><small>{f[0].toUpperCase() + f.slice(1)}</small></button>)}</div>
+          <div className="pg-fonts">{(['default', 'serif', 'mono'] as const).map((f) => <button key={f} role="menuitemradio" aria-checked={font === f} className={`pg-font-${f} ${font === f ? 'on' : ''}`} disabled={!editable} onClick={() => patchMeta({ font: f })}><b>Ag</b><small>{f[0].toUpperCase() + f.slice(1)}</small></button>)}</div>
           <label className="pg-switch"><span>Small text</span><input type="checkbox" checked={meta.smallText} disabled={!editable} onChange={(e) => patchMeta({ smallText: e.target.checked })} /></label>
           <label className="pg-switch"><span>Full width</span><input type="checkbox" checked={meta.fullWidth} disabled={!editable} onChange={(e) => patchMeta({ fullWidth: e.target.checked })} /></label>
           <label className="pg-switch"><span>Lock page</span><input type="checkbox" checked={meta.locked} disabled={doc.level !== 'full'} onChange={(e) => patchMeta({ locked: e.target.checked })} /></label>
           <hr />
           {!rowRef && <button role="menuitem" onClick={() => { send({ t: 'pageDuplicate', id: pageId }); setPopup(null); }}>Duplicate</button>}
-          <button role="menuitem" onClick={() => { void navigator.clipboard?.writeText(`${location.origin}/?p=${pageId}`); setPopup(null); }}>Copy link</button>
+          <button role="menuitem" onClick={() => { copyText(`${location.origin}/?p=${pageId}`, 'Link copied.'); setPopup(null); }}>Copy link</button>
           <button role="menuitem" onClick={() => { exportMd(); setPopup(null); }}>Export as Markdown</button>
           {editable && <button role="menuitem" onClick={() => { setPanel('history'); setPopup(null); }}>Page history</button>}
           {doc.level === 'full' && !rowRef && <button role="menuitem" onClick={() => { send({ t: 'pageVerify', id: pageId, days: meta.verified && meta.verified.until > Date.now() ? 0 : 90 }); setPopup(null); }}>{meta.verified && meta.verified.until > Date.now() ? 'Remove verification' : 'Verify page (90 days)'}</button>}
@@ -871,7 +978,7 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
           {rowRef && editable && <button role="menuitem" className="danger" onClick={() => { rowDb.removeRow(rowRef.rowId); setPopup(null); onOpen(rowRef.dbId); }}>Delete row</button>}
           <hr />
           <p className="menu-note">{stats.words} words · {stats.chars} characters</p>
-        </div>
+        </FloatMenu>
       )}
       {Object.entries(doc.peers).filter(([u, c]) => u !== me && c).length > 0 && (
         <div className="pg-peers" aria-live="polite">{Object.entries(doc.peers).filter(([u, c]) => u !== me && c).map(([u]) => snap.users[u]?.name).filter(Boolean).join(', ')} editing</div>
@@ -893,31 +1000,82 @@ const hostOf = (u: string): string => {
   }
 };
 
-function menuPos(r: DOMRect, w = 260): { top: number; left: number } {
-  const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
-  const below = r.bottom + 6;
-  const top = below + 320 > window.innerHeight ? Math.max(8, r.top - 326) : below;
-  return { top, left };
+const enabled = (el: HTMLElement | null) => [...(el?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)') ?? [])];
+
+// A menu at a spot on the screen: under it, or above when there is no room below. Closes on Escape and on a press
+// outside. With `own` it takes the focus and is worked with the arrow keys; without, the text being typed keeps it.
+function FloatMenu({ rect, width, own, onClose, className = '', role, label, size, children }: { rect: DOMRect; width: number; own: boolean; onClose: () => void; className?: string; role: 'menu' | 'listbox'; label: string; size?: number; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [pos, setPos] = useState<CSSProperties>({ opacity: 0, top: 0, left: 0 });
+  const close = useRef(onClose);
+  close.current = onClose;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    // The visible part of the window: an on-screen keyboard covers the rest.
+    const h = window.visualViewport?.height ?? window.innerHeight;
+    const tall = el.offsetHeight;
+    const below = rect.bottom + 6;
+    const above = rect.top - 6 - tall;
+    setPos({ top: below + tall <= h - 8 ? below : above >= 8 ? above : Math.max(8, h - tall - 8), left: Math.max(8, Math.min(rect.left, window.innerWidth - el.offsetWidth - 8)) });
+  }, [rect, size]);
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    if (own) (ref.current?.querySelector<HTMLElement>('[aria-checked="true"]') ?? enabled(ref.current)[0])?.focus({ preventScroll: true });
+    const off = (e: MouseEvent) => {
+      const t = e.target as Element;
+      // The button that opened it closes it itself.
+      if (!ref.current?.contains(t) && !t.closest?.('[data-opens][aria-expanded="true"]')) close.current();
+    };
+    document.addEventListener('mousedown', off);
+    return () => {
+      document.removeEventListener('mousedown', off);
+      if (own && prev?.isConnected && (document.activeElement === document.body || !document.activeElement)) prev.focus({ preventScroll: true });
+    };
+  }, [own]);
+  const onKeyDown = (e: RKE<HTMLDivElement>) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      return close.current();
+    }
+    const list = enabled(ref.current);
+    const at = list.indexOf(document.activeElement as HTMLElement);
+    const cols = className.includes('grid') ? 8 : 1;
+    const typing = (e.target as HTMLElement).matches('input:not([type="checkbox"])');
+    const step = { ArrowDown: cols, ArrowUp: -cols, ...(typing ? {} : { ArrowRight: 1, ArrowLeft: -1 }) }[e.key];
+    if (!step || at < 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    list[Math.max(0, Math.min(list.length - 1, at + step))].focus();
+  };
+  return <div className={`pg-menu menu ${className}`} role={role} aria-label={label} ref={ref} style={{ width, ...pos }} onKeyDown={onKeyDown}>{children}</div>;
 }
 
-function Menu({ rect, items, sel, onClose, grid }: { rect: DOMRect; items: Item[]; sel: number; onClose: () => void; grid?: boolean }) {
+const MENU_NAME: Partial<Record<Popup['kind'], string>> = { slash: 'Blocks', mention: 'Mention', link: 'Link to a page', pages: 'Pages', turn: 'Turn into', handle: 'Block options', color: 'Color', callout: 'Callout icon', icon: 'Page icon', cover: 'Page cover' };
+
+function Menu({ kind, rect, items, sel, onClose }: { kind: Popup['kind']; rect: DOMRect; items: Item[]; sel: number; onClose: () => void }) {
   const ref = useRef<HTMLDivElement | null>(null);
+  const [find, setFind] = useState('');
+  // Opened by typing / or @: the caret stays in the text and `sel` follows its arrow keys.
+  const typed = kind === 'slash' || kind === 'mention' || kind === 'link';
+  const grid = kind === 'icon' || kind === 'callout';
+  const shown = kind === 'pages' && find.trim() ? items.filter((i) => i.label.toLowerCase().includes(find.trim().toLowerCase())) : items;
   useEffect(() => {
-    ref.current?.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
-  }, [sel]);
-  useEffect(() => {
-    const off = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) onClose(); };
-    document.addEventListener('mousedown', off);
-    return () => document.removeEventListener('mousedown', off);
-  }, [onClose]);
+    if (typed) ref.current?.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+  }, [sel, typed]);
   return (
-    <div className={`pg-menu menu ${grid ? 'grid' : ''}`} role="listbox" ref={ref} style={menuPos(rect)} onMouseDown={(e) => e.preventDefault()}>
-      {items.map((it, i) => (
-        <button key={it.key} role="option" aria-selected={i === sel} className={`${i === sel ? 'on' : ''} ${it.danger ? 'danger' : ''}`} onClick={it.run}>
-          <span>{it.label}</span>{it.hint && <small>{it.hint}</small>}
-        </button>
-      ))}
-    </div>
+    <FloatMenu rect={rect} width={grid ? 312 : 280} own={!typed} onClose={onClose} role={typed ? 'listbox' : 'menu'} label={MENU_NAME[kind] ?? 'Menu'} className={grid ? 'grid' : ''} size={shown.length}>
+      <div className="pg-menu-list" ref={ref} role="presentation">
+        {kind === 'pages' && <input className="db-search" aria-label="Find by name" placeholder="Find by name" value={find} onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && shown[0]) { e.preventDefault(); shown[0].run(); } }} />}
+        {shown.map((it, i) => (
+          <button key={it.key} role={typed ? 'option' : 'menuitem'} aria-selected={typed ? i === sel : undefined} className={`${typed && i === sel ? 'on' : ''} ${it.danger ? 'danger' : ''} ${it.wide ? 'wide' : ''}`} onMouseDown={(e) => { if (typed) e.preventDefault(); }} onClick={it.run}>
+            {it.swatch && <i className={`pg-swatch ${it.swatch}`} aria-hidden>A</i>}<span>{it.label}</span>{it.hint && <small>{it.hint}</small>}
+          </button>
+        ))}
+        {shown.length === 0 && <p className="muted db-empty">{find ? 'Nothing by that name.' : 'There are none yet.'}</p>}
+      </div>
+    </FloatMenu>
   );
 }
 
@@ -933,25 +1091,28 @@ async function addLink(el: HTMLElement) {
   formatSelection(el, { kind: 'link', url: url.trim() });
 }
 
+const FLAGS = [['b', 'Bold', 'B', 'Ctrl+B'], ['i', 'Italic', 'I', 'Ctrl+I'], ['u', 'Underline', 'U', 'Ctrl+U'], ['s', 'Strikethrough', 'S', 'Ctrl+Shift+S'], ['c', 'Code', '</>', 'Ctrl+E']] as const;
+
 function SelectionBar({ rect, el, onTurn }: { rect: DOMRect; el: HTMLElement; onTurn: (r: DOMRect) => void }) {
   const [colors, setColors] = useState(false);
   const act = (a: Parameters<typeof formatSelection>[1]) => formatSelection(el, a);
-  const top = Math.max(8, rect.top - 44);
-  const left = Math.max(8, Math.min(rect.left + rect.width / 2 - 140, window.innerWidth - 292));
+  const on = selectionFlags(el);
+  // Above the words, or below them when the page's own bar is in the way.
+  const roof = (el.closest('.pg-page')?.getBoundingClientRect().top ?? 0) + 44;
+  const top = rect.top - 44 >= roof ? rect.top - 44 : rect.bottom + 8;
+  const left = Math.max(8, Math.min(rect.left + rect.width / 2 - 150, window.innerWidth - 308));
+  // Scrolled out of sight, along with the words.
+  if (rect.bottom < roof || rect.top > window.innerHeight) return null;
   return (
     <div className="pg-bar" role="toolbar" aria-label="Format text" style={{ top, left }} onMouseDown={(e) => e.preventDefault()}>
-      <button onClick={(e) => onTurn(e.currentTarget.getBoundingClientRect())} title="Turn into">Aa ▾</button>
-      <button className="b" onClick={() => act({ kind: 'flag', flag: 'b' })} title="Bold (Ctrl+B)">B</button>
-      <button className="i" onClick={() => act({ kind: 'flag', flag: 'i' })} title="Italic (Ctrl+I)">I</button>
-      <button className="u" onClick={() => act({ kind: 'flag', flag: 'u' })} title="Underline (Ctrl+U)">U</button>
-      <button className="s" onClick={() => act({ kind: 'flag', flag: 's' })} title="Strikethrough (Ctrl+Shift+S)">S</button>
-      <button className="c" onClick={() => act({ kind: 'flag', flag: 'c' })} title="Code (Ctrl+E)">{'</>'}</button>
-      <button onClick={() => { void addLink(el); }} title="Link (Ctrl+K)">🔗</button>
-      <button onClick={() => setColors((c) => !c)} title="Color">A▾</button>
+      <button onClick={(e) => onTurn(e.currentTarget.getBoundingClientRect())} aria-label="Turn into" title="Turn into" aria-haspopup="menu">Aa <Icon n="chevronDown" size={10} /></button>
+      {FLAGS.map(([f, name, mark, keys]) => <button key={f} className={`${f} ${on.includes(f) ? 'on' : ''}`} aria-label={name} aria-pressed={on.includes(f)} title={`${name} (${keys})`} onClick={() => act({ kind: 'flag', flag: f })}>{mark}</button>)}
+      <button aria-label="Link" title="Link (Ctrl+K)" onClick={() => { void addLink(el); }}><Glyph d={LINK} /></button>
+      <button aria-label="Text color" title="Text color" aria-expanded={colors} onClick={() => setColors((c) => !c)}>A <Icon n="chevronDown" size={10} /></button>
       {colors && (
         <div className="pg-colors">
           <button onClick={() => { act({ kind: 'color', color: '' }); setColors(false); }}>Default</button>
-          {COLORS.map((c) => <button key={c} className={`tc-${c}`} onClick={() => { act({ kind: 'color', color: c }); setColors(false); }}>{c}</button>)}
+          {COLORS.map((c) => <button key={c} className={`tc-${c}`} onClick={() => { act({ kind: 'color', color: c }); setColors(false); }}>{c[0].toUpperCase() + c.slice(1)}</button>)}
         </div>
       )}
     </div>

@@ -215,6 +215,9 @@ export function ActionList({ db, actions, onChange, users }: { db: { props: Prop
 
 // A way to type a value for a property, used in actions and filters.
 export function ValueInput({ prop, value, onChange }: { prop: Property; value: PropValue; onChange: (v: PropValue) => void }) {
+  const { snap } = useRelayCtx();
+  if (prop.type === 'person')
+    return <select aria-label="Person" value={Array.isArray(value) ? (value as string[])[0] ?? '' : ''} onChange={(e) => onChange(e.target.value ? [e.target.value] : null)}><option value="">No one</option>{Object.values(snap.users).filter((u) => !u.bot && !u.inactive).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>;
   if (prop.type === 'select' || prop.type === 'status')
     return <select aria-label="Value" value={typeof value === 'string' ? value : ''} onChange={(e) => onChange(e.target.value || null)}><option value="">Empty</option>{prop.options?.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select>;
   if (prop.type === 'multi')

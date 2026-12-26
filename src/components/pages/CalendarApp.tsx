@@ -4,10 +4,12 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { localDay } from '../../dbquery.ts';
 import { useRelayCtx } from '../../ctx.ts';
-import { addDay, buildSpan, clock, daysBetween, endAt, hasTime, lanes, localeFirstDay, minutesOf, moveToDay, moveToTime, nudge, sourceColor, spanOf, stepAnchor, stretch, viewDays, type SpanInput } from '../../calendarMath.ts';
+import { addDay, buildSpan, clock, daysBetween, endAt, hasTime, lanes, localeFirstDay, minutesOf, moveToDay, moveToTime, nudge, sourceHues, spanOf, stepAnchor, stretch, viewDays, type SpanInput } from '../../calendarMath.ts';
 import { SOURCES, sourceItems } from '../../calendarSources.ts';
 import { channelLabel } from '../../format.tsx';
 import type { CalendarDb, CalendarItem, DateValue } from '../../types.ts';
+import { Icon } from '../Icon.tsx';
+import { Popover } from '../ui/Popover.tsx';
 import { CalendarSubscribe } from './CalendarSubscribe.tsx';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -27,6 +29,8 @@ interface Draft { item?: CalendarItem; dbId: string; title: string; f: SpanInput
 
 export function CalendarApp({ onOpen, onPipelineItem }: { onOpen: (id: string) => void; onPipelineItem: (id: string) => void }) {
   const { send, listen, snap, openChannel } = useRelayCtx();
+  // "+2 more": everything on that day, in a small panel at the button.
+  const [more, setMore] = useState<{ day: string; anchor: HTMLElement } | null>(null);
   const [subscribing, setSubscribing] = useState(false);
   const [items, setItems] = useState<CalendarItem[] | null>(null);
   const [dbs, setDbs] = useState<CalendarDb[]>([]);
@@ -37,7 +41,6 @@ export function CalendarApp({ onOpen, onPipelineItem }: { onOpen: (id: string) =
   const [draft, setDraft] = useState<Draft | null>(null);
   const [undo, setUndo] = useState<{ text: string; dbId: string; rowId: string } | null>(null);
   const dragged = useRef<CalendarItem | null>(null);
-  const dayRef = useRef<HTMLHeadingElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   // The empty state's button stays off until the new database shows up, so a double click makes one.
   const [creating, setCreating] = useState(false);
@@ -77,6 +80,8 @@ export function CalendarApp({ onOpen, onPipelineItem }: { onOpen: (id: string) =
     [snap.scheduled, snap.channels, snap.pipelines, snap.users, snap.me],
   );
   const filters = [...dbs.map((d) => ({ id: d.id, title: d.title })), ...SOURCES.filter((s) => extra.some((i) => i.dbId === s.id))];
+  const hues = useMemo(() => sourceHues([...dbs.map((d) => d.id), ...SOURCES.map((s) => s.id)]), [dbs]);
+  const hueOf = (id: string) => `src-${hues.get(id) ?? 'gray'}`;
   const days = viewDays(view, anchor, FIRST_DAY);
   const month = anchor.slice(0, 7);
 
@@ -200,9 +205,9 @@ export function CalendarApp({ onOpen, onPipelineItem }: { onOpen: (id: string) =
   const chip = (it: CalendarItem, grid: 'month' | 'time') => (
     <button
       key={keyOf(it)}
-      className={`db-cal-item bg-${sourceColor(it.dbId)}`}
+      className={`db-cal-item ${hueOf(it.dbId)}`}
       title={`${it.title} · ${it.dbTitle}`}
-      onClick={(e) => { e.stopPropagation(); setSelected(it.start.slice(0, 10)); activate(it); }}
+      onClick={(e) => { e.stopPropagation(); setMore(null); setSelected(it.start.slice(0, 10)); activate(it); }}
       onKeyDown={(e) => eventKey(e, it, grid)}
       data-focus={`ev:${keyOf(it)}`}
       {...dragProps(it)}
@@ -266,11 +271,11 @@ export function CalendarApp({ onOpen, onPipelineItem }: { onOpen: (id: string) =
   // ---- Week and day grid: an all-day band, then 24 hour rows with timed events laid over them.
   function timeGrid() {
     return (
-      <div className="cal-time" role="grid" aria-label={title}>
+      <div className="cal-time" role="group" aria-label={title}>
         <div className="cal-time-head" style={{ gridTemplateColumns: `44px repeat(${days.length}, minmax(0, 1fr))` }}>
           <span />
           {days.map((d) => (
-            <button key={d} className={`cal-col-head ${d === today() ? 'today' : ''} ${d === selected ? 'sel' : ''}`} onClick={() => setSelected(d)} {...dayKeys(d)}>
+            <button key={d} className={`cal-col-head ${d === today() ? 'today' : ''} ${d === selected ? 'sel' : ''}`} onClick={() => setSelected(d)} {...dayKeys(d)} aria-label={dayLabel(d)} aria-current={d === today() ? 'date' : undefined}>
               {long(d, { weekday: 'short' })} <b>{Number(d.slice(8))}</b>
             </button>
           ))}
@@ -300,7 +305,7 @@ export function CalendarApp({ onOpen, onPipelineItem }: { onOpen: (id: string) =
                   {timed.map((it, i) => (
                     <button
                       key={keyOf(it)}
-                      className={`cal-event bg-${sourceColor(it.dbId)}`}
+                      className={`cal-event ${hueOf(it.dbId)}${spans[i].end - spans[i].start < 45 ? ' short' : ''}`}
                       style={{ top: (spans[i].start / 60) * HOUR, height: Math.max(((spans[i].end - spans[i].start) / 60) * HOUR - 2, 18), left: `${(place[i].lane / place[i].of) * 100}%`, width: `calc(${100 / place[i].of}% - 2px)` }}
                       title={`${it.title} · ${it.dbTitle}`}
                       onClick={(e) => { e.stopPropagation(); if (skipClick.current) return; setSelected(d); activate(it); }}
@@ -324,21 +329,23 @@ export function CalendarApp({ onOpen, onPipelineItem }: { onOpen: (id: string) =
     );
   }
 
+  const dayLabel = (day: string) => { const n = byDay.get(day)?.length ?? 0; return `${long(day, { weekday: 'long', month: 'long', day: 'numeric' })}, ${n} item${n === 1 ? '' : 's'}`; };
+
   function monthGrid() {
     return (
       <div className="db-cal-grid" role="grid" aria-label={title}>
-        {WEEKDAYS.map((d) => <div key={d} className="db-cal-dow" role="columnheader">{d}</div>)}
-        {days.map((day) => {
+        <div role="row" className="cal-row">{WEEKDAYS.map((d) => <div key={d} className="db-cal-dow" role="columnheader">{d}</div>)}</div>
+        {Array.from({ length: days.length / 7 }, (_, w) => days.slice(w * 7, w * 7 + 7)).map((week) => <div key={week[0]} role="row" className="cal-row">{week.map((day) => {
           const list = byDay.get(day) ?? [];
           return (
             <div key={day} role="gridcell" aria-selected={selected === day} className={`db-cal-day ${day.slice(0, 7) !== month ? 'out' : ''} ${day === today() ? 'today' : ''} ${selected === day ? 'sel' : ''}`} onClick={() => setSelected(day)} onDoubleClick={() => openNew(day)} {...dropOn(day)}>
-              <button className="db-cal-num" aria-label={`${day}, ${list.length} item${list.length === 1 ? '' : 's'}`} onClick={() => setSelected(day)} {...dayKeys(day)}>{Number(day.slice(8))}</button>
-              {editable.length > 0 && <button className="db-cal-add icon-btn" aria-label={`Add an event on ${day}`} onClick={(e) => { e.stopPropagation(); openNew(day); }}>+</button>}
+              <button className="db-cal-num" aria-label={dayLabel(day)} aria-current={day === today() ? 'date' : undefined} onClick={() => setSelected(day)} {...dayKeys(day)}>{Number(day.slice(8))}</button>
+              {editable.length > 0 && <button className="db-cal-add icon-btn" aria-label={`Add an event on ${long(day, { month: 'long', day: 'numeric' })}`} onClick={(e) => { e.stopPropagation(); openNew(day); }}>+</button>}
               {list.slice(0, 3).map((it) => chip(it, 'month'))}
-              {list.length > 3 && <button className="db-cal-more" onClick={(e) => { e.stopPropagation(); setSelected(day); dayRef.current?.focus(); }}>+{list.length - 3} more</button>}
+              {list.length > 3 && <button className="db-cal-more" aria-haspopup="dialog" aria-expanded={more?.day === day} aria-label={`${list.length - 3} more on ${long(day, { month: 'long', day: 'numeric' })}`} onClick={(e) => { e.stopPropagation(); setSelected(day); setMore(more ? null : { day, anchor: e.currentTarget }); }}>+{list.length - 3}<span> more</span></button>}
             </div>
           );
-        })}
+        })}</div>)}
       </div>
     );
   }
@@ -386,25 +393,28 @@ export function CalendarApp({ onOpen, onPipelineItem }: { onOpen: (id: string) =
   return (
     <div className="home-view cal-app">
       <header className="cal-head">
-        <h1>{title}</h1>
+        <div className="cal-title">
+          <h1 className="page-title">{title}</h1>
+          <p className="muted">Everything with a date: database rows, pipeline due dates, your reminders and scheduled messages.</p>
+        </div>
         <span className="cal-controls">
           <span className="cal-views" role="group" aria-label="View">
             {(['month', 'week', 'day'] as const).map((v) => (
               <button key={v} className={`ghost-btn ${view === v ? 'on' : ''}`} aria-pressed={view === v} onClick={() => { setView(v); setAnchor(selected); }}>{v[0].toUpperCase() + v.slice(1)}</button>
             ))}
           </span>
-          <button className="icon-btn" aria-label={`Previous ${view}`} onClick={() => go(-1)}>‹</button>
+          <button className="icon-btn" aria-label={`Previous ${view}`} onClick={() => go(-1)}><span className="cal-back"><Icon n="chevronRight" /></span></button>
           <button className="ghost-btn" onClick={() => { setAnchor(today()); setSelected(today()); }}>Today</button>
-          <button className="icon-btn" aria-label={`Next ${view}`} onClick={() => go(1)}>›</button>
+          <button className="icon-btn" aria-label={`Next ${view}`} onClick={() => go(1)}><Icon n="chevronRight" /></button>
           <button className="ghost-btn" onClick={() => setSubscribing(true)}>Subscribe</button>
-          {editable.length > 0 && <button className="primary" onClick={() => openNew(selected)}>+ New event</button>}
         </span>
+        {editable.length > 0 && <button className="primary cal-new" onClick={() => openNew(selected)}><Icon n="plus" /> New event</button>}
       </header>
       {subscribing && <CalendarSubscribe onClose={() => setSubscribing(false)} />}
       {filters.length > 1 && (
         <div className="cal-filters" role="group" aria-label="Shown on the calendar">
           {filters.map((d) => (
-            <label key={d.id} className="db-check-row"><input type="checkbox" checked={!hidden[d.id]} onChange={(e) => setHidden((h) => ({ ...h, [d.id]: !e.target.checked }))} /> <span className={`cal-swatch bg-${sourceColor(d.id)}`} aria-hidden /> {d.title}</label>
+            <label key={d.id} className="db-check-row"><input type="checkbox" checked={!hidden[d.id]} onChange={(e) => setHidden((h) => ({ ...h, [d.id]: !e.target.checked }))} /> <span className={`cal-swatch ${hueOf(d.id)}`} aria-hidden /> {d.title}</label>
           ))}
         </div>
       )}
@@ -422,15 +432,22 @@ export function CalendarApp({ onOpen, onPipelineItem }: { onOpen: (id: string) =
         <div className="cal-layout">
           <p id="cal-keys" className="sr-only">Arrow keys move between days, N adds an event, Alt and an arrow key move the focused event, and Alt+Shift+Up or Down make it end earlier or later.</p>
           {view === 'month' ? monthGrid() : timeGrid()}
+          {more && (
+            <Popover anchor={more.anchor} onClose={() => setMore(null)} label={long(more.day, { weekday: 'long', month: 'long', day: 'numeric' })} width={260} className="cal-more">
+              <h2>{long(more.day, { weekday: 'long', month: 'long', day: 'numeric' })}</h2>
+              {(byDay.get(more.day) ?? []).map((it) => chip(it, 'month'))}
+            </Popover>
+          )}
           <aside className="cal-day" aria-label="Selected day">
             {draft ? form() : (
               <>
-                <h2 ref={dayRef} tabIndex={-1}>{long(selected, { weekday: 'long', month: 'long', day: 'numeric' })}</h2>
+                <h2>{long(selected, { weekday: 'long', month: 'long', day: 'numeric' })}</h2>
                 {dayItems.length === 0 ? <p className="muted">Nothing on this day.</p> : (
                   <ul className="home-list">
                     {dayItems.map((it) => (
                       <li key={keyOf(it)}>
-                        <button onClick={() => activate(it)}>
+                        <button className="cal-day-item" onClick={() => activate(it)}>
+                          <span className={`cal-swatch ${hueOf(it.dbId)}`} aria-hidden />
                           <b>{it.title}</b>
                           <small>{it.dbTitle} · {it.prop}{hasTime(it.start) ? ` · ${it.start.slice(11, 16)}${it.end && hasTime(it.end) ? `–${it.end.slice(11, 16)}` : ''}` : ''}{it.end && daysBetween(it.start, it.end) > 0 ? ` · until ${long(it.end.slice(0, 10), { month: 'short', day: 'numeric' })}` : ''}</small>
                         </button>
@@ -438,7 +455,7 @@ export function CalendarApp({ onOpen, onPipelineItem }: { onOpen: (id: string) =
                     ))}
                   </ul>
                 )}
-                {editable.length > 0 && <button className="ghost-btn" onClick={() => openNew(selected)}>+ Add event on this day</button>}
+                {editable.length > 0 && <button className="ghost-btn" onClick={() => openNew(selected)}><Icon n="plus" /> Add an event on this day</button>}
                 {editable.length === 0 && dbs.length > 0 && <p className="muted db-note">You can view these events but not change them.</p>}
                 {dbs.length === 0 && (
                   <>

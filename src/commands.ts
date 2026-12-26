@@ -12,13 +12,20 @@ export interface Command {
 const GROUP_ORDER: Command['group'][] = ['Navigate', 'Create', 'Preferences', 'Admin'];
 
 export const COMMANDS: Command[] = [
-  { id: 'go-home', label: 'Go to channels', keywords: ['home', 'channel'], group: 'Navigate' },
-  { id: 'go-dms', label: 'Go to direct messages', keywords: ['dm', 'dms', 'messages', 'inbox'], group: 'Navigate' },
-  { id: 'go-activity', label: 'Go to activity', keywords: ['mentions', 'notifications', 'reactions'], group: 'Navigate' },
-  { id: 'go-saved', label: 'Go to saved items', keywords: ['later', 'bookmarks', 'saved'], group: 'Navigate' },
-  { id: 'go-people', label: 'Go to people', keywords: ['directory', 'members', 'team'], group: 'Navigate' },
-  { id: 'go-calendar', label: 'Go to calendar', keywords: ['events', 'schedule', 'meetings'], group: 'Navigate' },
-  { id: 'go-pages', label: 'Go to pages', keywords: ['docs', 'wiki', 'notes'], group: 'Navigate' },
+  // Places carry the names the sidebar uses (PLACE_NAME in sidebar.ts).
+  { id: 'go-pages', label: 'Go to Overview', keywords: ['home', 'pages', 'docs', 'wiki', 'notes'], group: 'Navigate' },
+  { id: 'go-tasks', label: 'Go to My tasks', keywords: ['todo', 'due', 'work'], group: 'Navigate' },
+  { id: 'go-activity', label: 'Go to Inbox', keywords: ['activity', 'updates', 'mentions', 'notifications', 'reactions'], group: 'Navigate' },
+  { id: 'go-dms', label: 'Go to Messages', keywords: ['dm', 'dms', 'direct messages'], group: 'Navigate' },
+  { id: 'go-people', label: 'Go to People', keywords: ['directory', 'members', 'team'], group: 'Navigate' },
+  { id: 'go-calendar', label: 'Go to Calendar', keywords: ['events', 'schedule', 'meetings'], group: 'Navigate' },
+  { id: 'go-huddles', label: 'Go to Huddles', keywords: ['calls', 'audio', 'meetings'], group: 'Navigate' },
+  { id: 'go-saved', label: 'Go to Later', keywords: ['bookmarks', 'saved', 'reminders'], group: 'Navigate' },
+  { id: 'go-workflows', label: 'Go to Workflows', keywords: ['automation', 'standup', 'templates'], group: 'Navigate' },
+  { id: 'go-pipelines', label: 'Go to Pipelines', keywords: ['handoffs', 'stages', 'work items'], group: 'Navigate' },
+  { id: 'go-decisions', label: 'Go to Decisions', keywords: ['decided', 'log'], group: 'Navigate' },
+  { id: 'go-library', label: 'Go to Templates', keywords: ['library', 'ready-made pages'], group: 'Navigate' },
+  { id: 'go-home', label: 'Go to the open channel', keywords: ['channels', 'chat'], group: 'Navigate' },
   { id: 'new-channel', label: 'Create a channel', keywords: ['new', 'add'], group: 'Create' },
   { id: 'new-dm', label: 'New direct message', keywords: ['dm', 'message', 'chat'], group: 'Create' },
   { id: 'invite-people', label: 'Invite people', keywords: ['add', 'members', 'teammates'], group: 'Create' },
@@ -31,6 +38,37 @@ export const COMMANDS: Command[] = [
 ];
 
 const byGroup = (a: Command, b: Command) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group);
+
+/** `text` cut around the first match of `needle`, on word edges, so a long message shows why it was found. */
+export function snippetAround(text: string, needle: string, max = 110): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  if (flat.length <= max) return flat;
+  const at = needle ? flat.toLowerCase().indexOf(needle.toLowerCase()) : -1;
+  // Matches near the start keep the start.
+  let from = at > max * 0.6 ? at - Math.floor(max * 0.35) : 0;
+  if (from > 0) from = flat.indexOf(' ', from) + 1 || from;
+  if (at >= 0 && from > at) from = at;
+  const cut = flat.slice(from, from + max);
+  const end = from + max < flat.length;
+  return `${from > 0 ? '… ' : ''}${end ? cut.replace(/\s\S*$/, '') : cut}${end ? ' …' : ''}`;
+}
+
+/** `text` in pieces, the ones that match `needle` marked, for drawing search matches. Joined, they are `text` again. */
+export function markParts(text: string, needle: string): { text: string; hit: boolean }[] {
+  const low = text.toLowerCase();
+  const n = needle.trim().toLowerCase();
+  // Lowercasing can change a string's length (İ), and then positions no longer line up.
+  if (!n || low.length !== text.length) return text ? [{ text, hit: false }] : [];
+  const out: { text: string; hit: boolean }[] = [];
+  let at = 0;
+  for (let i = low.indexOf(n); i >= 0; i = low.indexOf(n, at)) {
+    if (i > at) out.push({ text: text.slice(at, i), hit: false });
+    out.push({ text: text.slice(i, i + n.length), hit: true });
+    at = i + n.length;
+  }
+  if (at < text.length) out.push({ text: text.slice(at), hit: false });
+  return out;
+}
 
 // Empty query: everything this person may run, in group order. Otherwise a case-insensitive substring
 // match on the label or a keyword, with label matches first; group order holds within each tier.
