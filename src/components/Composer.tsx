@@ -1,8 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { ClipboardEvent } from 'react';
+import type { ClipboardEvent, KeyboardEvent } from 'react';
 import type { FileAttachment } from '../types.ts';
 import { useRelayCtx } from '../ctx.ts';
-import { EMOJI } from '../format.tsx';
+import { EMOJI, fileSize } from '../format.tsx';
+import { applyPick, menuQuery, slashMatches } from '../composerMenu.ts';
+import { addMention, encodeMentions, type Mention } from '../mentions.ts';
+import { useDismiss } from '../dismiss.ts';
+import { Avatar } from './Avatar.tsx';
 import { Icon } from './Icon.tsx';
 import { useFileDrop } from '../dnd.ts';
 import { readDraft, saveDraft } from '../unsent.ts';
@@ -15,6 +19,7 @@ const MAX_FILE = 4 * 1024 * 1024;
 const MAX_TOTAL = 8 * 1024 * 1024;
 // The server cuts longer messages.
 const MAX_TEXT = 8000;
+const MAX_FILES = 5;
 // Taller than one line of the field (38 px with its padding), shorter than two (about 57 px).
 const ONE_LINE_MAX_PX = 46;
 
@@ -36,19 +41,24 @@ export function Composer({
   threadId,
   placeholder,
   onSchedule,
+  autoFocus,
 }: {
   channelId: string;
   threadId?: string;
   placeholder: string;
   // Opens the time picker. `done` empties the composer, and runs only once the message is scheduled.
   onSchedule?: (text: string, done: () => void) => void;
+  autoFocus?: boolean;
 }) {
   const { snap, send, online } = useRelayCtx();
   // Each channel and thread has its own draft, so text meant for one is never sent to another.
   const [text, setText] = useState(() => readDraft(channelId, threadId).text);
   const [files, setFiles] = useState<FileAttachment[]>(() => readDraft(channelId, threadId).files);
-  useEffect(() => saveDraft(channelId, threadId, { text, files }), [channelId, threadId, text, files]);
+  const [mentions, setMentions] = useState<Mention[]>(() => readDraft(channelId, threadId).mentions ?? []);
+  useEffect(() => saveDraft(channelId, threadId, { text, files, mentions }), [channelId, threadId, text, files, mentions]);
   const [picker, setPicker] = useState(false);
+  const pickerRef = useRef<HTMLDivElement>(null);
+  useDismiss(pickerRef, picker, () => setPicker(false));
   const [fileError, setFileError] = useState('');
   const [recording, setRecording] = useState<null | 'audio' | 'screen'>(null);
   const [elapsed, setElapsed] = useState(0);
@@ -73,18 +83,81 @@ export function Composer({
     else if (!stacked && el && (text.includes('\n') || el.scrollHeight > ONE_LINE_MAX_PX)) setStacked(true);
   }, [text, stacked]);
 
-  const mentionQuery = /(?:^|\s)@(\w*)$/.exec(text)?.[1];
-  const mentionMatches =
-    mentionQuery === undefined
-      ? []
+  // Where typing happens, so a mention, command or emoji lands at the caret and not at the end.
+  const [caret, setCaret] = useState(text.length);
+  const placeCaret = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (placeCaret.current === null) return;
+    ref.current?.focus();
+    ref.current?.setSelectionRange(placeCaret.current, placeCaret.current);
+    placeCaret.current = null;
+  });
+  const put = (next: { text: string; caret: number }) => {
+    placeCaret.current = next.caret;
+    setText(next.text);
+    setCaret(next.caret);
+  };
+  const insert = (what: string) => {
+    const el = ref.current;
+    const [from, to] = el ? [el.selectionStart, el.selectionEnd] : [text.length, text.length];
+    put({ text: text.slice(0, from) + what + text.slice(to), caret: from + what.length });
+  };
+
+  const query = menuQuery(text, caret);
+  // Escape hides the list for the word being typed; the next "@" or "/" opens it again.
+  const [hidden, setHidden] = useState<number | null>(null);
+  useEffect(() => { if (!query) setHidden(null); }, [!query]);
+  const pickMention = (label: string, token: string) => {
+    if (!query) return;
+    const added = addMention(mentions, { label, token });
+    setMentions(added.list);
+    put(applyPick(text, query.from, caret, added.text));
+  };
+  const [focused, setFocused] = useState(false);
+  const options = !query || !focused || hidden === query.from
+    ? []
+    : query.kind === 'slash'
+      ? slashMatches(query.query).map((c) => ({ key: c.name, userId: '', label: `/${c.name}`, note: c.args, help: c.help as string, pick: () => put(applyPick(text, 0, caret, `/${c.name}`)) }))
       : [
           ...snap.groups
-            .filter((g) => g.handle.includes(mentionQuery.toLowerCase()))
-            .map((g) => ({ key: g.id, label: `@${g.handle} · ${g.members.length} people`, token: `<!g:${g.id}>` })),
+            .filter((g) => g.handle.includes(query.query))
+            .map((g) => ({ key: g.id, userId: '', label: `@${g.handle}`, note: '', help: g.members.length === 1 ? '1 person' : `${g.members.length} people`, pick: () => pickMention(`@${g.handle}`, `<!g:${g.id}>`) })),
           ...Object.values(snap.users)
-            .filter((u) => !u.inactive && (u.name.toLowerCase().includes(mentionQuery.toLowerCase()) || !!u.handle?.includes(mentionQuery.toLowerCase())))
-            .map((u) => ({ key: u.id, label: `@${personLabel(u, snap.users)}`, token: `<@${u.id}>` })),
+            .filter((u) => !u.inactive && (u.name.toLowerCase().includes(query.query) || !!u.handle?.includes(query.query)))
+            .map((u) => ({ key: u.id, userId: u.id, label: personLabel(u, snap.users), note: '', help: u.title ?? '', pick: () => pickMention(`@${personLabel(u, snap.users)}`, `<@${u.id}>`) })),
         ].slice(0, 6);
+  const [chosen, setChosen] = useState(0);
+  useEffect(() => setChosen(0), [query?.kind, query?.query]);
+  const at = Math.min(chosen, options.length - 1);
+  const listId = `composer-menu-${threadId ?? channelId}`;
+
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Still choosing a character in an input method: every key belongs to it.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (options.length > 0) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        setChosen((at + (e.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setHidden(query!.from);
+        return;
+      }
+      // A command typed in full is sent by Enter, as it always was.
+      const complete = query!.kind === 'slash' && options[at].key === query!.query;
+      if ((e.key === 'Tab' && !e.shiftKey) || (e.key === 'Enter' && !e.shiftKey && !complete)) {
+        e.preventDefault();
+        options[at].pick();
+        return;
+      }
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      submit();
+    }
+  };
 
   // Asks for the screen with sound first; some browsers refuse a request that includes audio, so it retries without.
   const captureScreen = async (): Promise<MediaStream> => {
@@ -156,7 +229,7 @@ export function Composer({
         return;
       }
       const clip = await readBlob(blob, clipName(kind, type, Date.now()));
-      setFiles((prev) => [...prev, clip].slice(0, 5));
+      setFiles((prev) => [...prev, clip].slice(0, MAX_FILES));
       if (stoppedFor) setFileError(stoppedFor === 'size' ? 'Recording stopped at the 4 MB clip limit. The clip is attached.' : 'Recording stopped at the 2-minute limit. The clip is attached.');
     };
     // Stopping screen share from the browser bar ends the clip too.
@@ -173,7 +246,8 @@ export function Composer({
   // Why the text can't go out right now, or an empty string.
   const problem = () => {
     if (!online) return 'Relay is reconnecting. Your message stays here; send it again in a moment.';
-    if (text.length > MAX_TEXT) return `Messages can have up to ${MAX_TEXT.toLocaleString()} characters. This one has ${text.length.toLocaleString()}.`;
+    const length = encodeMentions(text, mentions).length;
+    if (length > MAX_TEXT) return `Messages can have up to ${MAX_TEXT.toLocaleString()} characters. This one has ${length.toLocaleString()}.`;
     return '';
   };
 
@@ -183,9 +257,10 @@ export function Composer({
     const why = problem();
     setFileError(why);
     if (why) return;
-    send({ t: 'send', channelId, text, threadId, files: files.length ? files : undefined });
+    send({ t: 'send', channelId, text: encodeMentions(text, mentions), threadId, files: files.length ? files : undefined });
     setText('');
     setFiles([]);
+    setMentions([]);
   };
 
   const onChange = (value: string) => {
@@ -209,6 +284,10 @@ export function Composer({
     const accepted: FileAttachment[] = [];
     let total = files.reduce((n, f) => n + f.size, 0);
     for (const f of Array.from(list)) {
+      if (files.length + accepted.length >= MAX_FILES) {
+        setFileError(`One message can carry ${MAX_FILES} files. Send the rest in another one.`);
+        break;
+      }
       if (f.size > MAX_FILE) {
         setFileError(`${f.name} is over 4 MB`);
         continue;
@@ -220,7 +299,7 @@ export function Composer({
       total += f.size;
       accepted.push(await readFile(f));
     }
-    setFiles((prev) => [...prev, ...accepted].slice(0, 5));
+    setFiles((prev) => [...prev, ...accepted].slice(0, MAX_FILES));
   };
 
   // Drop files anywhere on the composer, or paste a screenshot into the box, to attach them.
@@ -234,32 +313,40 @@ export function Composer({
   return (
     <div className={`composer ${drop.active ? 'drop-glow' : ''}`} {...drop.props}>
       {drop.active && <div className="composer-drop" aria-hidden="true">Drop to attach (up to 5 files, 4 MB each, 8 MB together)</div>}
-      {mentionMatches.length > 0 && (
-        <div className="popover mention-pop">
-          {mentionMatches.map((x) => (
+      {options.length > 0 && (
+        <div className="popover mention-pop" id={listId} role="listbox" aria-label={query!.kind === 'slash' ? 'Commands' : 'People and groups'}>
+          {options.map((x, i) => (
             <button
               key={x.key}
-              onClick={() => {
-                setText(text.replace(/@\w*$/, `${x.token} `));
-                ref.current?.focus();
-              }}
+              id={`${listId}-${i}`}
+              role="option"
+              aria-selected={i === at}
+              tabIndex={-1}
+              className={i === at ? 'on' : ''}
+              onMouseEnter={() => setChosen(i)}
+              // The field keeps focus, so the caret is still where the pick goes.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={x.pick}
             >
-              {x.label}
+              {x.userId && <Avatar user={snap.users[x.userId]} size={20} />}
+              <b>{x.label}</b>
+              {x.note && <span className="pop-args">{x.note}</span>}
+              <small>{x.help}</small>
             </button>
           ))}
         </div>
       )}
       {files.length > 0 && (
-        <div className="file-chips">
+        <ul className="file-chips" role="list" aria-label="Attached files">
           {files.map((f, i) => (
-            <span key={i} className="chip">
-              <Icon n="paperclip" /> {f.name}
-              <button aria-label="Remove file" onClick={() => setFiles(files.filter((_, j) => j !== i))}>
-                ×
-              </button>
-            </span>
+            <li key={i} className="chip file-chip">
+              {f.type.startsWith('image/') && f.dataUrl ? <img src={f.dataUrl} alt="" /> : <Icon n="file" size={16} />}
+              <span className="file-chip-name" title={f.name}>{f.name}</span>
+              <small>{fileSize(f.size)}</small>
+              <button aria-label={`Remove ${f.name}`} title="Remove" onClick={() => setFiles(files.filter((_, j) => j !== i))}>×</button>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
       {!online && (
         <div className="composer-status" role="status">
@@ -272,7 +359,7 @@ export function Composer({
           <button className="icon-btn" aria-label="Dismiss" onClick={() => setFileError('')}>×</button>
         </div>
       )}
-      <div className={`composer-box ${stacked ? 'stacked' : ''}`}>
+      <div className={`composer-box ${stacked || threadId ? 'stacked' : ''} ${!text && !files.length && !recording && !picker ? 'idle' : ''}`}>
         <textarea
           ref={ref}
           rows={1}
@@ -280,25 +367,27 @@ export function Composer({
           placeholder={placeholder}
           aria-label={placeholder}
           aria-keyshortcuts="Enter Shift+Enter"
-          onChange={(e) => onChange(e.target.value)}
+          aria-autocomplete="list"
+          aria-controls={options.length > 0 ? listId : undefined}
+          aria-activedescendant={options.length > 0 ? `${listId}-${at}` : undefined}
+          autoFocus={autoFocus}
+          onChange={(e) => { setCaret(e.target.selectionStart); onChange(e.target.value); }}
+          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           onPaste={onPaste}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-              e.preventDefault();
-              submit();
-            }
-          }}
+          onKeyDown={onKeyDown}
         />
         <div className="composer-actions">
           {canUpload && (
-            <label className="icon-btn" title="Attach files (up to 5, 4 MB each)" aria-label="Attach files">
+            // The input is only hidden from sight, so the keyboard reaches it.
+            <label className="icon-btn attach-btn" title="Attach files (up to 5, 4 MB each)">
               <Icon n="plus" size={15} />
-              <input type="file" multiple hidden onChange={(e) => { void addFiles(e.target.files); e.target.value = ''; }} />
+              <input type="file" multiple className="sr-only" aria-label="Attach files" onChange={(e) => { void addFiles(e.target.files); e.target.value = ''; }} />
             </label>
           )}
           <button className="icon-btn" title="Emoji" aria-label="Emoji" aria-expanded={picker} onClick={() => setPicker(!picker)}><Icon n="smile" /></button>
-          <button className="icon-btn" title="Mention someone" aria-label="Mention someone" onClick={() => { setText(text + (text && !/\s$/.test(text) ? ' @' : '@')); ref.current?.focus(); }}>@</button>
+          <button className="icon-btn" title="Mention someone" aria-label="Mention someone" onClick={() => insert(/(^|\s)$/.test(text.slice(0, ref.current?.selectionStart)) ? '@' : ' @')}>@</button>
           {recording ? (
             <span className="clip-live" role="status" aria-live="off">
               <span className="clip-dot" aria-hidden="true" />
@@ -308,13 +397,14 @@ export function Composer({
           ) : canUpload && (
             <>
               <button className="icon-btn" title="Record audio clip" aria-label="Record audio clip" onClick={() => void startClip('audio')}><Icon n="mic" /></button>
-              <button className="icon-btn" title="Record screen clip" aria-label="Record screen clip" onClick={() => void startClip('screen')}><Icon n="video" /></button>
+              {/* Phone browsers can't share a screen, so they don't offer it. */}
+              {navigator.mediaDevices && 'getDisplayMedia' in navigator.mediaDevices && <button className="icon-btn" title="Record screen clip" aria-label="Record screen clip" onClick={() => void startClip('screen')}><Icon n="video" /></button>}
             </>
           )}
           <span className="spacer" />
           <span className="composer-hint" aria-hidden="true"><kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span>
           {onSchedule && (
-            <button className="ghost-btn" aria-label="Schedule" title="Schedule" disabled={!text.trim()} onClick={() => { const why = problem(); setFileError(why); if (!why) onSchedule(text, () => setText('')); }}>
+            <button className="ghost-btn" aria-label="Schedule" title="Schedule" disabled={!text.trim()} onClick={() => { const why = problem(); setFileError(why); if (!why) onSchedule(encodeMentions(text, mentions), () => { setText(''); setMentions([]); }); }}>
               <Icon n="clock" /> <span className="btn-label">Schedule</span>
             </button>
           )}
@@ -323,9 +413,9 @@ export function Composer({
           </button>
         </div>
         {picker && (
-          <div className="popover emoji-pop">
+          <div className="popover emoji-pop" role="group" aria-label="Emoji" ref={pickerRef}>
             {EMOJI.map((e) => (
-              <button key={e} onClick={() => { setText(text + e); setPicker(false); ref.current?.focus(); }}>{e}</button>
+              <button key={e} onClick={() => { insert(e); setPicker(false); }}>{e}</button>
             ))}
           </div>
         )}

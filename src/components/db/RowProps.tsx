@@ -1,5 +1,6 @@
 // The property list at the top of a database row's page.
 import { useState } from 'react';
+import { Icon } from '../Icon.tsx';
 import { useDatabase } from '../../db-store.ts';
 import type { Property } from '../../types.ts';
 import { Cell, PropIcon } from './Cell.tsx';
@@ -22,16 +23,16 @@ export function RowProps({ dbId, rowId, onBack }: { dbId: string; rowId: string;
   const canSchema = api.canDesign && (!db.locked || api.canManage);
   return (
     <div className="db-rowprops">
-      <button className="ghost-btn db-back" onClick={onBack}>← {api.meta?.icon || '🗂️'} {api.meta?.title || 'Untitled'}</button>
+      <button className="ghost-btn db-back" onClick={onBack}><Icon n="back" size={13} /> {api.meta?.title || 'Untitled'}</button>
       <dl>
         {db.props.filter((p) => p.type !== 'title').map((p) => (
           <div key={p.id} className="db-prop-line">
-            <dt><button disabled={!canSchema} onClick={(e) => setEditing({ prop: p, anchor: e.currentTarget })} aria-label={`${p.name} property settings`}><PropIcon type={p.type} /> {p.name}</button></dt>
+            <dt><button disabled={!canSchema} onClick={(e) => setEditing({ prop: p, anchor: e.currentTarget })} aria-label={canSchema ? `${p.name}, property settings` : p.name} title={p.name}><PropIcon type={p.type} /> <span>{p.name}</span></button></dt>
             <dd><Cell api={api} db={db} row={row} prop={p} /></dd>
           </div>
         ))}
       </dl>
-      {canSchema && <button className="ghost-btn" onClick={(e) => setEditing({ prop: null, anchor: e.currentTarget })}>+ Add a property</button>}
+      {canSchema && <button className="db-add" onClick={(e) => setEditing({ prop: null, anchor: e.currentTarget })}>+ Add a property</button>}
       <hr />
       {editing && <PropEditor key={editing.prop?.id ?? 'new'} api={api} anchor={editing.anchor} prop={editing.prop} onClose={() => setEditing(null)} />}
     </div>

@@ -29,3 +29,9 @@
 .si-light .si-dev-name { display: flex; gap: var(--spacing-2); }
 .si-light .si-dev-name input { flex: 1; min-width: 0; }
 .si-light .ap-si-foot { margin: var(--spacing-2) 0 0; font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+/* Touch: finger-sized controls, and 16px fields so iOS doesn't zoom the page in on focus. */
+@media (pointer: coarse) {
+  .si-light :is(.ap-si-field input, .si-provider, .ap-pill.quiet, .ap-si-card button[type='submit']) { height: 44px; }
+  .si-light .ap-si-field input { font-size: 16px; }
+  .si-light :is(.si-forgot, .si-switch button) { min-height: 40px; }
+}

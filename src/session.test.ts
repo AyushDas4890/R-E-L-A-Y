@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { dropWorkspaceLink, endOf, keepWorkspaceLink, readWorkspaceLink, subjectOf } from './session.ts';
-import { forgetUnsent, park, readDraft, rebase, saveDraft, sendParked } from './unsent.ts';
+import { forgetUnsent, park, readDraft, rebase, reloadWithDrafts, saveDraft, sendParked, takeDrafts } from './unsent.ts';
 import type { PageBody } from '../server/pages.ts';
 import type { Block, BlockOp, ClientEvent } from './types.ts';
 
@@ -80,4 +80,43 @@ test('a line someone else changed meanwhile keeps both texts', () => {
   assert.equal(rebase(body, [{ op: 'update', id: 'a', patch: { text: [{ t: 'theirs' }] }, baseRev: 2 }], copyOf).clashed, false);
   // Nor is an edit to a line that is gone.
   assert.deepEqual(rebase(body, [{ op: 'update', id: 'gone', patch: { text: [{ t: 'x' }] }, baseRev: 2 }], copyOf), { ops: [], clashed: false });
+});
+
+test('a reload somebody asked for keeps their drafts, for them only', (t) => {
+  const kept = new Map<string, string>();
+  let room = Infinity;
+  const g = globalThis as unknown as { sessionStorage?: unknown; window?: unknown };
+  const had = { sessionStorage: g.sessionStorage, window: g.window };
+  let reloads = 0;
+  Object.defineProperty(g, 'sessionStorage', { configurable: true, value: {
+    getItem: (k: string) => kept.get(k) ?? null,
+    setItem: (k: string, v: string) => { if (v.length > room) throw new Error('quota'); kept.set(k, v); },
+    removeItem: (k: string) => void kept.delete(k),
+  } });
+  Object.defineProperty(g, 'window', { configurable: true, value: { location: { reload: () => { reloads += 1; } } } });
+  t.after(() => { for (const [k, value] of Object.entries(had)) Object.defineProperty(g, k, { configurable: true, writable: true, value }); forgetUnsent(); });
+  const warned = t.mock.method(console, 'warn', () => {});
+  const file = { name: 'a.txt', type: 'text/plain', size: 1, dataUrl: `data:,${'x'.repeat(500)}` };
+  const reload = () => { reloadWithDrafts(); const mail = kept.get('relay.handover'); forgetUnsent(); if (mail) kept.set('relay.handover', mail); };
+
+  takeDrafts('ann');
+  saveDraft('general', undefined, { text: 'half a thought', files: [file] });
+  reload();
+  assert.equal(reloads, 1);
+  takeDrafts('ann');
+  assert.deepEqual(readDraft('general'), { text: 'half a thought', files: [file] });
+  assert.equal(kept.size, 0);
+
+  // Too big to keep: the text still goes along.
+  room = 300;
+  reload();
+  takeDrafts('ann');
+  assert.deepEqual(readDraft('general'), { text: 'half a thought', files: [] });
+  assert.equal(warned.mock.callCount(), 1);
+
+  // Somebody else signs in after the reload.
+  reload();
+  takeDrafts('bob');
+  assert.deepEqual(readDraft('general'), { text: '', files: [] });
+  assert.equal(kept.size, 0);
 });

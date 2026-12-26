@@ -83,3 +83,18 @@ test('stored boards are cleaned, and their text can be searched', () => {
   assert.equal(boardText(doc), 'Plan\nRELAY');
   assert.deepEqual(cleanBoard(null), emptyBoard());
 });
+
+test('undoing a delete joins the arrows back to the shape', () => {
+  const doc = emptyBoard();
+  applyOps(doc, [
+    { op: 'put', page: 'p1', shape: shape('a') },
+    { op: 'put', page: 'p1', shape: shape('b', { x: 400 }) },
+    { op: 'put', page: 'p1', shape: { ...defaults('arrow'), id: 'r', x: 0, y: 0, z: 1, from: { shape: 'a', x: 90, y: 55 }, to: { shape: 'b', x: 490, y: 55 } } },
+  ]);
+  const before = structuredClone(doc);
+  const done = applyOps(doc, [{ op: 'remove', page: 'p1', ids: ['b'] }]);
+  assert.equal(doc.pages[0].shapes.r.to?.shape, undefined);
+  applyOps(doc, inverseOps(before, done));
+  assert.deepEqual(doc.pages[0].shapes.r.to, { shape: 'b', x: 490, y: 55 });
+  assert.equal(doc.pages[0].shapes.r.from?.shape, 'a');
+});

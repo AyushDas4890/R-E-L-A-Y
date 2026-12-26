@@ -2,9 +2,10 @@
 // strokes and arrows that stay joined to the shapes they connect. Several canvas pages per board, pan and zoom,
 // a tool bar, a style bar over the selection, undo and redo, copy and paste, and everyone's cursor live. The
 // canvas is SVG drawn here (Astryx has no drawing surface); the rules are in src/whiteboard.ts.
-import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
 import { useRelayCtx } from '../../ctx.ts';
 import { useBoard } from '../../board-store.ts';
+import { confirmDialog, promptDialog } from '../../dialogs.ts';
 import { usePopover } from '../ui/Popover.tsx';
 import { ShareMenu } from '../pages/ShareMenu.tsx';
 import { Avatar } from '../Avatar.tsx';
@@ -45,8 +46,16 @@ const FONT_LABEL: Record<Font, string> = { body: 'Body', heading: 'Heading', mon
 const TEXTY = (k: ShapeKind) => k !== 'arrow' && k !== 'draw';
 const BOXY = (k: ShapeKind) => k === 'rect' || k === 'ellipse' || k === 'diamond' || k === 'sticky';
 const textColor = (s: Shape) => (s.kind === 'text' || s.kind === 'frame' || s.fill === 'none' ? LINE[s.stroke === 'none' ? 'black' : s.stroke] : s.fill === 'black' ? '#ffffff' : '#1c1c1c');
+const KIND_LABEL: Record<ShapeKind, string> = { rect: 'Rectangle', ellipse: 'Ellipse', diamond: 'Diamond', sticky: 'Sticky note', text: 'Text', frame: 'Frame', draw: 'Drawing', arrow: 'Arrow' };
+// Space between a shape's edge and its words: the same while they are typed, so nothing jumps.
+const padOf = (k: ShapeKind) => (k === 'sticky' ? 16 : k === 'text' ? 2 : 10);
+const MOD = typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.platform) ? '⌘' : 'Ctrl ';
 const nid = () => globalThis.crypto.randomUUID();
 const CREATE_TOOLS: Tool[] = ['rect', 'ellipse', 'diamond', 'sticky', 'text', 'frame'];
+// The first things to put on an empty board.
+const STARTERS: { kind: ShapeKind; label: string; key: string }[] = [
+  { kind: 'sticky', label: 'Sticky note', key: 'N' }, { kind: 'text', label: 'Text', key: 'T' }, { kind: 'rect', label: 'Shape', key: 'R' }, { kind: 'frame', label: 'Frame', key: 'F' },
+];
 
 // Small line icons for the bars, drawn here so the board needs nothing else.
 const ICON: Record<string, ReactNode> = {
@@ -120,7 +129,7 @@ export function WhiteboardView({ pageId }: { pageId: string }) {
   const [draft, setDraft] = useState('');
   const [ghost, setGhost] = useState<{ box?: Box; line?: { a: Pt; b: Pt }; points?: [number, number][] } | null>(null);
   const [hover, setHover] = useState<string | null>(null);
-  const [menu, setMenu] = useState<'pages' | 'shapes' | 'fill' | 'line' | 'font' | 'more' | 'zoom' | null>(null);
+  const [menu, setMenu] = useState<'pages' | 'tools' | 'shapes' | 'fill' | 'line' | 'font' | 'more' | 'zoom' | null>(null);
   const [spaceDown, setSpaceDown] = useState(false);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -132,6 +141,11 @@ export function WhiteboardView({ pageId }: { pageId: string }) {
   // The shape the last press landed on: with the pointer captured, a double-click's own target is the canvas.
   const downOn = useRef<string | null>(null);
   const fitted = useRef<string | null>(null);
+  // The board when text editing began, so one undo takes back the words and the height they grew the shape to.
+  const editBefore = useRef<BoardDoc | null>(null);
+  const styleRef = useRef<HTMLDivElement | null>(null);
+  const [styleW, setStyleW] = useState(0);
+  useLayoutEffect(() => { const w = styleRef.current?.offsetWidth ?? 0; if (w && w !== styleW) setStyleW(w); });
   const share = usePopover();
   const [title, setTitle] = useState('');
   useEffect(() => setTitle(b.meta?.title ?? ''), [b.meta?.title]);
@@ -158,7 +172,7 @@ export function WhiteboardView({ pageId }: { pageId: string }) {
     const y1 = Math.min(...bs.map((q) => q.y));
     const x2 = Math.max(...bs.map((q) => q.x + q.w));
     const y2 = Math.max(...bs.map((q) => q.y + q.h));
-    const z = Math.min(2, Math.max(0.1, Math.min((r.width - 160) / Math.max(1, x2 - x1), (r.height - 220) / Math.max(1, y2 - y1))));
+    const z = Math.min(2, Math.max(0.1, Math.min((r.width - (r.width < 640 ? 40 : 160)) / Math.max(1, x2 - x1), (r.height - 220) / Math.max(1, y2 - y1))));
     setCam({ x: r.width / 2 - ((x1 + x2) / 2) * z, y: r.height / 2 - ((y1 + y2) / 2) * z - 20, z });
   };
   useEffect(() => {
@@ -208,6 +222,7 @@ export function WhiteboardView({ pageId }: { pageId: string }) {
   const startEdit = (s: Shape) => {
     if (!editable || s.locked || !TEXTY(s.kind)) return;
     setSelected([s.id]);
+    editBefore.current = structuredClone(b.docRef.current);
     setEditing(s.id);
     setDraft(s.text);
   };
@@ -217,7 +232,9 @@ export function WhiteboardView({ pageId }: { pageId: string }) {
     setEditing(null);
     if (!s) return;
     if (s.kind === 'text' && !draft.trim()) return op([{ op: 'remove', page: page.id, ids: [s.id] }]);
-    if (draft !== s.text) patch([s.id], { text: draft });
+    if (draft === s.text) return;
+    const was = editBefore.current?.pages.find((p) => p.id === page.id)?.shapes[s.id];
+    op([{ op: 'patch', page: page.id, id: s.id, patch: { text: draft, ...(was && was.h !== s.h ? { h: s.h } : {}) } }], editBefore.current ?? undefined);
   };
 
   const create = (kind: ShapeKind, box: Box | null, at: Pt) => {
@@ -231,7 +248,12 @@ export function WhiteboardView({ pageId }: { pageId: string }) {
     op([{ op: 'put', page: page.id, shape }]);
     setTool('select');
     setSelected([shape.id]);
-    if (kind === 'text' || kind === 'sticky') { setEditing(shape.id); setDraft(''); }
+    if (kind === 'text' || kind === 'sticky') { editBefore.current = structuredClone(b.docRef.current); setEditing(shape.id); setDraft(''); }
+  };
+  // In the middle of what is showing: from the empty board's buttons, and Enter with a tool picked.
+  const createHere = (kind: ShapeKind) => {
+    const r = svgRef.current?.getBoundingClientRect();
+    if (r) create(kind, null, toWorld(r.left + r.width / 2, r.top + r.height / 2));
   };
 
   const sendCursor = (p: Pt) => {
@@ -405,6 +427,8 @@ export function WhiteboardView({ pageId }: { pageId: string }) {
     drag.current = null;
     setGhost(null);
     if (!d || !page) return;
+    // The system took the pointer away (a notification, a gesture): nothing new is placed.
+    if (e.type === 'pointercancel' && (d.kind === 'draw' || d.kind === 'create' || d.kind === 'arrow')) return;
     const p = toWorld(e.clientX, e.clientY);
     if (d.kind === 'draw') {
       if (d.points.length < 2) return;
@@ -442,7 +466,7 @@ export function WhiteboardView({ pageId }: { pageId: string }) {
   };
 
   const onDouble = (e: React.MouseEvent<SVGSVGElement>) => {
-    if (!editable || !page) return;
+    if (!editable || !page || tool !== 'select') return;
     const id = downOn.current;
     if (id && shapes[id]) return startEdit(shapes[id]);
     // Double-click on empty canvas: a text box there.
@@ -487,6 +511,8 @@ export function WhiteboardView({ pageId }: { pageId: string }) {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (editing || t.closest('input, textarea, [contenteditable="true"]') || !wrapRef.current?.contains(t) && t !== document.body) return;
+      // Space, Enter and arrows on a button or in a menu belong to it.
+      if ((e.key === ' ' || e.key === 'Enter' || e.key.startsWith('Arrow')) && t.closest('button, a, [role="menu"]')) return;
       const mod = e.ctrlKey || e.metaKey;
       if (e.key === ' ' && !spaceDown) { setSpaceDown(true); e.preventDefault(); return; }
       if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) b.redo(); else b.undo(); return; }
@@ -498,9 +524,11 @@ export function WhiteboardView({ pageId }: { pageId: string }) {
       if (mod && e.key.toLowerCase() === 'd' && editable) { e.preventDefault(); paste(selShapes); return; }
       if (mod && (e.key === '=' || e.key === '+')) { e.preventDefault(); zoomAt(1.2); return; }
       if (mod && e.key === '-') { e.preventDefault(); zoomAt(1 / 1.2); return; }
-      if (mod && e.key === '0') { e.preventDefault(); setCam((c) => ({ ...c, z: 1 })); return; }
+      if (mod && e.key === '0') { e.preventDefault(); zoomAt(1 / camRef.current.z); return; }
       if (mod) return;
       if ((e.key === 'Delete' || e.key === 'Backspace') && editable) { e.preventDefault(); remove(); return; }
+      if (e.key === 'Escape' && menu) { setMenu(null); return; }
+      if (e.key === 'Enter' && editable && CREATE_TOOLS.includes(tool)) { e.preventDefault(); createHere(tool as ShapeKind); return; }
       if (e.key === 'Escape') { setSelected([]); setTool('select'); setMenu(null); return; }
       if (e.key === 'Enter' && sel.length === 1) { e.preventDefault(); startEdit(shapes[sel[0]]); return; }
       if (e.key.startsWith('Arrow') && sel.length && editable && page) {
@@ -521,8 +549,11 @@ export function WhiteboardView({ pageId }: { pageId: string }) {
     };
     const onKeyUp = (e: KeyboardEvent) => { if (e.key === ' ') setSpaceDown(false); };
     window.addEventListener('keydown', onKey);
+    // Released in another window: the key's release never arrives.
+    const onBlur = () => setSpaceDown(false);
     window.addEventListener('keyup', onKeyUp);
-    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', onKeyUp); };
+    window.addEventListener('blur', onBlur);
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', onKeyUp); window.removeEventListener('blur', onBlur); };
   });
 
   // --- Pages ---
@@ -534,19 +565,27 @@ export function WhiteboardView({ pageId }: { pageId: string }) {
     setSelected([]);
     setMenu(null);
   };
-  const renamePage = () => {
+  const renamePage = async () => {
     if (!page) return;
-    const name = window.prompt('Page name', page.name);
-    if (name?.trim()) b.change([{ op: 'renamePage', page: page.id, name: name.trim() }]);
     setMenu(null);
+    const name = await promptDialog({ title: 'Rename this page', label: 'Page name', defaultValue: page.name, confirmLabel: 'Rename' });
+    if (name?.trim()) b.change([{ op: 'renamePage', page: page.id, name: name.trim() }]);
   };
-  const removePage = () => {
+  const editLink = async (s: Shape) => {
+    if (!page) return;
+    const url = await promptDialog({
+      title: s.link ? 'Edit link' : 'Add a link', label: 'Link', defaultValue: s.link ?? '', placeholder: 'https://', message: s.link ? 'Leave it empty to remove the link.' : undefined, confirmLabel: 'Save',
+      validate: (v) => (!v.trim() || /^https?:\/\/\S+$/i.test(v.trim()) ? '' : 'Links start with http:// or https://'),
+    });
+    if (url !== null) patch([s.id], { link: url.trim() || undefined });
+  };
+  const removePage = async () => {
     if (!page || !b.doc || b.doc.pages.length < 2) return;
-    if (!window.confirm(`Delete “${page.name}” and everything on it? This can’t be undone.`)) return;
+    setMenu(null);
+    if (!(await confirmDialog({ title: `Delete “${page.name}”?`, message: 'Everything on it goes too. This can’t be undone.', confirmLabel: 'Delete page', danger: true }))) return;
     b.change([{ op: 'removePage', page: page.id }]);
     setPageKey(null);
     setSelected([]);
-    setMenu(null);
   };
 
   if (b.gone) return <div className="wb-empty"><p><b>This whiteboard isn’t available any more.</b></p></div>;
@@ -564,13 +603,14 @@ export function WhiteboardView({ pageId }: { pageId: string }) {
   const others = Object.values(b.cursors).filter((c) => c.page === page.id && c.userId !== snap.me);
   const viewers = [...new Set(Object.values(b.cursors).map((c) => c.userId))].filter((id) => id !== snap.me && snap.users[id]);
   const kinds = new Set(selShapes.map((s) => s.kind));
-  const anyTexty = selShapes.some((s) => TEXTY(s.kind));
+  // A frame's title keeps one look, so it has no type controls.
+  const anyTexty = selShapes.some((s) => TEXTY(s.kind) && s.kind !== 'frame');
   const allLocked = selShapes.length > 0 && selShapes.every((s) => s.locked);
   const first = selShapes[0];
 
   const renderText = (s: Shape) => {
     if (editing === s.id) return null;
-    const pad = s.kind === 'sticky' ? 16 : s.kind === 'text' ? 2 : 10;
+    const pad = padOf(s.kind);
     const vertical = s.kind === 'sticky' || s.kind === 'text' ? 'flex-start' : 'center';
     if (s.kind === 'frame') {
       return <text x={s.x + 2} y={s.y - 8} className="wb-frame-title" style={{ fontSize: 13 }}>{s.text || 'Frame'}</text>;
@@ -618,7 +658,9 @@ export function WhiteboardView({ pageId }: { pageId: string }) {
       }
     }
     return (
-      <g key={s.id} data-shape={s.id} className={`wb-shape wb-${s.kind}${s.locked ? ' locked' : ''}`} onPointerEnter={() => setHover(s.id)} onPointerLeave={() => setHover((h) => (h === s.id ? null : h))}>
+      <g key={s.id} data-shape={s.id} className={`wb-shape wb-${s.kind}${s.locked ? ' locked' : ''}`}
+        tabIndex={0} role="button" aria-pressed={sel.includes(s.id)} aria-label={`${KIND_LABEL[s.kind]}${s.text ? `: ${s.text.slice(0, 80)}` : ''}${s.locked ? ', locked' : ''}`}
+        onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) setSelected([s.id]); }} onPointerEnter={() => setHover(s.id)} onPointerLeave={() => setHover((h) => (h === s.id ? null : h))}>
         {body}
         {renderText(s)}
         {s.link && s.kind !== 'arrow' && s.kind !== 'draw' && (
@@ -638,6 +680,31 @@ export function WhiteboardView({ pageId }: { pageId: string }) {
     const gap = 14 / z;
     const pts = [[s.x + s.w / 2, s.y - gap], [s.x + s.w + gap, s.y + s.h / 2], [s.x + s.w / 2, s.y + s.h + gap], [s.x - gap, s.y + s.h / 2]];
     return pts.map(([x, y], i) => <circle key={i} data-dot={s.id} cx={x} cy={y} r={r} className="wb-dot" />);
+  };
+
+  // The style bar sits above the selection, or below it when the title row is in the way, and never leaves the
+  // canvas. (On a phone the stylesheet docks it over the tools instead.)
+  const stylePlace = (box: Box) => {
+    const W = svgRef.current?.clientWidth ?? 800;
+    const H = svgRef.current?.clientHeight ?? 600;
+    const half = Math.min(styleW, W - 16) / 2 + 8;
+    const above = box.y * z + cam.y - 28;
+    const below = (box.y + box.h) * z + cam.y + 28 + 48;
+    return { left: Math.max(half, Math.min(W - half, (box.x + box.w / 2) * z + cam.x)), top: above >= 112 ? Math.min(above, H - 76) : below <= H - 76 ? Math.max(112, below) : 112 };
+  };
+
+  // In the tool bar, and on a phone in the title row, where they fit.
+  const undoRedo = (
+    <>
+      <Btn label={`Undo (${MOD}Z)`} icon="undo" disabled={!b.canUndo} onClick={b.undo} />
+      <Btn label={`Redo (${MOD}Shift Z)`} icon="redo" disabled={!b.canRedo} onClick={b.redo} />
+    </>
+  );
+  // Picking a tool that is already picked, from the keyboard, places one in the middle of the view.
+  const pickTool = (t: Tool) => (e: React.MouseEvent) => {
+    setMenu(null);
+    if (e.detail === 0 && tool === t && CREATE_TOOLS.includes(t)) createHere(t as ShapeKind);
+    else setTool(t);
   };
 
   const editingShape = editing ? shapes[editing] : undefined;
@@ -661,8 +728,8 @@ export function WhiteboardView({ pageId }: { pageId: string }) {
                 ))}
                 {editable && <hr />}
                 {editable && <button type="button" role="menuitem" onClick={addPage}>Add a page</button>}
-                {editable && <button type="button" role="menuitem" onClick={renamePage}>Rename this page</button>}
-                {editable && b.doc.pages.length > 1 && <button type="button" role="menuitem" className="danger" onClick={removePage}>Delete this page</button>}
+                {editable && <button type="button" role="menuitem" onClick={() => void renamePage()}>Rename this page</button>}
+                {editable && b.doc.pages.length > 1 && <button type="button" role="menuitem" className="danger" onClick={() => void removePage()}>Delete this page</button>}
               </div>
             )}
           </div>
@@ -672,11 +739,12 @@ export function WhiteboardView({ pageId }: { pageId: string }) {
           <div className="wb-viewers" aria-label="Also here">
             {viewers.slice(0, 5).map((id) => <span key={id} title={snap.users[id]?.name}><Avatar user={snap.users[id]} size={24} /></span>)}
           </div>
-          <button type="button" className="wb-share" onClick={share.toggle}><Svg n="share" size={16} /> Share</button>
+          {editable && <span className="wb-undo phone">{undoRedo}</span>}
+          <button type="button" className="wb-share" onClick={share.toggle}><Svg n="share" size={16} /> <span>Share</span></button>
         </div>
       </header>
 
-      <svg ref={svgRef} className={`wb-canvas tool-${tool}`} role="application" aria-label={`Whiteboard canvas, ${page.name}`}
+      <svg ref={svgRef} className={`wb-canvas tool-${tool}`} role="application" aria-label={`Whiteboard canvas, ${page.name}. Tab goes from shape to shape.`}
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onDoubleClick={onDouble}>
         <defs>
           <pattern id="wb-grid" width={24 * z} height={24 * z} patternUnits="userSpaceOnUse" x={cam.x % (24 * z)} y={cam.y % (24 * z)}>
@@ -709,21 +777,27 @@ export function WhiteboardView({ pageId }: { pageId: string }) {
           })()}
           {tool === 'select' && !drag.current && !editing && [...new Set([...(one ? [one.id] : []), ...(hover ? [hover] : [])])].map((id) => shapes[id] && <g key={`dots-${id}`}>{dotsFor(shapes[id])}</g>)}
           {editingShape && (
-            <foreignObject x={editingShape.x} y={editingShape.y} width={Math.max(40, editingShape.w)} height={Math.max(30, editingShape.h)}>
-              <textarea className="wb-editor" autoFocus aria-label="Shape text" value={draft}
-                style={{ padding: editingShape.kind === 'sticky' ? 16 : 10, textAlign: editingShape.align, color: textColor(editingShape), fontFamily: FONT_FAMILY[editingShape.font],
+            <foreignObject {...(editingShape.kind === 'frame'
+              ? { x: editingShape.x - 4, y: editingShape.y - 32, width: Math.max(200, Math.min(editingShape.w, 480)), height: 28 }
+              : { x: editingShape.x, y: editingShape.y, width: Math.max(40, editingShape.w), height: Math.max(30, editingShape.h) })}>
+              {editingShape.kind === 'frame' ? (
+                <input className="wb-frame-edit" autoFocus aria-label="Frame title" value={draft} onFocus={(e) => e.target.select()} onChange={(e) => setDraft(e.target.value)}
+                  onPointerDown={(e) => e.stopPropagation()} onBlur={commitEdit}
+                  onKeyDown={(e) => { if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); commitEdit(); wrapRef.current?.focus(); } }} />
+              ) : <div className={`wb-edit${editingShape.kind === 'sticky' || editingShape.kind === 'text' ? '' : ' mid'}`}><textarea className="wb-editor" autoFocus aria-label="Shape text" value={draft} rows={1}
+                style={{ padding: padOf(editingShape.kind), textAlign: editingShape.align, color: textColor(editingShape), fontFamily: FONT_FAMILY[editingShape.font],
                   fontSize: FONT_SIZE[editingShape.size] * (editingShape.font === 'heading' ? 1.25 : 1), fontWeight: editingShape.bold || editingShape.font === 'heading' ? 700 : 400, fontStyle: editingShape.italic ? 'italic' : 'normal' }}
                 onChange={(e) => {
                   setDraft(e.target.value);
-                  // Text boxes grow with what is typed.
-                  if (editingShape.kind === 'text' && page) {
-                    const h = Math.max(40, e.target.scrollHeight);
+                  // Text boxes follow what is typed; notes and rectangles grow when it no longer fits.
+                  if ((editingShape.kind === 'text' || editingShape.kind === 'sticky' || editingShape.kind === 'rect') && page) {
+                    const h = Math.max(editingShape.kind === 'text' ? 40 : editingShape.h, e.target.scrollHeight);
                     if (Math.abs(h - editingShape.h) > 2) b.preview([{ op: 'patch', page: page.id, id: editingShape.id, patch: { h } }]);
                   }
                 }}
                 onPointerDown={(e) => e.stopPropagation()}
                 onBlur={commitEdit}
-                onKeyDown={(e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) { e.preventDefault(); commitEdit(); wrapRef.current?.focus(); } }} />
+                onKeyDown={(e) => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) { e.preventDefault(); commitEdit(); wrapRef.current?.focus(); } }} /></div>}
             </foreignObject>
           )}
           {others.map((c) => (
@@ -735,13 +809,21 @@ export function WhiteboardView({ pageId }: { pageId: string }) {
         </g>
       </svg>
 
-      {sorted.length === 0 && editable && (
-        <p className="wb-hint">Pick a tool below, or double-click anywhere to write. Drag the dots on a shape’s sides to connect it to another.</p>
-      )}
+      {sorted.length === 0 && !ghost && (editable ? (
+        <section className="wb-start" aria-label="Start this page">
+          <h2>Add the first thing</h2>
+          <div className="wb-start-row">
+            {STARTERS.map((s) => <button key={s.kind} type="button" onClick={() => createHere(s.kind)}><Svg n={s.kind} size={22} />{s.label}<kbd>{s.key}</kbd></button>)}
+          </div>
+          <p>Double-click anywhere to write.</p>
+          <p>Drag from the dots around a shape to connect it to another.</p>
+          <p className="wb-fine">Scroll to move around, hold {MOD.trim()} and scroll to zoom.</p>
+          <p className="wb-coarse">Move and zoom with two fingers.</p>
+        </section>
+      ) : <p className="wb-hint">Nothing on this page yet.</p>)}
 
       {selBox && editable && !editing && !drag.current && (
-        <div className="wb-style" role="toolbar" aria-label="Style"
-          style={{ left: Math.max(8, Math.min((svgRef.current?.clientWidth ?? 800) - 8, (selBox.x + selBox.w / 2) * z + cam.x)), top: Math.max(64, selBox.y * z + cam.y - 14) }}>
+        <div className="wb-style" role="toolbar" aria-label="Style" ref={styleRef} style={stylePlace(selBox)}>
           {allLocked ? (
             <Btn label="Unlock" icon="unlock" onClick={() => patch(sel, { locked: false })} />
           ) : (
@@ -775,13 +857,7 @@ export function WhiteboardView({ pageId }: { pageId: string }) {
               )}
               {anyTexty && <Btn label="Bold" icon="bold" on={first.bold} onClick={() => patch(sel, { bold: !first.bold })} />}
               {anyTexty && <Btn label="Italic" icon="italic" on={first.italic} onClick={() => patch(sel, { italic: !first.italic })} />}
-              {one && TEXTY(one.kind) && <Btn label={one.link ? `Link: ${one.link}` : 'Add a link'} icon="link" on={!!one.link} onClick={() => {
-                const url = window.prompt('Link (https://…). Leave empty to remove it.', one.link ?? '');
-                if (url === null) return;
-                const clean = url.trim();
-                if (clean && !/^https?:\/\/\S+$/i.test(clean)) return window.alert('Links start with http:// or https://');
-                patch([one.id], { link: clean || undefined });
-              }} />}
+              {one && TEXTY(one.kind) && <Btn label={one.link ? `Link: ${one.link}` : 'Add a link'} icon="link" on={!!one.link} onClick={() => void editLink(one)} />}
               {anyTexty && <Btn label={`Align ${first.align}`} icon={first.align === 'left' ? 'alignLeft' : first.align === 'right' ? 'alignRight' : 'alignCenter'}
                 onClick={() => patch(sel, { align: first.align === 'left' ? 'center' : first.align === 'center' ? 'right' : 'left' })} />}
               <span className="wb-sep" />
@@ -807,7 +883,7 @@ export function WhiteboardView({ pageId }: { pageId: string }) {
                 <Btn label="More" icon="more" onClick={() => setMenu(menu === 'more' ? null : 'more')} />
                 {menu === 'more' && (
                   <div className="wb-menu" role="menu" aria-label="More">
-                    <button type="button" role="menuitem" onClick={() => { paste(selShapes); setMenu(null); }}>Duplicate <kbd>Ctrl D</kbd></button>
+                    <button type="button" role="menuitem" onClick={() => { paste(selShapes); setMenu(null); }}>Duplicate <kbd>{MOD}D</kbd></button>
                     <button type="button" role="menuitem" onClick={() => { reorder(true); setMenu(null); }}>Bring to front</button>
                     <button type="button" role="menuitem" onClick={() => { reorder(false); setMenu(null); }}>Send to back</button>
                     <hr />
@@ -821,28 +897,26 @@ export function WhiteboardView({ pageId }: { pageId: string }) {
       )}
 
       <nav className="wb-tools" aria-label="Tools">
-        <Btn label="Select (V)" icon="select" on={tool === 'select'} onClick={() => setTool('select')} />
-        <Btn label="Hand (H)" icon="hand" on={tool === 'hand'} onClick={() => setTool('hand')} />
+        <Btn label="Select (V)" icon="select" on={tool === 'select'} onClick={pickTool('select')} />
+        <Btn label="Hand (H)" icon="hand" on={tool === 'hand'} onClick={pickTool('hand')} />
         {editable && (
           <>
             <span className="wb-sep" />
-            <Btn label="Text (T)" icon="text" on={tool === 'text'} onClick={() => setTool('text')} />
-            <Btn label="Frame (F)" icon="frame" on={tool === 'frame'} onClick={() => setTool('frame')} />
-            <Btn label="Sticky note (N)" icon="sticky" on={tool === 'sticky'} onClick={() => setTool('sticky')} />
-            <Btn label="Pen (P)" icon="draw" on={tool === 'draw'} onClick={() => setTool('draw')} />
-            <Btn label="Arrow (A)" icon="arrow" on={tool === 'arrow'} onClick={() => setTool('arrow')} />
+            <Btn label="Text (T)" icon="text" on={tool === 'text'} onClick={pickTool('text')} />
+            <Btn label="Frame (F)" icon="frame" on={tool === 'frame'} onClick={pickTool('frame')} />
+            <Btn label="Sticky note (N)" icon="sticky" on={tool === 'sticky'} onClick={pickTool('sticky')} />
+            <Btn label="Pen (P)" icon="draw" on={tool === 'draw'} onClick={pickTool('draw')} />
+            <Btn label="Arrow (A)" icon="arrow" on={tool === 'arrow'} onClick={pickTool('arrow')} />
             <div className="wb-pop up">
-              <Btn label="Shapes (R, O, D)" icon={shapeTool} on={tool === shapeTool} onClick={() => { setTool(shapeTool); setMenu(null); }} />
-              <button type="button" className="wb-more-shapes" aria-label="More shapes" aria-expanded={menu === 'shapes' && !selBox} onClick={() => setMenu(menu === 'shapes' ? null : 'shapes')}><Svg n="chevron" size={12} /></button>
-              {menu === 'shapes' && !selBox && (
+              <Btn label="Shapes (R, O, D)" icon={shapeTool} on={tool === shapeTool} onClick={pickTool(shapeTool)} />
+              <button type="button" className="wb-more-shapes" aria-label="More shapes" aria-expanded={menu === 'tools'} onClick={() => setMenu(menu === 'tools' ? null : 'tools')}><Svg n="chevron" size={12} /></button>
+              {menu === 'tools' && (
                 <div className="wb-menu row up" role="menu" aria-label="Shapes">
                   {(['rect', 'ellipse', 'diamond'] as const).map((k) => <Btn key={k} label={{ rect: 'Rectangle (R)', ellipse: 'Ellipse (O)', diamond: 'Diamond (D)' }[k]} icon={k} on={shapeTool === k} onClick={() => { setShapeTool(k); setTool(k); setMenu(null); }} />)}
                 </div>
               )}
             </div>
-            <span className="wb-sep" />
-            <Btn label="Undo (Ctrl Z)" icon="undo" disabled={!b.canUndo} onClick={b.undo} />
-            <Btn label="Redo (Ctrl Shift Z)" icon="redo" disabled={!b.canRedo} onClick={b.redo} />
+            <span className="wb-undo wide"><span className="wb-sep" />{undoRedo}</span>
           </>
         )}
       </nav>

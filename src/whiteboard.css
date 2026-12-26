@@ -45,6 +45,7 @@
   font: inherit; font-size: 15px; font-weight: 650; color: var(--wb-bar-ink); background: transparent; border: 1px solid transparent;
   border-radius: 8px; padding: 5px 8px; min-width: 60px; width: min(32ch, 40vw);
 }
+@supports (field-sizing: content) { .wb-title { field-sizing: content; width: auto; max-width: min(48ch, 40vw); } }
 .wb-title:hover:not(:disabled), .wb-title:focus { background: var(--wb-bar); border-color: var(--wb-bar-line); outline: none; }
 .wb-pages { position: relative; }
 .wb-page-btn, .wb-share {
@@ -66,6 +67,7 @@
 .wb-grid-dot { fill: var(--wb-dot); }
 .wb-shape { cursor: move; }
 .wb-shape.locked { cursor: default; }
+.wb-shape:focus { outline: none; } /* focusing a shape selects it, which draws its box */
 .wb-sticky { filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.18)); }
 .wb-frame { stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .wb-frame-title { fill: var(--wb-ink); opacity: 0.7; font-weight: 600; }
@@ -77,6 +79,15 @@
 .wb-editor {
   width: 100%; height: 100%; box-sizing: border-box; resize: none; border: 0; outline: none; background: transparent; line-height: 1.3;
   overflow: hidden;
+}
+/* The words stay where they will be shown: from the top in notes and text, in the middle of the other shapes. */
+.wb .wb-editor:is(:focus, :focus-visible) { outline: none; border: 0; box-shadow: none; background: transparent; }
+.wb-edit { width: 100%; height: 100%; display: flex; flex-direction: column; }
+.wb-edit.mid { justify-content: center; }
+@supports (field-sizing: content) { .wb-edit > .wb-editor { field-sizing: content; height: auto; max-height: 100%; } }
+.wb-frame-edit {
+  width: 100%; height: 26px; box-sizing: border-box; font: inherit; font-size: 13px; font-weight: 600; color: var(--wb-ink); background: var(--wb-bar);
+  border: 1.5px solid var(--wb-accent); border-radius: 6px; padding: 0 5px; outline: none;
 }
 .wb-linkdot { fill: var(--wb-accent); }
 .wb-linkmark { stroke: #fff; fill: none; stroke-linecap: round; }
@@ -98,8 +109,25 @@
 
 .wb-hint {
   position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); max-width: 360px; text-align: center; font-size: 14px;
-  color: var(--wb-bar-ink); opacity: 0.55; pointer-events: none; margin: 0;
+  color: var(--wb-bar-ink); opacity: 0.75; pointer-events: none; margin: 0;
 }
+/* An empty page: what to add first, and the three things people don't find on their own. Drawing through it works. */
+.wb-start {
+  position: absolute; left: 50%; top: 44%; transform: translate(-50%, -50%); display: grid; justify-items: center; gap: 6px; width: min(420px, calc(100% - 32px));
+  text-align: center; font-size: 14px; pointer-events: none; color: color-mix(in srgb, var(--wb-bar-ink) 78%, var(--wb-bg));
+}
+.wb-start h2 { margin: 0 0 6px; font-size: 17px; font-weight: 650; color: var(--wb-bar-ink); }
+.wb-start p { margin: 0; }
+.wb-start-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; width: 100%; margin-bottom: 10px; }
+.wb-start-row button {
+  pointer-events: auto; display: grid; justify-items: center; gap: 6px; padding: 14px 4px 10px; font: inherit; font-size: 13px; color: var(--wb-bar-ink); background: var(--wb-bar);
+  border: 1px solid var(--wb-bar-line); border-radius: 12px; cursor: pointer;
+}
+.wb-start-row button:hover { border-color: var(--wb-accent); }
+.wb-start-row button:focus-visible { outline: 2px solid var(--wb-accent); outline-offset: 1px; }
+.wb-start-row kbd { font: inherit; font-size: 11px; opacity: 0.7; }
+.wb-coarse { display: none; }
+@media (pointer: coarse) { .wb-coarse { display: block; } .wb-fine, .wb-start-row kbd { display: none; } .wb-btn { min-width: 40px; height: 40px; } }
 
 /* Bars */
 .wb-tools, .wb-style, .wb-zoom {
@@ -119,6 +147,8 @@
 .wb-btn:disabled { opacity: 0.35; cursor: default; }
 .wb-btn:focus-visible, .wb-page-btn:focus-visible, .wb-share:focus-visible { outline: 2px solid var(--wb-accent); outline-offset: 1px; }
 .wb-sep { width: 1px; align-self: stretch; margin: 4px 4px; background: var(--wb-bar-line); }
+.wb-undo { display: inline-flex; align-items: center; gap: 2px; }
+.wb-undo.phone { display: none; }
 .wb-pop { position: relative; display: inline-flex; align-items: center; }
 .wb-more-shapes {
   width: 16px; height: 36px; border: 0; background: transparent; color: var(--wb-bar-ink); cursor: pointer; border-radius: 6px; padding: 0; opacity: 0.6;
@@ -144,7 +174,7 @@
 .wb-menu > button.on { color: var(--wb-accent); font-weight: 600; }
 .wb-menu > button.danger { color: var(--danger, #d92d20); }
 .wb-menu hr { border: 0; border-top: 1px solid var(--wb-bar-line); margin: 4px 0; }
-.wb-menu kbd { font: inherit; font-size: 11px; opacity: 0.55; }
+.wb-menu kbd { font: inherit; font-size: 11px; opacity: 0.7; }
 .wb-menu.swatches { display: grid; grid-template-columns: repeat(6, 32px); gap: 4px; min-width: 0; }
 .wb-menu.swatches > button { padding: 5px; justify-content: center; }
 .wb-menu.swatches > button.on { box-shadow: inset 0 0 0 2px var(--wb-accent); }
@@ -155,8 +185,21 @@
 .wb-sizes button.on { background: var(--wb-on); color: var(--wb-accent); }
 
 @media (max-width: 640px) {
-  .wb-tools { max-width: calc(100% - 16px); overflow-x: auto; bottom: 10px; }
-  .wb-zoom { display: none; }
-  .wb-title { width: 40vw; }
-  .wb-style { max-width: calc(100vw - 16px); overflow-x: auto; }
+  /* The bars are docked at the bottom and scroll sideways, which would cut off their menus. So menus are fixed, and
+     "contain" makes the board (not the screen) what they are fixed to. */
+  .wb { contain: paint; }
+  .wb-tools, .wb-style { left: 8px !important; right: 8px; top: auto !important; bottom: 8px; transform: none; overflow-x: auto; scrollbar-width: none; }
+  .wb-style { bottom: 66px; }
+  :is(.wb-tools, .wb-style) > * { flex: none; }
+  .wb-tools > :first-child, .wb-style > :first-child { margin-left: auto; }
+  .wb-tools > :last-child, .wb-style > :last-child { margin-right: auto; }
+  .wb-tools .wb-menu { position: fixed; inset: auto auto 66px 50%; transform: translateX(-50%); }
+  .wb-style .wb-menu { position: fixed; inset: auto auto 124px 50%; transform: translateX(-50%); }
+  .wb-zoom { right: 8px; bottom: 66px; padding: 2px; }
+  .wb-zoom > .wb-btn, .wb:has(.wb-style) .wb-zoom { display: none; }
+  .wb-top { padding: 8px; gap: 4px; }
+  .wb-top-left, .wb-top-right { gap: 2px; }
+  .wb-undo.wide, .wb-share span { display: none; }
+  .wb-undo.phone { display: inline-flex; }
+  .wb-share { min-height: 40px; }
 }

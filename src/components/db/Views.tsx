@@ -1,8 +1,9 @@
 // The list-like layouts of a database: table, board, list, gallery and feed.
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import type { DatabaseApi } from '../../db-store.ts';
 import { pictures } from '../../pictures.ts';
-import { CALC_CHOICES, aggregate, asText, cellValue, formatNumber, groupRows, matchRule, titleOf, type Group } from '../../dbquery.ts';
+import { Icon } from '../Icon.tsx';
+import { CALC_CHOICES, aggregate, asText, cellValue, formatNumber, groupRows, matchRule, opsFor, titleOf, type Group } from '../../dbquery.ts';
 import type { DbData, Property, PropValue, Row, View } from '../../types.ts';
 import { Popover, usePopover } from '../ui/Popover.tsx';
 import { Cell, Chip, PropIcon } from './Cell.tsx';
@@ -18,7 +19,11 @@ export interface ViewProps {
   onEditProp: (p: Property, anchor: HTMLElement) => void;
   patch: (p: Partial<View>) => void;
   readOnly: boolean;
+  // Something typed in the search box is narrowing the rows.
+  searching?: boolean;
 }
+
+const nothing = (p: ViewProps): string => (p.searching ? 'No rows match your search.' : p.view.filter.items.length ? 'No rows match this filter.' : 'No rows yet.');
 
 export const titleProp = (db: DbData): Property => db.props.find((p) => p.type === 'title') ?? db.props[0];
 export const shownProps = (db: DbData, view: View): Property[] =>
@@ -28,6 +33,8 @@ export const shownProps = (db: DbData, view: View): Property[] =>
 export function tintOf(api: DatabaseApi, db: DbData, view: View, row: Row): string {
   for (const rule of view.colors) {
     const prop = db.props.find((p) => p.id === rule.prop);
+    // A rule with no value yet would tint every row.
+    if (rule.value === undefined && !opsFor(prop?.type ?? 'text').find((o) => o.op === rule.op)?.noValue) continue;
     if (prop && matchRule({ prop: rule.prop, op: rule.op, value: rule.value }, prop, cellValue(db, row, prop, api.ctx), api.ctx)) return `bg-${rule.color}`;
   }
   return '';
@@ -46,7 +53,7 @@ function RowMenu({ api, db, row, onOpen, disabled }: { api: DatabaseApi; db: DbD
   };
   return (
     <>
-      <button className="icon-btn db-row-menu" aria-label="Row options" aria-haspopup="menu" onClick={(e) => { e.stopPropagation(); pop.toggle(e); }}>⋯</button>
+      <button className="icon-btn db-row-menu" aria-label={`Options for ${titleOf(db, row) || 'Untitled'}`} title="Row options" aria-haspopup="menu" onClick={(e) => { e.stopPropagation(); pop.toggle(e); }}><Icon n="more" /></button>
       {pop.isOpen && (
         <Popover anchor={pop.anchor} onClose={pop.close} width={180} label="Row options">
           <button className="db-opt" onClick={() => { pop.close(); onOpen(); }}>Open</button>
@@ -100,6 +107,27 @@ function useNesting(db: DbData, rows: Row[] | null) {
 
 // ---- Table ----
 
+// Narrow types get narrow columns, so the text ones have the room.
+const COL_PX: Partial<Record<Property['type'], number>> = { checkbox: 96, number: 112, id: 88, date: 136, createdTime: 136, editedTime: 136, text: 184, multi: 176, relation: 176, formula: 144, status: 136, select: 136 };
+
+// Arrow keys, Home and End move between cells. A cell's own control takes the focus; a cell without one takes it itself.
+function gridKeys(e: KeyboardEvent<HTMLDivElement>) {
+  const step = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], Home: [0, -Infinity], End: [0, Infinity] }[e.key];
+  const from = e.target as HTMLElement;
+  // Pickers opened from a cell are drawn elsewhere on the page but still send their keys here.
+  if (!step || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || !e.currentTarget.contains(from) || from.closest('input:not([type="checkbox"]), select, textarea')) return;
+  const cell = from.closest<HTMLElement>('[role="gridcell"], [role="columnheader"]');
+  const row = cell?.closest<HTMLElement>('[role="row"]');
+  if (!cell || !row) return;
+  const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="row"]:not(.db-foot)')];
+  const next = rows[rows.indexOf(row) + step[0]];
+  if (!next) return;
+  const cells = [...next.children] as HTMLElement[];
+  const to = cells[Math.max(0, Math.min(cells.length - 1, [...row.children].indexOf(cell) + step[1]))];
+  e.preventDefault();
+  (to.querySelector<HTMLElement>('.editable, input, .db-button, .db-row-menu') ?? to).focus();
+}
+
 export function TableView(p: ViewProps) {
   const { api, db, view, rows, onOpen, addRow, readOnly } = p;
   const props = shownProps(db, view);
@@ -108,59 +136,77 @@ export function TableView(p: ViewProps) {
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   const nest = useNesting(db, groupProp ? null : rows);
   const [drag, setDrag] = useState<string | null>(null);
-  const [over, setOver] = useState<string | null>(null);
+  const [over, setOver] = useState<{ id: string; above: boolean } | null>(null);
   const canReorder = !readOnly && view.sorts.length === 0 && !groupProp;
-  const cols = `minmax(240px, 1.6fr) ${props.map(() => 'minmax(130px, 1fr)').join(' ')} 36px`;
+  const widths = props.map((pr) => COL_PX[pr.type] ?? 160);
+  const cols = `minmax(var(--db-title), 320fr) ${widths.map((w) => `minmax(${w}px, ${w}fr)`).join(' ')} 40px`;
   const canSchema = api.canDesign && (!db.locked || api.canManage);
+  // The header stays at the top of the page while the rows scroll sideways in a box of their own; the two are kept level here.
+  const head = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const level = (from: HTMLDivElement | null, to: HTMLDivElement | null) => { if (from && to && to.scrollLeft !== from.scrollLeft) to.scrollLeft = from.scrollLeft; };
+  const drop = (target: Row) => {
+    if (drag && over && drag !== target.id) {
+      const at = rows.findIndex((x) => x.id === target.id);
+      const after = over.above ? rows[at - 1]?.id ?? null : target.id;
+      if (after !== drag) api.moveRow(drag, after);
+    }
+    setDrag(null);
+    setOver(null);
+  };
 
   return (
-    <div className="db-table" role="grid" aria-label={api.meta?.title || 'Database'} aria-rowcount={rows.length + 1}>
-      <div className="db-head" role="row" style={{ gridTemplateColumns: cols }}>
-        {[titleProp(db), ...props].map((pr) => (
-          <HeaderCell key={pr.id} prop={pr} disabled={!canSchema} onEdit={p.onEditProp} />
-        ))}
-        <span />
-      </div>
-      {groups.map((g) => (
-        <div key={g.key} className="db-group">
-          {groupProp && (
-            <button className="db-group-head" aria-expanded={!folded[g.key]} onClick={() => setFolded((f) => ({ ...f, [g.key]: !f[g.key] }))}>
-              <i aria-hidden>{folded[g.key] ? '▸' : '▾'}</i>{g.option ? <Chip color={g.option.color}>{g.label}</Chip> : <span>{g.label}</span>}<small>{g.rows.length}</small>
-            </button>
-          )}
-          {!folded[g.key] && (nest.list ? nest.list.map((n) => n.row) : g.rows).map((row) => (
-            <div
-              key={row.id}
-              role="row"
-              className={`db-row ${tintOf(api, db, view, row)} ${over === row.id ? 'over' : ''}`}
-              style={{ gridTemplateColumns: cols }}
-              draggable={canReorder}
-              onDragStart={() => setDrag(row.id)}
-              onDragEnd={() => { setDrag(null); setOver(null); }}
-              onDragOver={(e) => { if (drag && drag !== row.id) { e.preventDefault(); setOver(row.id); } }}
-              onDrop={(e) => { e.preventDefault(); if (drag && drag !== row.id) api.moveRow(drag, row.id); setDrag(null); setOver(null); }}
-            >
-              <div role="gridcell" className="db-cell title"><TitleCell api={api} db={db} row={row} readOnly={readOnly} open={() => onOpen(row.id)} nest={nest.cell(row.id)} /></div>
-              {props.map((pr) => (
-                <div role="gridcell" key={pr.id} className={`db-cell ${view.wrap ? 'wrap' : ''}`}><Cell api={api} db={db} row={row} prop={pr} readOnly={readOnly} /></div>
-              ))}
-              <div role="gridcell" className="db-cell tools"><RowMenu api={api} db={db} row={row} onOpen={() => onOpen(row.id)} disabled={readOnly} /></div>
-            </div>
+    <div className="db-table" role="grid" aria-label={api.meta?.title || 'Database'} aria-rowcount={rows.length + 1} onKeyDown={gridKeys} style={{ '--db-min': `calc(var(--db-title) + ${widths.reduce((t, w) => t + w, 40)}px)` } as CSSProperties}>
+      <div className="db-head-box" role="rowgroup" ref={head} onScroll={() => level(head.current, body.current)}>
+        <div className="db-head" role="row" style={{ gridTemplateColumns: cols }}>
+          {[titleProp(db), ...props].map((pr) => (
+            <HeaderCell key={pr.id} prop={pr} disabled={!canSchema} onEdit={p.onEditProp} />
           ))}
-          {!folded[g.key] && !readOnly && (
-            <button className="db-new-row" onClick={() => addRow(groupProp && g.key ? { [groupProp.id]: groupProp.type === 'multi' ? [g.key] : g.key } : undefined)}>+ New</button>
-          )}
+          <span role="columnheader" tabIndex={-1}><span className="sr-only">Row options</span></span>
         </div>
-      ))}
-      {rows.length === 0 && <p className="muted db-empty">No rows{view.filter.items.length ? ' match this filter' : ' yet'}.</p>}
-      <Footer {...p} props={props} cols={cols} />
+      </div>
+      <div className="db-scroll" role="rowgroup" ref={body} onScroll={(e) => { level(body.current, head.current); e.currentTarget.parentElement?.toggleAttribute('data-scrolled', e.currentTarget.scrollLeft > 0); }}>
+        {groups.map((g) => (
+          <div key={g.key} className="db-group" role="presentation">
+            {groupProp && (
+              <button className="db-group-head" aria-expanded={!folded[g.key]} onClick={() => setFolded((f) => ({ ...f, [g.key]: !f[g.key] }))}>
+                <span className={`db-chev ${folded[g.key] ? '' : 'open'}`}><Icon n="chevronRight" size={12} /></span>{g.option ? <Chip color={g.option.color}>{g.label}</Chip> : <span>{g.label}</span>}<small>{g.rows.length}</small>
+              </button>
+            )}
+            {!folded[g.key] && (nest.list ? nest.list.map((n) => n.row) : g.rows).map((row) => (
+              <div
+                key={row.id}
+                role="row"
+                className={`db-row ${tintOf(api, db, view, row)} ${over?.id === row.id ? (over.above ? 'over-above' : 'over') : ''}`}
+                style={{ gridTemplateColumns: cols }}
+                draggable={canReorder}
+                onDragStart={(e) => { setDrag(row.id); e.dataTransfer.effectAllowed = 'move'; }}
+                onDragEnd={() => { setDrag(null); setOver(null); }}
+                onDragOver={(e) => { if (!drag || drag === row.id) return; e.preventDefault(); const b = e.currentTarget.getBoundingClientRect(); const above = e.clientY < b.top + b.height / 2; if (over?.id !== row.id || over.above !== above) setOver({ id: row.id, above }); }}
+                onDrop={(e) => { e.preventDefault(); drop(row); }}
+              >
+                <div role="gridcell" tabIndex={-1} className={`db-cell title ${view.wrap ? 'wrap' : ''}`}><TitleCell api={api} db={db} row={row} readOnly={readOnly} open={() => onOpen(row.id)} nest={nest.cell(row.id)} /></div>
+                {props.map((pr) => (
+                  <div role="gridcell" tabIndex={-1} key={pr.id} className={`db-cell ${view.wrap ? 'wrap' : ''}`}><Cell api={api} db={db} row={row} prop={pr} readOnly={readOnly} /></div>
+                ))}
+                <div role="gridcell" tabIndex={-1} className="db-cell tools"><RowMenu api={api} db={db} row={row} onOpen={() => onOpen(row.id)} disabled={readOnly} /></div>
+              </div>
+            ))}
+            {!folded[g.key] && !readOnly && (
+              <button className="db-new-row" onClick={() => addRow(groupProp && g.key ? { [groupProp.id]: groupProp.type === 'multi' ? [g.key] : g.key } : undefined)}>+ New</button>
+            )}
+          </div>
+        ))}
+        {rows.length === 0 && <p className="muted db-empty">{nothing(p)}</p>}
+        {rows.length > 0 && <Footer {...p} props={props} cols={cols} />}
+      </div>
     </div>
   );
 }
 
 function HeaderCell({ prop, disabled, onEdit }: { prop: Property; disabled: boolean; onEdit: (p: Property, a: HTMLElement) => void }) {
   return (
-    <button role="columnheader" className="db-th" disabled={disabled} onClick={(e) => onEdit(prop, e.currentTarget)} aria-label={`${prop.name} property settings`}>
+    <button role="columnheader" className="db-th" title={prop.name} disabled={disabled} onClick={(e) => onEdit(prop, e.currentTarget)} aria-label={disabled ? prop.name : `${prop.name}, property settings`}>
       <PropIcon type={prop.type} /> <span>{prop.name}</span>
     </button>
   );
@@ -196,7 +242,8 @@ function Footer({ api, db, view, rows, props, cols, patch }: ViewProps & { props
 // ---- Cards shared by board, gallery and feed ----
 
 function Card({ api, db, view, row, onOpen, children, draggable, onDragStart, onDragEnd }: { api: DatabaseApi; db: DbData; view: View; row: Row; onOpen: () => void; children?: ReactNode; draggable?: boolean; onDragStart?: () => void; onDragEnd?: () => void }) {
-  const props = shownProps(db, view);
+  // On a board the column already says it.
+  const props = shownProps(db, view).filter((p) => view.layout !== 'board' || p.id !== view.group);
   const cover = view.cardCover?.startsWith('prop:') ? cellValue(db, row, db.props.find((p) => p.id === view.cardCover!.slice(5)) ?? db.props[0], api.ctx) : null;
   const img = pictures.src(Array.isArray(cover) ? (cover as string[]).find((u) => /^https:\/\//i.test(u)) : undefined);
   return (
@@ -223,7 +270,7 @@ export function BoardView(p: ViewProps) {
   const [drag, setDrag] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
   if (!groupProp) {
-    return <p className="muted db-empty">Choose a select, status, multi-select, person or checkbox property to group the board by (Group).</p>;
+    return <p className="muted db-empty">A board needs a select, status, multi-select, person or checkbox property for its columns. Choose one under Group, or add one under Properties.</p>;
   }
   const groups = groupRows(rows, groupProp, db, api.ctx);
   const valueFor = (g: Group): PropValue => {
@@ -240,7 +287,7 @@ export function BoardView(p: ViewProps) {
       {groups.map((g) => (
         <section key={g.key} className={`db-col ${over === g.key ? 'over' : ''}`} aria-label={g.label} onDragOver={(e) => { if (drag) { e.preventDefault(); setOver(g.key); } }} onDragLeave={() => setOver(null)} onDrop={(e) => { e.preventDefault(); if (drag) move(drag, g, g.rows.filter((r) => r.id !== drag).at(-1)?.id ?? null); setDrag(null); setOver(null); }}>
           <header>{g.option ? <Chip color={g.option.color}>{g.label}</Chip> : <span className="muted">{g.label}</span>}<small>{g.rows.length}</small>
-            {!readOnly && <button className="icon-btn" aria-label={`New row in ${g.label}`} onClick={() => addRow({ [groupProp.id]: valueFor(g) })}>+</button>}</header>
+            {!readOnly && <button className="icon-btn" aria-label={`New row in ${g.label}`} onClick={() => addRow({ [groupProp.id]: valueFor(g) })}><Icon n="plus" size={14} /></button>}</header>
           {g.rows.map((row) => (
             <div key={row.id} onDragOver={(e) => { if (drag && drag !== row.id) e.preventDefault(); }} onDrop={(e) => { e.stopPropagation(); e.preventDefault(); if (drag && drag !== row.id) move(drag, g, row.id); setDrag(null); setOver(null); }}>
               <Card api={api} db={db} view={view} row={row} onOpen={() => onOpen(row.id)} draggable={!readOnly} onDragStart={() => setDrag(row.id)} onDragEnd={() => { setDrag(null); setOver(null); }} />
@@ -265,7 +312,7 @@ export function ListView(p: ViewProps) {
         <div key={row.id} role="listitem" className={`db-list-row ${tintOf(api, db, view, row)}`}>
           {nest.cell(row.id)}
           <button className="db-list-main" onClick={() => onOpen(row.id)}>
-            <span aria-hidden>{row.icon || '📄'}</span><b>{titleOf(db, row) || 'Untitled'}</b>
+            <span className="db-list-icon" aria-hidden>{row.icon || <Icon n="file" size={15} />}</span><b title={titleOf(db, row)}>{titleOf(db, row) || 'Untitled'}</b>
           </button>
           <span className="db-list-props">
             {props.map((pr) => <span key={pr.id} className="db-list-prop"><Cell api={api} db={db} row={row} prop={pr} readOnly compact /></span>)}
@@ -273,7 +320,7 @@ export function ListView(p: ViewProps) {
           <RowMenu api={api} db={db} row={row} onOpen={() => onOpen(row.id)} disabled={readOnly} />
         </div>
       ))}
-      {rows.length === 0 && <p className="muted db-empty">No rows{view.filter.items.length ? ' match this filter' : ' yet'}.</p>}
+      {rows.length === 0 && <p className="muted db-empty">{nothing(p)}</p>}
       {!readOnly && <button className="db-new-row" onClick={() => addRow()}>+ New</button>}
     </div>
   );
@@ -287,7 +334,7 @@ export function GalleryView(p: ViewProps) {
     <div className={`db-gallery size-${view.cardSize ?? 'medium'}`}>
       {rows.map((row) => <Card key={row.id} api={api} db={db} view={view} row={row} onOpen={() => onOpen(row.id)} />)}
       {!readOnly && <button className="db-card new" onClick={() => addRow()}>+ New</button>}
-      {rows.length === 0 && readOnly && <p className="muted db-empty">No rows.</p>}
+      {rows.length === 0 && <p className="muted db-empty">{nothing(p)}</p>}
     </div>
   );
 }
@@ -304,7 +351,7 @@ export function FeedView(p: ViewProps) {
         <article key={row.id} className={`db-feed-item ${tintOf(api, db, view, row)}`}>
           <header>
             <button onClick={() => onOpen(row.id)}><b>{row.icon ? `${row.icon} ` : ''}{titleOf(db, row) || 'Untitled'}</b></button>
-            <small className="muted">Edited by {snap.userName(row.editedBy)} · {new Date(row.editedAt).toLocaleDateString()}</small>
+            <small className="muted">Edited by {snap.userName(row.editedBy)} · {new Date(row.editedAt).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}</small>
           </header>
           <dl>
             {props.map((pr) => {
@@ -315,7 +362,7 @@ export function FeedView(p: ViewProps) {
         </article>
       ))}
       {!readOnly && <button className="db-new-row" onClick={() => addRow()}>+ New</button>}
-      {rows.length === 0 && <p className="muted db-empty">No rows.</p>}
+      {rows.length === 0 && <p className="muted db-empty">{nothing(p)}</p>}
     </div>
   );
 }

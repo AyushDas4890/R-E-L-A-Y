@@ -1,4 +1,7 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Icon } from './components/Icon.tsx';
+import { toast } from './dialogs.ts';
+import { messageBlocks } from './messageBlocks.ts';
 import type { Channel, User, UserGroup } from './types.ts';
 import { personLabel } from './sidebar.ts';
 
@@ -10,9 +13,13 @@ export function safeUrl(url: string | undefined): string | undefined {
   return url && /^(https?:|data:(image|video|audio|text|application)\/|blob:)/i.test(url) ? url : undefined;
 }
 
+// Kept, because making a formatter is slow and every message on screen asks for a time.
+const clock = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' });
 export function timeLabel(ts: number): string {
-  return new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return clock.format(ts);
 }
+
+export const fileSize = (bytes: number): string => (bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
 export function dayLabel(ts: number): string {
   const d = new Date(ts);
@@ -49,9 +56,15 @@ function inline(text: string, users: Record<string, User>, keyBase: string, grou
   const out: ReactNode[] = [];
   let last = 0;
   let i = 0;
-  for (const match of text.matchAll(INLINE)) {
+  const marks = new RegExp(INLINE);
+  for (let match = marks.exec(text); match; match = marks.exec(text)) {
     const tok = match[0];
-    const at = match.index ?? 0;
+    const at = match.index;
+    // Underscores inside a word belong to it: snake_case_name is not emphasis.
+    if (tok.startsWith('_') && (/\w/.test(text[at - 1] ?? '') || /\w/.test(text[at + tok.length] ?? ''))) {
+      marks.lastIndex = at + 1;
+      continue;
+    }
     if (at > last) out.push(text.slice(last, at));
     const key = `${keyBase}-${i++}`;
     if (tok.startsWith('`')) out.push(<code key={key}>{tok.slice(1, -1)}</code>);
@@ -85,31 +98,58 @@ function inline(text: string, users: Record<string, User>, keyBase: string, grou
   return out;
 }
 
-export function RichText({ text, users, groups }: { text: string; users: Record<string, User>; groups?: UserGroup[] }) {
-  const parts = text.split(/```/);
+function CodeBlock({ lang, code, copy }: { lang: string; code: string; copy?: boolean }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(t);
+  }, [copied]);
+  const copyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+    } catch (err) {
+      toast(`Couldn't copy the code: ${(err as Error).message}`, 'error');
+    }
+  };
+  return (
+    <div className="code-block">
+      <pre><code>{code}</code></pre>
+      {/* Beside the code, not over it, so a long line never runs under the button. */}
+      {(lang || copy) && (
+        <div className="code-side">
+          {lang && <span className="code-lang">{lang}</span>}
+          {copy && <button type="button" className="icon-btn" aria-label={copied ? 'Copied' : 'Copy code'} title={copied ? 'Copied' : 'Copy code'} onClick={copyCode}><Icon n={copied ? 'check' : 'copy'} size={14} /></button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// `copy` adds a copy button to code blocks; off where the text sits inside a button of its own.
+export function RichText({ text, users, groups, copy }: { text: string; users: Record<string, User>; groups?: UserGroup[]; copy?: boolean }) {
+  const lines = (list: string[], key: number) => list.map((line, li) => (
+    <span key={li}>
+      {li > 0 && <br />}
+      {inline(line, users, `${key}-${li}`, groups)}
+    </span>
+  ));
   return (
     <>
-      {parts.map((part, idx) => {
-        if (idx % 2 === 1) {
-          return (
-            <pre key={idx}>
-              <code>{part.replace(/^\n/, '')}</code>
-            </pre>
-          );
-        }
+      {messageBlocks(text).map((b, idx) => {
+        if (b.kind === 'code') return <CodeBlock key={idx} lang={b.lang} code={b.code} copy={copy} />;
+        if (b.kind === 'quote') return <span key={idx} className="quote">{lines(b.lines, idx)}</span>;
+        if (b.kind === 'lines') return <span key={idx}>{lines(b.lines, idx)}</span>;
         return (
-          <span key={idx}>
-            {part.split('\n').map((line, li) => (
-              <span key={li}>
-                {li > 0 && <br />}
-                {line.startsWith('> ') ? (
-                  <span className="quote">{inline(line.slice(2), users, `${idx}-${li}`, groups)}</span>
-                ) : (
-                  inline(line, users, `${idx}-${li}`, groups)
-                )}
-              </span>
+          <ul key={idx} role="list" className="text-list">
+            {b.items.map((it, li) => (
+              <li key={li} data-depth={it.depth}>
+                <span className="text-mark">{it.num === undefined ? '•' : `${it.num}.`}</span>
+                <span>{inline(it.text, users, `${idx}-${li}`, groups)}</span>
+              </li>
             ))}
-          </span>
+          </ul>
         );
       })}
     </>

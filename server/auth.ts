@@ -7,6 +7,8 @@ export interface Identity {
   avatarUrl?: string;
   // Whether someone proved they own the email. The WebSocket refuses identities without it (server/betterAuth.ts).
   emailVerified: boolean;
+  // What the account was called at the last sign-in, so a workspace name that was never changed can follow it.
+  formerName?: string;
 }
 
 // The slice of a Better Auth user record this file reads.

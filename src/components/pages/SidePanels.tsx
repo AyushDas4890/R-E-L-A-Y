@@ -5,9 +5,10 @@ import { emptyBlock } from '../../editor.ts';
 import { actionItems, answer, keyPoints, lines, suggestTitle, summarize } from '../../localAi.ts';
 import type { PageDocApi } from '../../pages-store.ts';
 import type { Block, PageComment, PageLevel, PageVersion, SearchHit, Suggestion } from '../../types.ts';
-import { confirmDialog } from '../../dialogs.ts';
+import { confirmDialog, toast } from '../../dialogs.ts';
+import { Icon } from '../Icon.tsx';
 
-const ago = (t: number): string => {
+export const ago = (t: number): string => {
   const m = Math.round((Date.now() - t) / 60_000);
   if (m < 1) return 'just now';
   if (m < 60) return `${m} min ago`;
@@ -69,7 +70,7 @@ export function CommentsPanel({ pageId, comments, suggestions, blocks, level, ab
         {[c, ...replies].map((m) => (
           <div key={m.id} className="cm-msg">
             <header><b>{snap.users[m.by]?.name ?? 'Someone'}</b><time className="muted">{ago(m.at)}</time>
-              {(m.by === snap.me || level === 'full') && <button className="icon-btn" aria-label="Delete comment" onClick={() => send({ t: 'commentDelete', id: pageId, commentId: m.id })}>✕</button>}
+              {(m.by === snap.me || level === 'full') && <button className="icon-btn" aria-label="Delete comment" title="Delete comment" onClick={async () => { if (await confirmDialog({ title: 'Delete this comment?', message: m === c && replies.length ? 'Its replies are deleted too.' : 'This cannot be undone.', confirmLabel: 'Delete', danger: true })) send({ t: 'commentDelete', id: pageId, commentId: m.id }); }}><Icon n="trash" size={13} /></button>}
             </header>
             <p>{show(m.text)}</p>
           </div>
@@ -92,7 +93,7 @@ export function CommentsPanel({ pageId, comments, suggestions, blocks, level, ab
 
   return (
     <aside className="side-panel" aria-label="Comments">
-      <header><h2>Comments</h2><button className="icon-btn" aria-label="Close comments" onClick={onClose}>✕</button></header>
+      <header><h2>Comments</h2><button className="icon-btn" aria-label="Close comments" title="Close" onClick={onClose}>✕</button></header>
       {can ? (
         <form className="cm-form" onSubmit={(e) => { e.preventDefault(); post(text, undefined, aboutBlock ?? undefined); setText(''); onClearBlock(); }}>
           {aboutBlock && <p className="cm-about">About “{blockText(blocks, aboutBlock) || 'a block'}” <button type="button" className="icon-btn" aria-label="Comment on the whole page instead" onClick={onClearBlock}>✕</button></p>}
@@ -115,7 +116,7 @@ export function CommentsPanel({ pageId, comments, suggestions, blocks, level, ab
           ))}
         </ul>
       )}
-      {open.length === 0 && <p className="muted db-note">No open comments.</p>}
+      {open.length === 0 && <div className="side-empty"><Icon n="message" size={20} /><b>No open comments</b><p className="muted">{can ? 'Ask a question or leave a note. To comment on one block, use its handle.' : 'Comments people leave on this page show up here.'}</p></div>}
       <ul className="cm-list">{open.map(thread)}</ul>
       {done.length > 0 && (
         <>
@@ -168,9 +169,9 @@ export function HistoryPanel({ pageId, canRestore, onClose }: { pageId: string; 
   const ls = preview ? lines(preview.blocks) : [];
   return (
     <aside className="side-panel" aria-label="Page history">
-      <header><h2>Page history</h2><button className="icon-btn" aria-label="Close history" onClick={onClose}>✕</button></header>
+      <header><h2>Page history</h2><button className="icon-btn" aria-label="Close history" title="Close" onClick={onClose}>✕</button></header>
       {versions === null && <p className="muted db-note">Loading…</p>}
-      {versions?.length === 0 && <p className="muted db-note">No earlier versions yet. A version is saved when the page is edited after ten quiet minutes.</p>}
+      {versions?.length === 0 && <div className="side-empty"><Icon n="clock" size={20} /><b>No earlier versions yet</b><p className="muted">A version is kept when the page is edited after ten quiet minutes.</p></div>}
       <ul className="cm-list">
         {versions?.map((v) => (
           <li key={v.id} className={`hist ${preview?.id === v.id ? 'on' : ''}`}>
@@ -192,12 +193,12 @@ export function HistoryPanel({ pageId, canRestore, onClose }: { pageId: string; 
 // ---- Local assistant ----
 
 export function AssistantPanel({ doc, onClose, onOpen }: { doc: PageDocApi; onClose: () => void; onOpen: (id: string) => void }) {
-  const { snap, send, listen } = useRelayCtx();
+  const { send, listen } = useRelayCtx();
   const [out, setOut] = useState<{ title: string; items: string[]; kind: 'list' | 'text' } | null>(null);
   const [q, setQ] = useState('');
   const [scope, setScope] = useState<'page' | 'workspace'>('page');
   const [hits, setHits] = useState<SearchHit[] | null>(null);
-  const text = useMemo(() => lines(doc.blocks).map((l) => l.text).join('. '), [doc.blocks]);
+  const text = useMemo(() => lines(doc.blocks).map((l) => l.text.trim()).filter(Boolean).map((l) => (/[.!?…:]$/.test(l) ? l : `${l}.`)).join(' '), [doc.blocks]);
   const can = doc.canEdit;
 
   useEffect(
@@ -228,7 +229,7 @@ export function AssistantPanel({ doc, onClose, onOpen }: { doc: PageDocApi; onCl
 
   return (
     <aside className="side-panel" aria-label="Assistant">
-      <header><h2>Assistant</h2><button className="icon-btn" aria-label="Close assistant" onClick={onClose}>✕</button></header>
+      <header><h2>Assistant</h2><button className="icon-btn" aria-label="Close assistant" title="Close" onClick={onClose}>✕</button></header>
       <p className="muted db-note">Runs in your browser. It finds and condenses text that is already here; it doesn’t write new content, and nothing leaves your workspace.</p>
       <div className="ai-actions">
         <button className="ghost-btn" disabled={!text} onClick={() => run('Summary', summarize(text, 4).length ? summarize(text, 4) : [text.slice(0, 280)])}>Summarize</button>
@@ -250,7 +251,7 @@ export function AssistantPanel({ doc, onClose, onOpen }: { doc: PageDocApi; onCl
           <div className="db-row-btns">
             {can && out.title !== 'Suggested title' && <button onClick={insert}>Insert into page</button>}
             {can && out.title === 'Suggested title' && out.items[0] && <button onClick={() => doc.patchMeta({ title: out.items[0] })}>Use as title</button>}
-            <button onClick={() => void navigator.clipboard?.writeText(out.items.join('\n'))}>Copy</button>
+            <button onClick={() => { navigator.clipboard.writeText(out.items.join('\n')).then(() => toast('Copied.'), () => toast('The browser blocked copying.', 'error')); }}>Copy</button>
           </div>
         </div>
       )}
@@ -263,7 +264,6 @@ export function AssistantPanel({ doc, onClose, onOpen }: { doc: PageDocApi; onCl
           {hits && hits.length > 0 && workspaceAnswers.length === 0 && <ul>{hits.slice(0, 5).map((h) => <li key={h.id}><button className="cite" onClick={() => onOpen(h.id)}>{h.title}</button></li>)}</ul>}
         </div>
       )}
-      <span hidden>{snap.me}</span>
     </aside>
   );
 }

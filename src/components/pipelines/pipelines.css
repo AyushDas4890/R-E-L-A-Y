@@ -35,12 +35,29 @@
   --pl-orange: color-mix(in oklab, var(--color-icon-orange) 55%, var(--color-border-orange));
   /* Width of a row's state rail. */
   --pl-rail: calc(var(--spacing-0-5) * 1.5);
-  /* Fixed Board column width (18rem). */
+  /* Board column width (18rem): a column may give a little so a short pipeline fits, see section C. */
   --pl-col-size: calc(var(--spacing-12) * 6);
   /* Arrow-notched segment shape for the track. */
   --pl-notch: polygon(0 0, calc(100% - var(--spacing-1-5)) 0, 100% 50%, calc(100% - var(--spacing-1-5)) 100%, 0 100%);
   /* Stage ink when no hue class applies. */
   --pl-ink: var(--color-border-emphasized);
+}
+
+/* Relay's own accent (Settings, Appearance) instead of the neutral theme's ink, for the page and every surface it
+   opens: a dialog's footer sits outside .pl-sheet, so the whole panel is matched. The text shade leans toward the
+   text colour, which keeps it readable in light and dark and with a picked accent. */
+.pl-root,
+:is(.astryx-dialog, .astryx-drawer):has(.pl-sheet) {
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-accent-muted: color-mix(in srgb, var(--accent) 14%, transparent);
+  --color-text-accent: color-mix(in oklab, var(--accent) 78%, var(--color-text-primary));
+  --color-icon-accent: var(--color-text-accent);
+}
+/* Darkened when needed, so white words on a primary button stay readable (the same rule as .page-view). */
+@supports (color: oklch(from red l c h)) {
+  .pl-root,
+  :is(.astryx-dialog, .astryx-drawer):has(.pl-sheet) { --color-accent: oklch(from var(--accent) min(l, .54) c h); }
 }
 
 /* Stage hues by position, themed in light and dark. --pl-ink is the mark colour, --pl-tint a soft wash.
@@ -55,7 +72,7 @@
 :is(.pl-root, .pl-sheet) :is([data-tone='info'], .pl-row[data-state='toAccept'])   { --pl-state: var(--color-info); }
 :is(.pl-root, .pl-sheet) :is([data-tone='orange'], .pl-row[data-state='sentBack']) { --pl-state: var(--pl-orange); }
 :is(.pl-root, .pl-sheet) :is([data-tone='error'], .pl-row[data-state='blocked'])   { --pl-state: var(--color-error); }
-:is(.pl-root, .pl-sheet) :is([data-tone='accent'], .pl-row[data-state='ready'])    { --pl-state: var(--color-accent); }
+:is(.pl-root, .pl-sheet) :is([data-tone='accent'], .pl-row[data-state='ready'])    { --pl-state: var(--color-text-primary); } /* ink, so it isn't "To accept" blue */
 :is(.pl-root, .pl-sheet) :is([data-tone='success'], .pl-row[data-state='done'])    { --pl-state: var(--color-success); }
 :is(.pl-root, .pl-sheet) [data-tone='neutral'] { --pl-state: var(--color-border-emphasized); }
 
@@ -231,6 +248,8 @@
 
 /* ---------- 2. How it works ---------- */
 .pl-lead { max-inline-size: 62ch; }
+/* The same readable column as Your turn and Needs attention. */
+.pl-how { inline-size: 100%; max-inline-size: calc(var(--spacing-12) * 16); } /* 48rem */
 
 /* Inside the Stepper the disc is a custom Step indicator, and Astryx fixes that box at --spacing-4 (16px) and
    indents the step's description by exactly that box plus the label gap. Growing the box would push the label
@@ -294,10 +313,11 @@
    .pl-disc and the .pl-rail marks; section D owns .pl-list. Each size below falls back to 18rem, so the columns keep their width even if
    --pl-col-size is not in scope. */
 
-/* ---------- Wide column: a fixed-width surface on the line ---------- */
+/* ---------- Wide column: a surface on the line, 15 to 18rem, so three stages and Done fit a laptop ---------- */
+.pl-cols { inline-size: 100%; }
 .pl-col {
-  flex: 0 0 var(--pl-col-size, calc(var(--spacing-12) * 6));
-  min-inline-size: var(--pl-col-size, calc(var(--spacing-12) * 6));
+  flex: 1 0 calc(var(--spacing-12) * 5);
+  min-inline-size: calc(var(--spacing-12) * 5);
   max-inline-size: var(--pl-col-size, calc(var(--spacing-12) * 6));
   background: var(--pl-surface, var(--color-background-card));
   border: var(--border-width) solid var(--color-border);
@@ -322,7 +342,7 @@
 
 /* The reserved drop line: always present in every wide column where dragging is possible (so dragstart changes
    no layout), filled only in the hovered one. */
-.pl-dropline { min-block-size: var(--spacing-5); }
+.pl-dropline { min-block-size: var(--spacing-5); margin-block-end: calc(var(--spacing-3) * -1); }
 .pl-dropline[data-refused] { color: var(--color-text-error); }
 
 /* "1 blocked · 1 overdue": red, with Links that inherit it (color="inherit"). */
@@ -433,7 +453,7 @@
 .pl-end { min-inline-size: 0; }
 
 /* Bug 1: in a list narrower than 30rem (every Board column, phones, drawer-width lists), a row's verbs move to
-   their own full-width line under the text, with equal-width buttons and the Actions menu at the end of that
+   their own full-width line under the text, with buttons that share it by their labels and the Actions menu at the end of that
    line. Only rows that HAVE verbs reflow; the rest keep just the menu at the top end. If Astryx ever wraps the
    end slot, these :has() selectors stop matching and rows fall back to the inline layout. */
 @container pl-list (inline-size < 30rem) {
@@ -454,7 +474,7 @@
     min-inline-size: 0;
   }
   .pl-row .pl-verbs > * {
-    flex: 1 1 0;
+    flex: 1 1 auto;
     min-inline-size: 0;
   }
 }
@@ -624,6 +644,9 @@
 .pl-sheet .pl-stagewrap > .pl-stagecard {
   animation: pl-rise-sm var(--duration-fast) var(--ease-entrance);
 }
+
+/* The Edit footer's Cancel and Save stay at the end when "Archive pipeline…" pushes them to their own line. */
+.pl-foot-end { margin-inline-start: auto; }
 
 /* ---------- New item dialog (NewItemDialog) ----------
    The mini line above "What is it?" shows where the item enters: stage 1 at full hue. The wrapper is keyed by

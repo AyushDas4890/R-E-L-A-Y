@@ -1,40 +1,84 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useRelayCtx } from '../ctx.ts';
-import { renderCanvas } from '../format.tsx';
-import { isAdmin } from '../premium.ts';
+import { channelLabel, renderCanvas } from '../format.tsx';
+import { isAdmin, plainText } from '../premium.ts';
+import { personLabel } from '../sidebar.ts';
 import { RoleLimit } from './RolesTab.tsx';
 import { Composer } from './Composer.tsx';
 import { MessageList, MessageRow } from './MessageList.tsx';
+import { Avatar } from './Avatar.tsx';
 import { Icon } from './Icon.tsx';
 
-export function ThreadPanel({ parentId, onClose }: { parentId: string; onClose: () => void }) {
-  const { snap, send } = useRelayCtx();
-  const parent = snap.messages.find((m) => m.id === parentId);
-  if (!parent) return null;
-  const replies = snap.messages.filter((m) => m.threadId === parentId);
+// The frame every side panel shares: a title with where it belongs, its actions, and close. Focus moves in when it
+// opens (unless a field inside took it) and goes back to what opened it when it closes.
+export function Panel({ title, sub, className = '', actions, onClose, children }: { title: string; sub?: string; className?: string; actions?: ReactNode; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLElement>(null);
+  const [opener] = useState(() => document.activeElement as HTMLElement | null);
+  useEffect(() => {
+    if (ref.current && !ref.current.contains(document.activeElement)) ref.current.focus({ preventScroll: true });
+    // Only when the closing panel had the focus, which then falls to the page; anything clicked meanwhile keeps it.
+    return () => { setTimeout(() => { if (document.activeElement === document.body && opener?.isConnected) opener.focus({ preventScroll: true }); }, 0); };
+  }, [opener]);
   return (
-    <aside className="panel">
+    <aside ref={ref} tabIndex={-1} className={`panel ${className}`} aria-label={sub ? `${title}, ${sub}` : title}>
       <header>
-        <h3>Thread</h3>
+        <h3>{title}{sub && <small>{sub}</small>}</h3>
         <div>
-          <button className="ghost-btn" onClick={() => send({ t: 'send', channelId: parent.channelId, text: '/summarize', threadId: parentId })}>
-            <Icon n="sparkles" /> Summarize
-          </button>
-          <button className="icon-btn" aria-label="Close thread" onClick={onClose}>×</button>
+          {actions}
+          <button className="icon-btn panel-close" aria-label={`Close ${title.toLowerCase()}`} title="Close (Esc)" onClick={onClose}>×</button>
         </div>
       </header>
-      <div className="panel-scroll">
-        <MessageRow m={parent} compact={false} inThread />
-        <div className="day-divider"><span>{replies.length} {replies.length === 1 ? 'reply' : 'replies'}</span></div>
-        <MessageList messages={replies} inThread />
-      </div>
-      <Composer key={parentId} channelId={parent.channelId} threadId={parentId} placeholder="Reply…" />
+      {children}
     </aside>
   );
 }
 
-export function CanvasPanel({ channelId, onClose }: { channelId: string; onClose: () => void }) {
+const whereOf = (snap: ReturnType<typeof useRelayCtx>['snap'], channelId: string) => {
+  const ch = snap.channels[channelId];
+  return ch ? `${ch.kind === 'dm' ? '' : '#'}${channelLabel(ch, snap.users, snap.me)}` : '';
+};
+
+// A touch keyboard would cover half of what was just opened, so a field takes focus by itself only beside a pointer.
+const hasPointer = () => window.matchMedia('(hover: hover)').matches;
+
+export function ThreadPanel({ parentId, onClose }: { parentId: string; onClose: () => void }) {
   const { snap, send } = useRelayCtx();
+  const parent = snap.messages.find((m) => m.id === parentId);
+  if (!parent) {
+    return (
+      <Panel title="Thread" onClose={onClose}>
+        <div className="empty">
+          <div className="empty-mark" aria-hidden><Icon n="message" size={28} /></div>
+          <h3>This message isn’t here any more</h3>
+          <p className="muted">It was deleted, or it is older than what this page has loaded.</p>
+        </div>
+      </Panel>
+    );
+  }
+  const replies = snap.messages.filter((m) => m.threadId === parentId);
+  return (
+    <Panel
+      title="Thread"
+      sub={whereOf(snap, parent.channelId)}
+      onClose={onClose}
+      actions={replies.length > 0 && (
+        <button className="ghost-btn" title="Post a summary in this thread" onClick={() => send({ t: 'send', channelId: parent.channelId, text: '/summarize', threadId: parentId })}>
+          <Icon n="sparkles" /> Summarize
+        </button>
+      )}
+    >
+      <div className="panel-scroll thread-scroll">
+        <MessageRow m={parent} compact={false} inThread />
+        <div className="day-divider thread-count"><span>{replies.length === 0 ? 'No replies yet' : `${replies.length} ${replies.length === 1 ? 'reply' : 'replies'}`}</span></div>
+        <MessageList messages={replies} inThread sameDayAs={parent.ts} />
+      </div>
+      <Composer key={parentId} channelId={parent.channelId} threadId={parentId} placeholder="Reply in thread" autoFocus={hasPointer()} />
+    </Panel>
+  );
+}
+
+export function CanvasPanel({ channelId, onClose }: { channelId: string; onClose: () => void }) {
+  const { snap, send, online } = useRelayCtx();
   const content = snap.canvases[channelId] ?? '';
   const [draft, setDraft] = useState(content);
   const [editing, setEditing] = useState(false);
@@ -44,30 +88,56 @@ export function CanvasPanel({ channelId, onClose }: { channelId: string; onClose
   }, [content, editing, channelId]);
 
   useEffect(() => {
-    if (!editing || draft === content) return;
+    if (!editing || !online || draft === content) return;
     const t = setTimeout(() => send({ t: 'canvas', channelId, content: draft }), 500);
     return () => clearTimeout(t);
-  }, [draft, editing, channelId]);
+  }, [draft, editing, channelId, online]);
+
+  // What was typed in the half second before Done or close is sent right away instead of being dropped.
+  const flush = useRef(() => {});
+  flush.current = () => { if (editing && draft !== content) send({ t: 'canvas', channelId, content: draft }); };
+  useEffect(() => () => flush.current(), []);
+  // Offline there is nowhere to put it yet, so the text stays in the field.
+  const stuck = !online && draft !== content;
+  const done = () => { if (stuck) return; flush.current(); setEditing(false); };
 
   return (
-    <aside className="panel canvas">
-      <header>
-        <h3>Canvas</h3>
-        <div>
-          <button className="ghost-btn" onClick={() => setEditing(!editing)}>{editing ? 'Done' : 'Edit'}</button>
-          <button className="icon-btn" aria-label="Close canvas" onClick={onClose}>×</button>
-        </div>
-      </header>
+    <Panel
+      title="Canvas"
+      sub={whereOf(snap, channelId)}
+      className="canvas"
+      onClose={onClose}
+      actions={
+        <>
+          {editing && <span className="panel-state" role="status">{!online ? 'Reconnecting' : draft === content ? 'Saved' : 'Saving'}</span>}
+          {(editing || content) && <button className="ghost-btn" disabled={editing && stuck} onClick={() => (editing ? done() : setEditing(true))}>{editing ? 'Done' : 'Edit'}</button>}
+        </>
+      }
+    >
       <div className="panel-scroll">
         {editing ? (
-          <textarea className="canvas-editor" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="# Title&#10;- bullets&#10;Plain text…" />
+          <textarea
+            className="canvas-editor"
+            autoFocus
+            aria-label="Canvas text"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            // The first Escape ends editing, the next one closes the panel.
+            onKeyDown={(e) => { if (e.key === 'Escape' && !e.nativeEvent.isComposing) { e.preventDefault(); done(); } }}
+            placeholder={'# Title\n## Heading\n- Bullet\nPlain text with **bold**, _italic_ and `code`'}
+          />
         ) : content ? (
           <div className="canvas-doc">{renderCanvas(content, snap.users)}</div>
         ) : (
-          <p className="muted">Empty canvas. Press Edit to start a doc everyone in this channel can see.</p>
+          <div className="empty">
+            <div className="empty-mark" aria-hidden><Icon n="file" size={28} /></div>
+            <h3>Nothing written yet</h3>
+            <p className="muted">One shared page for plans and notes. Everyone in this conversation can read and edit it.</p>
+            <button className="send-btn" onClick={() => setEditing(true)}>Start writing</button>
+          </div>
         )}
       </div>
-    </aside>
+    </Panel>
   );
 }
 
@@ -89,25 +159,22 @@ export function DetailsPanel({ channelId, onClose }: { channelId: string; onClos
       })),
     });
   return (
-    <aside className="panel">
-      <header>
-        <h3>Details</h3>
-        <button className="icon-btn" aria-label="Close details" onClick={onClose}>×</button>
-      </header>
+    <Panel title="Details" sub={whereOf(snap, channelId)} onClose={onClose}>
       <div className="panel-scroll pad">
-        <h4>About</h4>
-        <p>{ch.topic || <span className="muted">No topic set. Try /topic</span>}</p>
-        <h4>Pinned ({pins.length})</h4>
+        <h4>Topic</h4>
+        <p className="panel-topic">{ch.topic || <span className="muted">No topic yet. Type <code>/topic</code> and what this is about to set one.</span>}</p>
+        <h4>Pinned <span>{pins.length}</span></h4>
         {pins.length === 0 && <p className="muted">Nothing pinned yet.</p>}
         {pins.map((p) => (
           <button key={p.id} className="pin-item" onClick={() => openThread(p.id)}>
-            <strong>{snap.users[p.userId]?.name}</strong>: {p.text.slice(0, 80)}
+            <strong>{snap.users[p.userId]?.name ?? 'Unknown'}</strong>
+            <span>{plainText(p.text, snap.users) || 'Shared a file'}</span>
           </button>
         ))}
         {ch.kind !== 'dm' && (
           <>
             <h4>Sidebar section</h4>
-            <select value={section?.id ?? ''} onChange={(e) => moveToSection(e.target.value)}>
+            <select aria-label="Sidebar section" value={section?.id ?? ''} onChange={(e) => moveToSection(e.target.value)}>
               <option value="">Channels (default)</option>
               {snap.sections.map((sec) => <option key={sec.id} value={sec.id}>{sec.name}</option>)}
             </select>
@@ -116,33 +183,33 @@ export function DetailsPanel({ channelId, onClose }: { channelId: string; onClos
         {ch.kind !== 'dm' && admin && (
           <>
             <h4>Who can post</h4>
-            <select value={ch.postingPolicy ?? 'everyone'} onChange={(e) => send({ t: 'channelPolicy', channelId, postingPolicy: e.target.value as 'everyone' | 'admins' })}>
+            <select aria-label="Who can post" value={ch.postingPolicy ?? 'everyone'} onChange={(e) => send({ t: 'channelPolicy', channelId, postingPolicy: e.target.value as 'everyone' | 'admins' })}>
               <option value="everyone">Everyone</option>
               <option value="admins">Admins only (announcement channel)</option>
             </select>
           </>
         )}
-        {ch.kind !== 'dm' && snap.myPermissions.includes('manageWorkspace') && <RoleLimit what="channel" value={ch.roles} onChange={(roles) => send({ t: 'channelRoles', channelId, roles })} />}
-        <h4>Members ({ch.members.length})</h4>
+        {ch.kind !== 'dm' && snap.myPermissions.includes('manageWorkspace') && <div className="panel-group"><RoleLimit what="channel" value={ch.roles} onChange={(roles) => send({ t: 'channelRoles', channelId, roles })} /></div>}
+        <h4>Members <span>{ch.members.length}</span></h4>
         {ch.members.map((id) => (
           <div key={id} className="member">
-            <span className={`dot ${snap.online.includes(id) ? 'on' : ''}`} /> {snap.users[id]?.name}
+            <Avatar user={snap.users[id]} size={24} online={snap.online.includes(id)} /> <span className="member-name">{personLabel(snap.users[id], snap.users)}</span>
             {snap.users[id]?.role === 'guest' && <span className="badge">guest</span>}
             <small>{snap.users[id]?.title}</small>
           </div>
         ))}
         {ch.kind !== 'dm' && amMember && snap.users[snap.me]?.role !== 'guest' && invitable.length > 0 && (
-          <select value="" onChange={(e) => e.target.value && send({ t: 'addMember', channelId, userId: e.target.value })}>
-            <option value="">＋ Add someone…</option>
+          <select aria-label="Add someone to this channel" value="" onChange={(e) => e.target.value && send({ t: 'addMember', channelId, userId: e.target.value })}>
+            <option value="">Add someone…</option>
             {invitable.map((u) => <option key={u.id} value={u.id}>{u.name}{u.role === 'guest' ? ' (guest)' : ''}</option>)}
           </select>
         )}
         {ch.kind !== 'dm' && (
-          <button className="ghost-btn danger" onClick={() => send({ t: amMember ? 'leave' : 'join', channelId })}>
+          <button className="ghost-btn danger panel-group" onClick={() => send({ t: amMember ? 'leave' : 'join', channelId })}>
             {amMember ? 'Leave channel' : 'Join channel'}
           </button>
         )}
       </div>
-    </aside>
+    </Panel>
   );
 }

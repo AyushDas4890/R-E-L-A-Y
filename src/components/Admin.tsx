@@ -5,8 +5,10 @@ import { roleIdOf } from '../roles.ts';
 import { useRelayCtx } from '../ctx.ts';
 import { channelLabel, timeLabel } from '../format.tsx';
 import { inviteEnds, inviteWorks } from '../premium.ts';
+import { trapTab } from '../trapTab.ts';
 import { Modal } from './Modals.tsx';
-import { confirmDialog } from '../dialogs.ts';
+import { confirmDialog, toast } from '../dialogs.ts';
+import { Icon } from './Icon.tsx';
 import { RolesTab } from './RolesTab.tsx';
 import { ADMIN_TABS as TABS, type AdminTab } from '../adminTabs.ts';
 
@@ -22,17 +24,15 @@ export function AdminModal({ onClose, start }: { onClose: () => void; start?: Ad
   const tab = tabs.some((t) => t.id === picked) ? picked : tabs[0]?.id;
   const flagCount = snap.admin?.flags.length ?? 0;
   return (
-    <Modal title="Admin console" onClose={onClose} wide>
-      <div className="tabs">
+    <Modal title="Admin console" onClose={onClose} wide tall actions={mine.has('manageWorkspace') && <button className="ghost-btn" onClick={() => send({ t: 'export' })}><Icon n="file" size={14} /> Export all data</button>}>
+      <nav className="tabs" aria-label="Admin console">
         {tabs.map((t) => (
-          <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
+          <button key={t.id} className={tab === t.id ? 'on' : ''} aria-current={tab === t.id ? 'page' : undefined} onClick={(e) => { setTab(t.id); e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'center' }); }}>
             {t.label}
             {t.id === 'flags' && flagCount > 0 && <b className="tab-count">{flagCount}</b>}
           </button>
         ))}
-        <span className="spacer" />
-        {mine.has('manageWorkspace') && <button className="ghost-btn" onClick={() => send({ t: 'export' })}>⬇ Export all data</button>}
-      </div>
+      </nav>
       {tab === 'analytics' && <AnalyticsTab />}
       {tab === 'members' && <MembersTab />}
       {tab === 'roles' && <RolesTab />}
@@ -67,12 +67,12 @@ function AnalyticsTab() {
           </div>
         ))}
       </div>
-      <div className="row top">
-        <div className="grow">
+      <div className="admin-tops">
+        <div>
           <h4>Most active channels</h4>
           {analytics.topChannels.map((c) => <div key={c.channelId} className="member">#{c.name}<small>{c.count}</small></div>)}
         </div>
-        <div className="grow">
+        <div>
           <h4>Top posters</h4>
           {analytics.topPosters.map((u) => <div key={u.userId} className="member">{u.name}<small>{u.count}</small></div>)}
         </div>
@@ -105,7 +105,7 @@ function MembersTab() {
         return (
           <div key={u.id} className="member wide">
             <span className={`dot ${snap.online.includes(u.id) ? 'on' : ''}`} />
-            <span className="grow">{u.name}{u.handle && <small className="muted"> @{u.handle}</small>}{u.id === snap.me && ' (you)'}</span>
+            <span className="grow member-name">{u.name}{u.handle && <small className="muted"> @{u.handle}</small>}{u.id === snap.me && ' (you)'}</span>
             {mine.has('manageWorkspace') && (
               <label className="check small">
                 <input type="checkbox" checked={holds.includes(u.id)} onChange={(e) => send({ t: 'legalHold', userId: u.id, on: e.target.checked })} />
@@ -147,8 +147,8 @@ function GroupsTab() {
       {groups.map((g) => (
         <div key={g.id} className="workflow">
           <div className="row">
-            <input value={g.handle} onChange={(e) => patch(g.id, { handle: e.target.value })} placeholder="handle" />
-            <input className="grow" value={g.name} onChange={(e) => patch(g.id, { name: e.target.value })} placeholder="Display name" />
+            <input className="group-handle" aria-label="Group handle" value={g.handle} onChange={(e) => patch(g.id, { handle: e.target.value })} placeholder="handle" />
+            <input className="grow" aria-label={`Name of @${g.handle}`} value={g.name} onChange={(e) => patch(g.id, { name: e.target.value })} placeholder="Display name" />
             <button className="ghost-btn danger" onClick={() => setGroups(groups.filter((x) => x.id !== g.id))}>Delete</button>
           </div>
           <div className="chips">
@@ -156,7 +156,7 @@ function GroupsTab() {
               <label key={u.id} className={`chip toggle ${g.members.includes(u.id) ? 'on' : ''}`}>
                 <input
                   type="checkbox"
-                  hidden
+                  className="sr-only"
                   checked={g.members.includes(u.id)}
                   onChange={(e) => patch(g.id, { members: e.target.checked ? [...g.members, u.id] : g.members.filter((x) => x !== u.id) })}
                 />
@@ -167,9 +167,9 @@ function GroupsTab() {
         </div>
       ))}
       <div className="row">
-        <button className="ghost-btn" onClick={() => setGroups([...groups, { id: crypto.randomUUID(), handle: 'team', name: 'New group', members: [] }])}>＋ Add group</button>
+        <button className="ghost-btn" onClick={() => setGroups([...groups, { id: crypto.randomUUID(), handle: 'team', name: 'New group', members: [] }])}><Icon n="plus" size={14} /> Add group</button>
         <span className="spacer" />
-        <button className="send-btn" onClick={() => send({ t: 'groups', groups })}>Save groups</button>
+        <button className="send-btn" onClick={() => { send({ t: 'groups', groups }); toast('Groups saved.'); }}>Save groups</button>
       </div>
     </div>
   );
@@ -205,7 +205,7 @@ function PoliciesTab() {
         </div>
       ))}
       {snap.groups.length >= 2 && <BarrierAdder onAdd={(pair) => setBarriers([...barriers, pair])} />}
-      <button className="send-btn" onClick={() => send({ t: 'settings', settings: { retentionDays: retention, terms, barriers } })}>Save policies</button>
+      <div className="ask-actions"><button className="send-btn" onClick={() => { send({ t: 'settings', settings: { retentionDays: retention, terms, barriers } }); toast('Policies saved.'); }}>Save policies</button></div>
     </div>
   );
 }
@@ -215,10 +215,10 @@ function BarrierAdder({ onAdd }: { onAdd: (pair: [string, string]) => void }) {
   const [a, setA] = useState(snap.groups[0]?.id ?? '');
   const [b, setB] = useState(snap.groups[1]?.id ?? '');
   return (
-    <div className="row">
-      <select value={a} onChange={(e) => setA(e.target.value)}>{snap.groups.map((g) => <option key={g.id} value={g.id}>@{g.handle}</option>)}</select>
+    <div className="row barrier-add">
+      <select aria-label="First group" value={a} onChange={(e) => setA(e.target.value)}>{snap.groups.map((g) => <option key={g.id} value={g.id}>@{g.handle}</option>)}</select>
       <span>⟷</span>
-      <select value={b} onChange={(e) => setB(e.target.value)}>{snap.groups.map((g) => <option key={g.id} value={g.id}>@{g.handle}</option>)}</select>
+      <select aria-label="Second group" value={b} onChange={(e) => setB(e.target.value)}>{snap.groups.map((g) => <option key={g.id} value={g.id}>@{g.handle}</option>)}</select>
       <button className="ghost-btn" disabled={a === b} onClick={() => onAdd([a, b])}>Add barrier</button>
     </div>
   );
@@ -227,7 +227,7 @@ function BarrierAdder({ onAdd }: { onAdd: (pair: [string, string]) => void }) {
 function FlagsTab() {
   const { snap, send } = useRelayCtx();
   const flags = snap.admin?.flags ?? [];
-  if (flags.length === 0) return <p className="muted">No flagged messages.</p>;
+  if (flags.length === 0) return <p className="muted pad">No flagged messages. When someone reports one, it waits here for you.</p>;
   return (
     <div className="grid-gap">
       {flags.map((f) => (
@@ -294,7 +294,7 @@ function SignUpPolicyCard() {
             <label key={c.id} className={`chip toggle ${defaultChannels.includes(c.id) ? 'on' : ''}`}>
               <input
                 type="checkbox"
-                hidden
+                className="sr-only"
                 checked={defaultChannels.includes(c.id)}
                 onChange={(e) => edit(setDefaultChannels)(e.target.checked ? [...defaultChannels, c.id] : defaultChannels.filter((x) => x !== c.id))}
               />
@@ -362,6 +362,7 @@ function AuditTab() {
   const entries = (snap.admin?.audit ?? []).slice().reverse();
   if (entries.length === 0) return <p className="muted">No admin activity yet.</p>;
   return (
+    <div className="audit-wrap" tabIndex={0} role="group" aria-label="Audit log">
     <table className="audit">
       <thead><tr><th>When</th><th>Who</th><th>Action</th><th>Detail</th></tr></thead>
       <tbody>
@@ -375,6 +376,7 @@ function AuditTab() {
         ))}
       </tbody>
     </table>
+    </div>
   );
 }
 
@@ -383,12 +385,12 @@ export function TermsGate() {
   if (!snap.settings.terms || snap.termsAccepted >= snap.settings.termsVersion) return null;
   return (
     <div className="scrim">
-      <div className="modal" role="dialog" aria-label="Terms of service">
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Terms of service" onKeyDown={trapTab}>
         <header><h2>Workspace terms</h2></header>
         <div className="modal-body">
           <p className="muted">Your admins ask everyone to accept these terms before using {snap.workspace.name}.</p>
           <div className="quote-box terms">{snap.settings.terms}</div>
-          <button className="send-btn" onClick={() => send({ t: 'acceptTerms' })}>I accept</button>
+          <button className="send-btn" autoFocus onClick={() => send({ t: 'acceptTerms' })}>I accept</button>
         </div>
       </div>
     </div>

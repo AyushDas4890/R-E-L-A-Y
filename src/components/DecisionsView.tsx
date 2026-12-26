@@ -24,13 +24,15 @@ import {
   DECISION_FILTERS, DECISION_LIMITS, decisionOverdue, entryText, matchesDecision, mayChange, passesDecision,
   type Decision, type DecisionEvent, type DecisionFilter,
 } from '../decisions.ts';
+import { localDay } from '../dbquery.ts';
 import { itemFromMessage } from '../pipelineView.ts';
 import { isAdmin } from '../premium.ts';
 import type { Channel, Message, Snapshot } from '../types.ts';
+import { dayName } from '../when.ts';
 import { Icon } from './Icon.tsx';
 import { FormDialog } from './ui/FormDialog.tsx';
+import { PageFrame } from './ui/PageHeader.tsx';
 
-const today = () => new Date().toISOString().slice(0, 10);
 type DateValue = ComponentProps<typeof DateInput>['value'];
 
 // People who can see a channel: its members, or everyone for a public one (the server checks again).
@@ -47,37 +49,41 @@ export function DecisionsView({ openDecision, onOpened }: { openDecision?: strin
   const [recording, setRecording] = useState(false);
   const [focus, setFocus] = useState<string | null>(openDecision ?? null);
   useEffect(() => { if (openDecision) { setFocus(openDecision); setFilter('all'); onOpened?.(); } }, [openDecision, onOpened]);
-  const counts = new Map(DECISION_FILTERS.map((f) => [f.value, all.filter((d) => passesDecision(f.value, d, snap.me, today())).length]));
-  const shown = all.filter((d) => passesDecision(filter, d, snap.me, today()) && matchesDecision(d, query))
+  const counts = new Map(DECISION_FILTERS.map((f) => [f.value, all.filter((d) => passesDecision(f.value, d, snap.me, localDay())).length]));
+  const shown = all.filter((d) => passesDecision(filter, d, snap.me, localDay()) && matchesDecision(d, query))
     .sort((a, b) => Number(b.id === focus) - Number(a.id === focus) || (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || (a.due ?? '9999') .localeCompare(b.due ?? '9999') || b.createdAt - a.createdAt);
 
   return (
-    <VStack gap={4} padding={6}>
-      <HStack gap={2} hAlign="between" vAlign="center" wrap="wrap">
-        <VStack gap={1}>
-          <Heading level={1}>Decisions</Heading>
-          <Text type="supporting" as="p">What your conversations agreed on, who makes it happen and by when. Record one from any message.</Text>
-        </VStack>
-        <Button variant="primary" label="Record a decision" icon={<Icon n="plus" />} onClick={() => setRecording(true)} />
-      </HStack>
-      <HStack gap={2} wrap="wrap" vAlign="center">
-        <ScrollableArea axis="inline" label="Filters" className="pipeline-filters">
-          <ToggleButtonGroup label="Show decisions" size="sm" value={filter} onChange={(v) => setFilter(typeof v === 'string' ? (v as DecisionFilter) : 'open')}>
-            {DECISION_FILTERS.map((f) => <ToggleButton key={f.value} value={f.value} label={`${f.label} ${counts.get(f.value) ?? 0}`} />)}
-          </ToggleButtonGroup>
-        </ScrollableArea>
-        <TextInput label="Find a decision" isLabelHidden size="sm" placeholder="Find a decision" hasClear value={query} onChange={setQuery} />
-      </HStack>
-      {shown.length === 0 ? (
-        <EmptyState headingLevel={2} title={all.length ? 'Nothing here' : 'No decisions yet'}
-          description={all.length ? 'Try another filter.' : 'When a conversation settles something, use “Record decision” on the message. It gets an owner and a due date, and you can see whether it happened.'} />
+    <PageFrame
+      title="Decisions"
+      description="What your conversations agreed on, who makes it happen and by when."
+      actions={<Button variant="primary" label="Record a decision" icon={<Icon n="plus" size={15} />} onClick={() => setRecording(true)} />}
+      // With nothing recorded there is nothing to filter.
+      toolbar={all.length > 0 ? (
+        <HStack gap={2} wrap="wrap" vAlign="center" hAlign="between">
+          <ScrollableArea axis="inline" label="Filters" className="pipeline-filters">
+            <ToggleButtonGroup label="Show decisions" size="sm" value={filter} onChange={(v) => setFilter(typeof v === 'string' ? (v as DecisionFilter) : 'open')}>
+              {DECISION_FILTERS.map((f) => <ToggleButton key={f.value} value={f.value} label={`${f.label} ${counts.get(f.value) ?? 0}`} />)}
+            </ToggleButtonGroup>
+          </ScrollableArea>
+          <TextInput type="search" label="Find a decision" isLabelHidden size="sm" width="min(260px, 100%)" placeholder="Find a decision" hasClear value={query} onChange={setQuery} />
+        </HStack>
+      ) : undefined}
+    >
+      {all.length === 0 ? (
+        <EmptyState headingLevel={2} icon={<Icon n="gavel" size={24} />} title="No decisions yet"
+          description="When a conversation settles something, use “Record decision” on the message. It gets an owner and a due date, and you can see whether it happened."
+          actions={<Button label="Record a decision" onClick={() => setRecording(true)} />} />
+      ) : shown.length === 0 ? (
+        <EmptyState headingLevel={2} title={query ? `No decision matches “${query}”` : 'No decisions here'} description="Try another filter or search."
+          actions={<Button label="Show all decisions" onClick={() => { setFilter('all'); setQuery(''); }} />} />
       ) : (
         <VStack gap={3}>
           {shown.map((d) => <DecisionCard key={d.id} d={d} focused={d.id === focus} />)}
         </VStack>
       )}
       {recording && <RecordDecision onClose={() => setRecording(false)} />}
-    </VStack>
+    </PageFrame>
   );
 }
 
@@ -88,6 +94,7 @@ function DecisionCard({ d, focused }: { d: Decision; focused: boolean }) {
   const editable = mayChange(d, snap.me, isAdmin(snap.users[snap.me]));
   const item = d.itemId ? snap.pipelines.items.find((i) => i.id === d.itemId) : undefined;
   const nameOf = (id: string) => snap.users[id]?.name ?? 'Someone';
+  const [editing, setEditing] = useState(false);
   const [dropping, setDropping] = useState(false);
   const [why, setWhy] = useState('');
   const openSource = () => {
@@ -100,30 +107,39 @@ function DecisionCard({ d, focused }: { d: Decision; focused: boolean }) {
   return (
     <Card padding={4} className={focused ? 'decision-focus' : undefined}>
       <VStack gap={3}>
-        <HStack gap={2} hAlign="between" vAlign="start" wrap="wrap">
-          <VStack gap={1}>
-            <Heading level={2}>{d.title}</Heading>
-            <Text type="supporting" size="sm">In {ch ? (ch.kind === 'dm' ? channelLabel(ch, snap.users, snap.me) : `#${ch.name}`) : 'a conversation'} · recorded by {nameOf(d.createdBy)} on {new Date(d.createdAt).toLocaleDateString()}</Text>
-          </VStack>
-          <HStack gap={1} wrap="wrap">
-            <Token size="sm" color={d.status === 'done' ? 'green' : d.status === 'dropped' ? 'gray' : 'blue'} label={d.status === 'done' ? 'Done' : d.status === 'dropped' ? 'Dropped' : 'Open'} />
-            {decisionOverdue(d, today()) && <Token size="sm" color="orange" label="Overdue" />}
-            {!d.owner && d.status === 'open' && <Token size="sm" color="yellow" label="No owner" />}
+        <VStack gap={1}>
+          <HStack gap={2} hAlign="between" vAlign="start">
+            <Heading level={2} className="page-section page-names">{d.title}</Heading>
+            <HStack gap={1}>
+              {decisionOverdue(d, localDay()) && <Token size="sm" color="red" label="Overdue" />}
+              {!d.owner && d.status === 'open' && <Token size="sm" color="yellow" label="No owner" />}
+              <Token size="sm" color={d.status === 'done' ? 'green' : d.status === 'dropped' ? 'gray' : 'blue'} label={d.status === 'done' ? 'Done' : d.status === 'dropped' ? 'Dropped' : 'Open'} />
+            </HStack>
           </HStack>
-        </HStack>
+          <Text type="supporting">In {ch ? (ch.kind === 'dm' ? channelLabel(ch, snap.users, snap.me) : `#${ch.name}`) : 'a conversation'} · recorded by {nameOf(d.createdBy)} on {new Date(d.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}</Text>
+        </VStack>
         {d.detail && d.detail !== d.title && <Text as="p">{d.detail.replace(/<@([\w-]+)>/g, (_, id: string) => `@${nameOf(id)}`)}</Text>}
-        <HStack gap={3} wrap="wrap" vAlign="end">
-          <Selector label="Owner" hasClear placeholder="Nobody yet" options={peopleIn(snap, ch).map((u) => ({ value: u.id, label: u.name }))} value={d.owner ?? null} isDisabled={!editable || d.status !== 'open'}
-            onChange={(v: string | null) => op({ op: 'update', owner: v ?? null })} />
-          <DateInput label="Due" value={d.due as DateValue} isDisabled={!editable || d.status !== 'open'} onChange={(v) => op({ op: 'update', due: v ?? null })} />
-          <Selector label="Tracked in Pipelines" hasClear placeholder={items.length ? 'Not tracked' : 'No items you can see'} isDisabled={!editable || !items.length}
-            options={items.map((i) => ({ value: i.id, label: `${i.title} (${pipelineName(i.pipelineId)})` }))} value={item ? item.id : null}
-            onChange={(v: string | null) => op({ op: 'link', itemId: v ?? null })} />
-        </HStack>
-        {d.itemId && !item && <Text type="supporting" size="sm">Tracked by a pipeline item you can’t see.</Text>}
+        {editing && editable && d.status === 'open' ? (
+          <HStack gap={3} wrap="wrap" vAlign="end">
+            <Selector label="Owner" hasClear placeholder="Nobody yet" options={peopleIn(snap, ch).map((u) => ({ value: u.id, label: u.name }))} value={d.owner ?? null}
+              onChange={(v: string | null) => op({ op: 'update', owner: v ?? null })} />
+            <DateInput label="Due" value={d.due as DateValue} onChange={(v) => op({ op: 'update', due: v ?? null })} />
+            <Selector label="Tracked in Pipelines" hasClear placeholder={items.length ? 'Not tracked' : 'No items you can see'} isDisabled={!items.length}
+              options={items.map((i) => ({ value: i.id, label: `${i.title} (${pipelineName(i.pipelineId)})` }))} value={item ? item.id : null}
+              onChange={(v: string | null) => op({ op: 'link', itemId: v ?? null })} />
+            <Button size="sm" variant="ghost" label="Close" onClick={() => setEditing(false)} />
+          </HStack>
+        ) : (
+          <HStack gap={4} wrap="wrap" vAlign="center">
+            <Text><Text color="secondary">Owner</Text> {d.owner ? nameOf(d.owner) : 'Nobody yet'}</Text>
+            <Text><Text color="secondary">Due</Text> {d.due ? dayName(d.due, localDay()) : 'No date'}</Text>
+            {d.itemId && <Text><Text color="secondary">Tracked by</Text> {item ? item.title : 'a pipeline item you can’t see'}</Text>}
+          </HStack>
+        )}
         <HStack gap={2} wrap="wrap">
-          {editable && d.status === 'open' && <Button variant="primary" size="sm" label="Mark done" onClick={() => op({ op: 'status', status: 'done' })} />}
-          {editable && d.status === 'open' && <Button size="sm" label="Drop" onClick={() => setDropping(true)} />}
+          {editable && d.status === 'open' && <Button size="sm" label="Mark done" icon={<Icon n="check" size={14} />} onClick={() => op({ op: 'status', status: 'done' })} />}
+          {editable && d.status === 'open' && !editing && <Button size="sm" variant="ghost" label="Edit" aria-label={`Edit ${d.title}`} onClick={() => setEditing(true)} />}
+          {editable && d.status === 'open' && <Button size="sm" variant="ghost" label="Drop" onClick={() => setDropping(true)} />}
           {editable && d.status !== 'open' && <Button size="sm" label="Reopen" onClick={() => op({ op: 'status', status: 'open' })} />}
           {ch && <Button size="sm" variant="ghost" label="Open the conversation" onClick={openSource} />}
           {item && <Button size="sm" variant="ghost" label="Open the item" onClick={() => openPipelineItem(item.id)} />}
@@ -135,7 +151,7 @@ function DecisionCard({ d, focused }: { d: Decision; focused: boolean }) {
             <Button size="sm" variant="ghost" label="Cancel" onClick={() => setDropping(false)} />
           </HStack>
         )}
-        <Collapsible trigger={<Text type="supporting" size="sm">History ({d.history.length})</Text>}>
+        <Collapsible defaultIsOpen={false} trigger={<Text type="supporting" size="sm">History ({d.history.length})</Text>}>
           <List density="compact">
             {[...d.history].reverse().map((e, i) => <ListItem key={i} label={entryText(e, nameOf)} description={new Date(e.at).toLocaleString()} />)}
           </List>

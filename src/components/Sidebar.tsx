@@ -1,8 +1,8 @@
 // The parts of the Figma sidebar: the brand row with the collapse toggle, the workspace switcher, search, the
 // Company rows, the space icons of the collapsed rail, and the user card. App owns the state and passes it in.
-import type { ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import type { Snapshot, Teamspace, User, WorkspaceSummary } from '../types.ts';
-import { roleLine, searchHint, type CompanyRow, type CompanyRowInfo } from '../sidebar.ts';
+import { foldRows, roleLine, searchHint, type CompanyRow, type CompanyRowInfo } from '../sidebar.ts';
 import { Avatar } from './Avatar.tsx';
 import { Icon, type IconName } from './Icon.tsx';
 import { LogoMark } from './LogoIntro.tsx';
@@ -50,7 +50,7 @@ export function WorkspaceSwitcher(p: {
         {!p.rail && (
           <span className="sb-ws-text">
             <strong>{ws.name}<Icon n="chevronDown" size={11} /></strong>
-            <small>Company Space</small>
+            <small>Company space</small>
           </span>
         )}
       </button>
@@ -64,7 +64,7 @@ export function WorkspaceSwitcher(p: {
           {list.map((w) => (
             <button key={w.id} role="menuitemradio" aria-checked={w.id === ws.id} className="sb-ws-item" onClick={() => p.onSwitch(w.id)}>
               <WorkspaceTile ws={w} size={30} />
-              <span className="sb-ws-text"><strong>{w.name}</strong><small>Company Space</small></span>
+              <span className="sb-ws-text"><strong>{w.name}</strong><small>Company space</small></span>
               {w.id === ws.id && <Icon n="check" size={14} />}
             </button>
           ))}
@@ -88,11 +88,13 @@ export function SidebarSearch({ rail, onOpen }: { rail: boolean; onOpen: () => v
   );
 }
 
-export function CompanyNav({ rows, active, rail, onPick }: { rows: CompanyRowInfo[]; active: CompanyRow | null; rail: boolean; onPick: (id: CompanyRow) => void }) {
+// `more` is whether the rarer rows are unfolded; the rail has no labels to fold under, so it always shows them all.
+export function CompanyNav({ rows, active, rail, more, onMore, onPick }: { rows: CompanyRowInfo[]; active: CompanyRow | null; rail: boolean; more: boolean; onMore: () => void; onPick: (id: CompanyRow) => void }) {
+  const { shown, hidden } = foldRows(rows, rail || more, active);
   return (
     <nav className="sb-company" aria-label="Company">
       {!rail && <p className="side-section sb-head"><span className="side-section-label">Company</span></p>}
-      {rows.map((r) => (
+      {shown.map((r) => (
         <button
           key={r.id}
           type="button"
@@ -107,8 +109,57 @@ export function CompanyNav({ rows, active, rail, onPick }: { rows: CompanyRowInf
           {r.badge > 0 && (rail ? <span className="sb-dot" aria-hidden /> : <span className={`count ${r.live ? 'live' : ''}`}>{r.badge}</span>)}
         </button>
       ))}
+      {!rail && (more || hidden > 0) && (
+        <button type="button" className={`side-item sb-row sb-more ${more ? 'fewer' : ''}`} aria-expanded={more} onClick={onMore}>
+          <span className="hash" aria-hidden><Icon n="chevronDown" size={13} /></span><span className="label">{more ? 'Less' : 'More'}</span>
+        </button>
+      )}
     </nav>
   );
+}
+
+// The sidebar's list. It keeps its place when the sidebar collapses to the rail and back, brings the open row into
+// view when something else (Alt+arrows, search) opened it, and says so when there are unread channels further down.
+export function SideScroll({ rail, openRow, children }: { rail: boolean; openRow: string; children: ReactNode }) {
+  const list = useRef<HTMLDivElement>(null);
+  const kept = useRef<Record<string, number>>({});
+  const [below, setBelow] = useState(false);
+  const unreadBelow = () => {
+    const el = list.current;
+    if (!el) return null;
+    const end = el.getBoundingClientRect().bottom;
+    const rows = [...el.querySelectorAll<HTMLElement>('.side-item.unread')];
+    // Only while none is on screen above it: the pill is for unreads you can't see.
+    return rows.every((r) => r.getBoundingClientRect().top >= end - 12) ? rows[0] ?? null : null;
+  };
+  const look = () => setBelow(!!unreadBelow());
+  useLayoutEffect(() => { if (list.current) list.current.scrollTop = kept.current[String(rail)] ?? 0; }, [rail]);
+  // Not at the start: the list opens at its top.
+  const was = useRef(openRow);
+  useEffect(() => {
+    if (was.current === openRow) return;
+    was.current = openRow;
+    list.current?.querySelector('.side-item.active')?.scrollIntoView({ block: 'nearest' });
+  }, [openRow]);
+  useEffect(look);
+  return (
+    <div className="sb-list">
+      <div ref={list} className="side-scroll" onScroll={(e) => { kept.current[String(rail)] = e.currentTarget.scrollTop; look(); }}>{children}</div>
+      {below && <button type="button" className="sb-unread-below" onClick={() => unreadBelow()?.scrollIntoView({ block: 'center' })}><Icon n="chevronDown" size={12} /> Unread below</button>}
+    </div>
+  );
+}
+
+// The sidebar's edge: drag it, or focus it and press the arrow keys. Double-click or Enter puts the width back.
+export function SideResize({ width, min, max, dragging, onStart, onWidth, onReset }: { width: number; min: number; max: number; dragging: boolean; onStart: (e: ReactPointerEvent) => void; onWidth: (w: number) => void; onReset: () => void }) {
+  const onKey = (e: ReactKeyboardEvent) => {
+    if (e.key === 'ArrowLeft') onWidth(width - 16);
+    else if (e.key === 'ArrowRight') onWidth(width + 16);
+    else if (e.key === 'Enter') onReset();
+    else return;
+    e.preventDefault();
+  };
+  return <div className={`side-resize apple-only ${dragging ? 'drag' : ''}`} role="separator" tabIndex={0} aria-orientation="vertical" aria-label="Resize sidebar" aria-valuenow={width} aria-valuemin={min} aria-valuemax={max} onPointerDown={onStart} onDoubleClick={onReset} onKeyDown={onKey} />;
 }
 
 /** The collapsed rail's Spaces: a +, one colored icon per space, and Space structure. Picking a space opens the full sidebar. */

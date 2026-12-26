@@ -165,7 +165,7 @@ export const tabsOf = (port: () => number) => class Tab {
   }
 };
 
-export interface FakeSupabase { env: Record<string, string>; url: string; rows: Map<string, unknown>; files: Map<string, { type: string; body: Buffer }>; bucketPublic: boolean; stop: () => Promise<void> }
+export interface FakeSupabase { env: Record<string, string>; url: string; rows: Map<string, unknown>; files: Map<string, { type: string; body: Buffer }>; bucketPublic: boolean; down: boolean; stop: () => Promise<void> }
 
 // Only the calls the server makes: rows of relay_state (the auth document is one of them), and one storage bucket.
 export async function fakeSupabase(): Promise<FakeSupabase> {
@@ -189,6 +189,7 @@ export async function fakeSupabase(): Promise<FakeSupabase> {
     };
     const own = req.headers.authorization === 'Bearer service-key';
     if (url.pathname === '/rest/v1/relay_state') {
+      if (out.down) return json(503, { message: 'down' });
       const id = url.searchParams.get('id')?.replace(/^eq\./, '');
       if (req.method === 'GET') return json(200, id && rows.has(id) ? [{ data: rows.get(id) }] : []);
       if (req.method === 'DELETE') rows.delete(id ?? '');
@@ -223,6 +224,7 @@ export async function fakeSupabase(): Promise<FakeSupabase> {
     rows,
     files,
     bucketPublic: false,
+    down: false,
     stop: () => new Promise((r) => { srv.closeAllConnections(); srv.close(() => r()); }),
   };
   return out;

@@ -1,6 +1,8 @@
 // What the browser may load and talk to on the app's own pages. The hosted UI gets the same policy from
 // vercel.json; headers.test.ts checks that the two agree and that the inline script's hash is current.
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 
 // The one inline script in index.html paints the stored theme before anything else loads.
 export function inlineScriptHashes(html: string): string[] {
@@ -37,3 +39,12 @@ export const supabaseSources = (url: string | undefined): string[] => {
     return [];
   }
 };
+
+// Which file of the built UI answers a request, and how long browsers may keep it (as in vercel.json). Names under
+// /assets change with their content, so one that isn't there belongs to another build: null, not the page.
+export function builtFile(dist: string, pathname: string): { file: string; cache: string } | null {
+  const requested = path.normalize(path.join(dist, pathname));
+  const found = requested.startsWith(dist + path.sep) && fs.existsSync(requested) && fs.statSync(requested).isFile();
+  if (pathname.startsWith('/assets/')) return found ? { file: requested, cache: 'public, max-age=31536000, immutable' } : null;
+  return { file: found ? requested : path.join(dist, 'index.html'), cache: 'no-cache' };
+}

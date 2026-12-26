@@ -5,6 +5,7 @@ import type { Teamspace } from '../../types.ts';
 import { isAdmin } from '../../premium.ts';
 import { Modal } from '../db/DbSettings.tsx';
 import { confirmDialog } from '../../dialogs.ts';
+import { SpaceIcon } from './PageTree.tsx';
 import { RoleLimit } from '../RolesTab.tsx';
 
 const KINDS: [Teamspace['kind'], string, string][] = [
@@ -28,14 +29,14 @@ export function TeamspaceModal({ onClose }: { onClose: () => void }) {
   const people = Object.values(snap.users).filter((u) => !u.bot && !u.inactive && u.role !== 'guest');
 
   return (
-    <Modal title="Teamspaces" onClose={onClose}>
+    <Modal title="Spaces" onClose={onClose}>
       <div className="db-modal-body">
         {!space ? (
           <>
             <ul className="share-list">
               {snap.teamspaces.map((s) => (
                 <li key={s.id}>
-                  <button className="ts-name" onClick={() => setSel(s.id)}><span aria-hidden>{s.icon}</span> <b>{s.name}</b><small>{s.kind === 'default' ? 'Everyone' : `${s.kind} · ${Object.keys(s.members).length} member${Object.keys(s.members).length === 1 ? '' : 's'}`}</small></button>
+                  <button className="ts-name" onClick={() => setSel(s.id)}><SpaceIcon space={s} /> <b>{s.name}</b><small>{s.kind === 'default' ? 'Everyone' : `${KINDS.find(([k]) => k === s.kind)?.[1] ?? s.kind} · ${Object.keys(s.members).length} member${Object.keys(s.members).length === 1 ? '' : 's'}`}</small></button>
                   <span>
                     {s.kind === 'open' && !s.members[snap.me] && !guest && <button className="ghost-btn" onClick={() => send({ t: 'teamspace', op: 'join', id: s.id })}>Join</button>}
                     {s.members[snap.me] && s.kind !== 'default' && <button className="ghost-btn" onClick={() => send({ t: 'teamspace', op: 'leave', id: s.id })}>Leave</button>}
@@ -46,22 +47,22 @@ export function TeamspaceModal({ onClose }: { onClose: () => void }) {
             </ul>
             {!guest && (
               <form className="ts-create" onSubmit={(e) => { e.preventDefault(); if (name.trim()) { send({ t: 'teamspace', op: 'create', name, icon, kind }); setName(''); } }}>
-                <h3>New teamspace</h3>
+                <h3>New space</h3>
                 <div className="db-rule">
                   <input aria-label="Icon" className="ts-icon" value={icon} maxLength={4} onChange={(e) => setIcon(e.target.value)} />
-                  <input aria-label="Name" placeholder="Teamspace name" value={name} onChange={(e) => setName(e.target.value)} />
+                  <input aria-label="Name" placeholder="Space name" value={name} onChange={(e) => setName(e.target.value)} />
                 </div>
                 <label className="db-field">Who can find it<select value={kind} onChange={(e) => setKind(e.target.value as Teamspace['kind'])}>{KINDS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
                 <p className="muted db-note">{KINDS.find(([id]) => id === kind)?.[2]}</p>
-                <button className="primary" disabled={!name.trim()}>Create teamspace</button>
+                <button className="primary" disabled={!name.trim()}>Create space</button>
               </form>
             )}
           </>
         ) : (
           <>
-            <button className="ghost-btn" onClick={() => setSel(null)}>← All teamspaces</button>
-            <h3>{space.icon} {space.name}</h3>
-            {space.kind === 'default' ? <p className="muted">Everyone in the workspace (except guests) is in the default teamspace.</p> : (
+            <button className="ghost-btn" onClick={() => setSel(null)}>← All spaces</button>
+            <h3 className="ts-title"><SpaceIcon space={space} /> {space.name}</h3>
+            {space.kind === 'default' ? <p className="muted">Everyone in the workspace (except guests) is in this space.</p> : (
               <>
                 {manage(space) && (
                   <div className="ts-edit">
@@ -91,7 +92,7 @@ export function TeamspaceModal({ onClose }: { onClose: () => void }) {
                       <option value="">Add a member…</option>
                       {people.filter((u) => !space.members[u.id]).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
                     </select>
-                    <button className="danger" onClick={async () => { if (await confirmDialog({ title: `Delete the teamspace “${space.name}”?`, message: 'It must have no pages.', confirmLabel: 'Delete', danger: true })) { send({ t: 'teamspace', op: 'delete', id: space.id }); setSel(null); } }}>Delete teamspace</button>
+                    <button className="danger" onClick={async () => { if (await confirmDialog({ title: `Delete the space “${space.name}”?`, message: 'It must have no pages.', confirmLabel: 'Delete', danger: true })) { send({ t: 'teamspace', op: 'delete', id: space.id }); setSel(null); } }}>Delete space</button>
                   </div>
                 )}
               </>

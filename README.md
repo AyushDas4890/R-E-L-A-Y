@@ -4,7 +4,7 @@
 
 <p>
   <a href="https://slack-reverse.vercel.app"><img alt="Live demo" src="https://img.shields.io/badge/live%20demo-slack--reverse.vercel.app-9df5c5?style=for-the-badge&labelColor=1a0b07"></a>
-  <img alt="React 18" src="https://img.shields.io/badge/React-18-f0b07a?style=for-the-badge&logo=react&logoColor=f0b07a&labelColor=1a0b07">
+  <img alt="React 19" src="https://img.shields.io/badge/React-19-f0b07a?style=for-the-badge&logo=react&logoColor=f0b07a&labelColor=1a0b07">
   <img alt="Node 24" src="https://img.shields.io/badge/Node-24-f0b07a?style=for-the-badge&logo=nodedotjs&logoColor=f0b07a&labelColor=1a0b07">
   <img alt="WebRTC" src="https://img.shields.io/badge/WebRTC-huddles-f0b07a?style=for-the-badge&logo=webrtc&logoColor=f0b07a&labelColor=1a0b07">
   <img alt="Supabase" src="https://img.shields.io/badge/Supabase-auth%20%2B%20state-f0b07a?style=for-the-badge&logo=supabase&logoColor=f0b07a&labelColor=1a0b07">
@@ -146,7 +146,7 @@ A 3D stage where the scene and the card tilt toward your cursor. Sign in with em
 
 ## 🎨 Make it yours
 
-**Preferences → Appearance** picks a colour theme (Apple, Apple dark, or System, which follows your device's light or dark setting), an accent colour, the density, and a workspace background: Plain, or an image you upload (kept in your browser, up to 3 MB).
+**Preferences → Appearance** picks a colour theme (Notebook, the default; Apple; Apple dark; or System, which follows your device's light or dark setting), an accent colour, the density, and a workspace background: Plain, or an image you upload (kept in your browser, up to 3 MB).
 
 ---
 
@@ -219,7 +219,7 @@ In the console, `await relayHuddle.stats()` shows the bytes and frames sent and 
 <summary><b>Security</b></summary>
 <br>
 
-- Sign-in is verified on every socket with Supabase, and only confirmed email addresses are accepted. The state table has row-level security on and is only reachable with the server's service key.
+- Every socket's sign-in is verified by the server (Better Auth), and only confirmed email addresses are accepted. The state table has row-level security on and is only reachable with the server's service key.
 - Every event is checked against channel visibility, posting policy, roles and information barriers on the server.
 - Attachments are accepted only as inline uploads; link previews refuse private, loopback and link-local addresses, including on redirects and DNS answers.
 - Uploads live in a private storage bucket. People get links that work for 6 to 12 hours, and fresh ones whenever they open Relay. The file links inside a data export or a Markdown export end in the same way, so download files you want to keep. A storage address that someone pasted into message text or saved on Home is never renewed.
@@ -247,7 +247,7 @@ npm run lint                 # tsc --noEmit
 npm test                     # node --test
 ```
 
-Without Supabase settings, state persists to `data/db.json` and sign-in uses local accounts in `data/dev-auth.json` (create an account, sign in, or try it with just a name). Password reset and the Google, GitHub and Microsoft buttons need Supabase. The first person to join a workspace becomes its owner.
+Without Supabase settings, state persists to `data/db.json` and accounts and sessions to `data/auth.json`. Without an email provider the confirmation and password reset links are printed in the server log. The Google, GitHub and Microsoft buttons appear once their client id and secret are set. The first person to join a workspace becomes its owner.
 </details>
 
 ## 🚀 Deploy
@@ -258,6 +258,7 @@ Relay needs a long-running server for WebSockets, so the server runs on a WebSoc
 
 1. **Server:** on Render, create a Blueprint from this repo (`render.yaml`). It builds, starts `npm start`, health-checks `/healthz` and runs with `NODE_ENV=production`. Any Node host works: build with `npm run build`, run `npm start`, and set `PORT` (and `DATA_DIR` if you store state on disk).
 2. **UI:** in Vercel, import the repo (framework Vite, `vercel.json` is included) and set `VITE_WS_URL=wss://<your-server-host>/ws`. Redeploy after changing it, since it is baked in at build time.
+   On Cloudflare Pages instead: build with `npm run build` and deploy `dist` from this folder, so `functions/` goes with it. It passes sign-in, published pages, forms and calendar links to the server (`RELAY_SERVER_URL`, default the Render address). `dist/_headers` is made from `vercel.json`. Then set `RELAY_APP_URL` on the server to the new address, or sign-in is refused with "Invalid origin".
 3. **Persistence:** follow [docs/supabase-setup.md](docs/supabase-setup.md) for the Supabase project, state table and storage bucket. Supabase holds data and files only.
 4. **Sign-in:** set `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL`, an email provider, and the client ids and secrets of the providers you want. Register `https://<app>/api/auth/callback/{google,github,microsoft}` with each provider. With the UI on Vercel, `/api/auth/*` must reach the server through a rewrite (see [docs/specs/2026-12-better-auth.md](docs/specs/2026-12-better-auth.md), section 2).
 

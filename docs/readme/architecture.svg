@@ -22,7 +22,7 @@
   <g>
     <rect class="box" x="40" y="60" width="250" height="110" rx="14"/>
     <text class="h" x="62" y="94">🖥️ Browser · Alex</text>
-    <text class="t" x="62" y="120">React 18 + Vite UI, GSAP motion</text>
+    <text class="t" x="62" y="120">React 19 + Vite UI, GSAP motion</text>
     <text class="k" x="62" y="146">slack-reverse.vercel.app</text>
   </g>
   <g>

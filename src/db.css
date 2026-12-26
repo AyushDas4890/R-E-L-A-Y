@@ -2,7 +2,7 @@
 /* The older chat `.popover` (emoji picker) sets `bottom: 100%`, a margin and a flex row. A menu placed by
    Popover.tsx sets its own top (or bottom) inline, so those must not apply: with both top and bottom set,
    the menu collapsed into a thin bar. */
-.popover[data-popover] { display: block; bottom: auto; margin: 0; }
+.popover[data-popover] { display: block; bottom: auto; margin: 0; max-width: calc(100vw - 16px); box-sizing: border-box; }
 .popover { position: fixed; z-index: 120; overflow-y: auto; padding: 8px; border-radius: 10px; background: var(--menu-bg, var(--panel)); color: var(--text); box-shadow: var(--lift, 0 8px 30px rgba(0, 0, 0, .28)), 0 0 0 1px var(--line); font-size: 14px; }
 .popover .muted, .db .muted { color: var(--muted); }
 .db-field { display: grid; gap: 4px; margin: 0 0 10px; font-size: 12px; color: var(--muted); }
@@ -12,10 +12,11 @@
 .db-options { max-height: 260px; overflow-y: auto; }
 .db-opt { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px; text-align: left; padding: 5px 8px; border-radius: 5px; font-size: 14px; }
 .db-opt.with-icon { justify-content: flex-start; }
+.db-opt-name { display: inline-flex; align-items: center; gap: 8px; }
 .db-opt:hover, .db-opt.on { background: var(--hover, rgba(127, 127, 127, .14)); }
 .db-opt.danger, .db-add.danger, .db-modal button.danger, .popover button.danger { color: var(--danger, #e03e3e); }
 .db-opt.clear { color: var(--muted); }
-.db-group-label { margin: 8px 8px 2px; font-size: 11px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--muted); }
+.db-group-label { margin: 8px 8px 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .db-empty { padding: 14px 8px; font-size: 14px; }
 .db-note { font-size: 12px; margin: 6px 4px; color: var(--muted); }
 .db-error { color: var(--danger, #e03e3e); font-size: 12px; }
@@ -35,11 +36,13 @@
 /* Chips and cells */
 .db-chip { display: inline-block; max-width: 100%; padding: 1px 7px; border-radius: 4px; font-size: 13px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 .db-chip-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
-.db-glyph { display: inline-block; width: 1.3em; text-align: center; color: var(--muted); font-size: 12px; }
+.db-glyph { display: inline-block; flex: none; width: 16px; height: 16px; line-height: 16px; vertical-align: -3px; text-align: center; color: var(--muted); font-size: 12px; }
+span.db-glyph { vertical-align: 0; }
 .db-select, .db-date, .db-people, .db-rel, .db-files, .db-text { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-height: 24px; width: 100%; }
 .db-text { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
 .db-text.num { text-align: left; font-variant-numeric: tabular-nums; }
 .editable { cursor: text; border-radius: 4px; }
+.db-link-chip, .db-person { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .db-select.editable, .db-date.editable, .db-people.editable, .db-rel.editable, .db-files.editable { cursor: pointer; }
 .db-input { width: 100%; box-sizing: border-box; font: inherit; color: var(--text); background: var(--field, var(--surface)); border: 1px solid var(--accent); border-radius: 4px; padding: 2px 6px; outline: none; }
 .db-person { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
@@ -50,22 +53,27 @@
 .db-check { width: 16px; height: 16px; margin: 4px 0; accent-color: var(--accent); }
 
 /* Container, tabs, toolbar */
-.db { margin: 8px 0 24px; font-size: 14px; }
-.db.inline { margin: 6px 0 18px; }
+/* A database page is as wide as the sheet; its title, tabs, toolbar and rows share the page's gutter (--pg-gutter in pages.css). */
+.db { margin: 8px var(--pg-gutter, 0) 24px; font-size: 14px; }
+.pg-body .db { margin: 6px 0 18px; }
 .db-inline-title { margin: 0 0 4px; font-size: 16px; }
 .db-inline-title button { font-weight: 600; }
 .db-tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
-.db-tab { padding: 6px 10px; font-size: 14px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; border-radius: 4px 4px 0 0; }
+.db-tab { display: inline-flex; align-items: center; gap: 6px; max-width: 240px; padding: 6px 8px; font-size: 14px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; border-radius: 4px 4px 0 0; }
 .db-tab:hover { background: var(--hover, rgba(127, 127, 127, .12)); }
 .db-tab.on { color: var(--text); border-bottom-color: var(--text); }
-.db-tab b { font-weight: 400; color: var(--muted); }
-.db-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px 0; }
-.db-tool { padding: 4px 8px; border-radius: 5px; font-size: 13px; color: var(--muted); }
+.db-tab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.db-tab.on .db-glyph { color: inherit; }
+.db-toolbar { display: flex; align-items: center; gap: 2px; padding: 4px 0; }
+/* The tools scroll sideways when they don't fit, so New never drops to a second line. */
+.db-tools { display: flex; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.db-tools::-webkit-scrollbar { display: none; }
+.db-tool { flex: none; white-space: nowrap; padding: 4px 8px; border-radius: 5px; font-size: 13px; color: var(--muted); }
+.db-tool:focus-visible { outline-offset: -2px; }
 .db-tool:hover, .db-tool.on { background: var(--hover, rgba(127, 127, 127, .14)); color: var(--text); }
 .db-tool.on { color: var(--accent); }
-.db-spacer { flex: 1; }
-.db-search-box { font: inherit; font-size: 13px; color: var(--text); background: var(--field, var(--surface)); border: 1px solid var(--line); border-radius: 5px; padding: 3px 8px; width: 160px; }
-.db-new { display: inline-flex; margin-left: 6px; }
+.db-search-box { font: inherit; font-size: 13px; color: var(--text); background: var(--field, var(--surface)); border: 1px solid var(--line); border-radius: 5px; padding: 3px 8px; width: 160px; flex: none; }
+.db-new { display: inline-flex; flex: none; margin-left: 6px; }
 .db-new button.primary { padding: 4px 12px; border-radius: 5px 0 0 5px; font-size: 13px; }
 .db-new button.caret { border-radius: 0 5px 5px 0; padding: 4px 6px; border-left: 1px solid rgba(255, 255, 255, .35); }
 .db-new button.primary:only-child { border-radius: 5px; }
@@ -73,6 +81,8 @@
 .db-draft button { padding: 3px 10px; border-radius: 5px; border: 1px solid var(--line); }
 .db-draft button.primary { border-color: transparent; }
 .db-body { overflow-x: auto; }
+/* The table scrolls its rows itself, so its header can stick to the top of the page. */
+.db-body.lay-table { overflow: visible; }
 
 /* Filter, sort, properties, layout panels */
 .db-rule { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
@@ -81,13 +91,17 @@
 .db-filter-item { display: flex; gap: 8px; align-items: flex-start; }
 .db-join { min-width: 48px; font-size: 13px; color: var(--muted); padding-top: 6px; }
 .db-sub { flex: 1; display: flex; gap: 4px; align-items: flex-start; }
-.db-prop-row { display: flex; align-items: center; justify-content: space-between; padding: 3px 4px; border-radius: 5px; }
+.db-prop-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 4px 3px 8px; border-radius: 5px; }
+.db-prop-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.db-prop-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .db-prop-row:hover { background: var(--hover, rgba(127, 127, 127, .12)); }
-.db-prop-tools { display: flex; gap: 0; }
+.db-prop-tools { display: flex; flex: none; gap: 0; }
+.db-prop-tools .icon-btn:disabled { opacity: .3; cursor: default; background: none; }
 .db-layouts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-bottom: 10px; }
 .db-layouts button { display: grid; justify-items: center; gap: 2px; padding: 8px 2px; font-size: 12px; border-radius: 6px; border: 1px solid var(--line); }
 .db-layouts button.on { border-color: var(--accent); background: rgba(35, 131, 226, .1); }
-.db-layouts b { font-size: 18px; font-weight: 400; }
+.db-layouts .db-glyph { width: 20px; height: 20px; }
+.db-layouts button.on .db-glyph { color: var(--accent); }
 .db-opts-edit .db-opt-edit { display: flex; gap: 4px; align-items: center; margin-bottom: 4px; }
 .db-opts-edit .db-opt-edit input { flex: 1; min-width: 0; }
 .db-opts-edit select { max-width: 86px; }
@@ -95,35 +109,53 @@
 .db-prop-editor { }
 
 /* Table */
-.db-table { min-width: 100%; width: max-content; max-width: none; }
-.db-head, .db-row, .db-foot { display: grid; align-items: stretch; }
-.db-head { border-bottom: 1px solid var(--line); border-top: 1px solid var(--line); }
-.db-th { display: flex; align-items: center; gap: 4px; padding: 6px 8px; text-align: left; color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.db-th:hover:not(:disabled) { background: var(--hover, rgba(127, 127, 127, .12)); }
-.db-row { border-bottom: 1px solid var(--line); position: relative; }
-.db-row.over { box-shadow: 0 2px 0 var(--accent); }
-.db-row:hover { background: var(--hover-soft, rgba(127, 127, 127, .06)); }
-.db-cell { padding: 4px 8px; min-width: 0; display: flex; align-items: flex-start; border-right: 1px solid transparent; }
-.db-cell.wrap { align-items: flex-start; }
-.db-cell:not(.wrap):not(.title) > * { max-height: 48px; overflow: hidden; }
-.db-cell.tools { opacity: 0; justify-content: center; padding: 2px; }
-.db-row:hover .db-cell.tools, .db-row:focus-within .db-cell.tools { opacity: 1; }
-.db-title-cell { display: flex; gap: 6px; align-items: center; width: 100%; font-weight: 500; }
-.db-title-cell .db-text { flex: 1; }
-.db-open { opacity: 0; padding: 1px 8px; border-radius: 5px; border: 1px solid var(--line); font-size: 12px; color: var(--muted); background: var(--surface); }
-.db-row:hover .db-open, .db-open:focus-visible { opacity: 1; }
-.db-group-head { display: flex; align-items: center; gap: 6px; padding: 8px 4px 4px; width: 100%; text-align: left; }
+.db-table { --db-title: 260px; min-width: 100%; }
+.db-head, .db-row, .db-foot { display: grid; align-items: stretch; min-width: var(--db-min); }
+.db-scroll { overflow-x: auto; padding-bottom: 1px; }
+.db-head-box { position: sticky; top: var(--pg-bar, 0px); z-index: 3; overflow: hidden; background: var(--surface); border-bottom: 1px solid var(--line); border-top: 1px solid var(--line); }
+/* The name column stays put while the rest scrolls sideways. */
+.db-head > :first-child, .db-row > :first-child, .db-foot > :first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+.db-th { display: flex; align-items: center; gap: 6px; min-width: 0; height: 34px; padding: 0 8px; text-align: left; color: var(--muted); font-size: 13px; }
+.db-th span:not(.db-glyph) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.db-th:hover:not(:disabled) { background: linear-gradient(var(--hover) 0 0), var(--surface); color: var(--text); }
+[data-scrolled] :is(.db-head, .db-row, .db-foot) > :first-child { box-shadow: 1px 0 0 var(--line); }
+/* A row's tint (.bg-*) or hover is drawn over the sheet, so the sticky name cell is never see-through. */
+:where(.db-row) { --tint: transparent; }
+.db-row { border-bottom: 1px solid var(--line); position: relative; background: var(--tint); content-visibility: auto; contain-intrinsic-size: auto 37px; }
+.db-row > .db-cell.title { background: linear-gradient(var(--tint) 0 0), var(--surface); }
+.db-row.over::after, .db-row.over-above::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent); z-index: 2; pointer-events: none; }
+.db-row.over-above::after { bottom: auto; top: 0; }
+.db-row:hover { background: linear-gradient(var(--hover-soft, rgba(127, 127, 127, .06)) 0 0), var(--tint); }
+.db-row:hover > .db-cell.title { background: linear-gradient(var(--hover-soft, rgba(127, 127, 127, .06)) 0 0), linear-gradient(var(--tint) 0 0), var(--surface); }
+.db-cell { padding: 0 8px; min-width: 0; min-height: 36px; display: flex; align-items: center; }
+.db-cell:focus-visible { outline-offset: -2px; }
+.db-cell .editable:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.db-cell.wrap { align-items: flex-start; padding-block: 6px; }
+.db-cell:not(.wrap) :is(.db-select, .db-date, .db-people, .db-rel, .db-files) { flex-wrap: nowrap; overflow: hidden; }
+.db-cell:not(.wrap) .db-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 24px; }
+.db-cell > span:not([class]), .db-cell > .muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.db-cell.tools { justify-content: center; padding: 2px; }
+.db-cell.tools .icon-btn { opacity: 0; }
+.db-row:hover .db-cell.tools .icon-btn, .db-row:focus-within .db-cell.tools .icon-btn { opacity: 1; }
+.db-title-cell { display: flex; gap: 6px; align-items: center; width: 100%; min-width: 0; font-weight: 500; }
+.db-title-cell .db-text { flex: 1; min-width: 0; }
+.db-open { flex: none; display: none; padding: 1px 8px; border-radius: 5px; border: 1px solid var(--line); font-size: 12px; color: var(--muted); background: var(--surface); }
+.db-open:hover { color: var(--text); }
+.db-row:hover .db-open, .db-row:focus-within .db-open { display: block; }
+.db-group-head { display: flex; align-items: center; gap: 8px; padding: 14px 8px 6px; position: sticky; left: 0; border-radius: 4px; text-align: left; }
+.db-chev { display: inline-grid; place-items: center; width: 16px; height: 16px; color: var(--muted); transition: transform .15s; }
+.db-chev.open { transform: rotate(90deg); }
 .db-group-head small { color: var(--muted); }
-.db-new-row { display: block; width: 100%; text-align: left; padding: 6px 8px; color: var(--muted); font-size: 13px; border-radius: 4px; }
+.db-new-row { display: block; position: sticky; left: 0; width: 100%; min-height: 36px; text-align: left; padding: 6px 8px; color: var(--muted); font-size: 13px; border-radius: 4px; }
 .db-new-row:hover { background: var(--hover, rgba(127, 127, 127, .12)); }
 .db-foot { opacity: .0; transition: opacity .15s; }
 .db-table:hover .db-foot, .db-foot.any, .db-foot:focus-within { opacity: 1; }
-.db-calc { display: flex; flex-direction: column; padding: 2px 8px; font-size: 12px; color: var(--muted); }
+.db-calc { display: flex; flex-direction: column; min-width: 0; padding: 4px 8px; font-size: 12px; color: var(--muted); }
 .db-calc select { border: 0; background: transparent; color: var(--muted); font-size: 12px; padding: 0; cursor: pointer; max-width: 120px; }
 .db-calc span { color: var(--text); font-weight: 500; min-height: 1em; }
 
 /* Board */
-.db-board { display: flex; gap: 10px; align-items: flex-start; padding-bottom: 8px; }
+.db-board { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; }
 .db-col {
   flex: 0 0 272px;
   padding: 6px;
@@ -147,21 +179,29 @@
 .db-card-main { display: block; width: 100%; text-align: left; font-size: 14px; margin-bottom: 4px; }
 .db-card-main img { display: block; width: calc(100% + 20px); margin: -8px -10px 8px; max-height: 160px; object-fit: cover; border-radius: 8px 8px 0 0; }
 .db-card-prop { margin-top: 3px; }
+.db-card-main b { font-weight: 600; overflow-wrap: anywhere; }
 .db-card.new { min-height: 80px; color: var(--muted); display: grid; place-items: center; }
-.db-gallery { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.db-gallery, .db-feed { padding: 1px; }
+.db-gallery { margin-top: 8px; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 .db-gallery.size-small { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
 .db-gallery.size-large { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
 .db-gallery .db-card { margin: 0; min-height: 110px; }
 
 /* List and feed */
-.db-list-row { display: flex; align-items: center; gap: 10px; padding: 3px 6px; border-bottom: 1px solid var(--line); }
+.db-list-row { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 0 0 8px; border-bottom: 1px solid var(--line); }
 .db-list-row:hover { background: var(--hover-soft, rgba(127, 127, 127, .06)); }
-.db-list-main { display: flex; align-items: center; gap: 8px; flex: 1; text-align: left; min-width: 0; padding: 4px 0; }
+.db-list-main { display: flex; align-items: center; gap: 8px; flex: 1; text-align: left; min-width: 0; min-height: 36px; }
+.db-list-icon { flex: none; width: 18px; display: inline-grid; place-items: center; color: var(--muted); }
 .db-list-main b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.db-list-props { display: flex; gap: 12px; align-items: center; }
-.db-list-prop { max-width: 160px; }
+.db-list-props { display: flex; gap: 12px; align-items: center; min-width: 0; }
+/* Equal widths, so a property sits in the same column in every row. */
+.db-list-prop { flex: none; width: 128px; min-width: 0; }
+.db-list-prop > * { flex-wrap: nowrap; overflow: hidden; }
+.db-list-prop .db-text { white-space: nowrap; text-overflow: ellipsis; }
+.db-feed { margin-top: 8px; max-width: 760px; }
 .db-feed-item { padding: 12px 14px; margin-bottom: 10px; border-radius: 8px; box-shadow: 0 0 0 1px var(--line); }
-.db-feed-item header { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; margin-bottom: 6px; }
+.db-feed-item header button { text-align: left; overflow-wrap: anywhere; }
+.db-feed-item header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; align-items: baseline; margin-bottom: 6px; }
 .db-feed-item dl { margin: 0; display: grid; gap: 4px; }
 .db-feed-item dl > div { display: grid; grid-template-columns: 140px 1fr; gap: 8px; align-items: center; }
 .db-feed-item dt { color: var(--muted); font-size: 13px; }
@@ -186,7 +226,7 @@
 .db-tl-head span { position: absolute; top: 5px; }
 .db-tl-today { position: absolute; top: 0; width: 2px; height: 100vh; max-height: 2000px; background: var(--accent); opacity: .5; pointer-events: none; z-index: 1; }
 .db-tl-row { position: relative; height: 32px; border-bottom: 1px solid var(--line); }
-.db-tl-bar { position: absolute; top: 4px; height: 24px; border-radius: 5px; padding: 0 8px; text-align: left; font-size: 12px; overflow: hidden; white-space: nowrap; color: var(--text); z-index: 2; }
+.db-tl-bar { position: absolute; top: 4px; height: 24px; border-radius: 5px; padding: 0 8px; text-align: left; font-size: 12px; white-space: nowrap; color: var(--text); z-index: 2; }
 
 /* Chart */
 .db-chart { padding: 8px 0; max-width: 720px; }
@@ -201,12 +241,19 @@
 .db-chart li b { margin-left: auto; padding-left: 16px; }
 
 /* Row page */
-.db-rowprops { margin: 0 0 12px; }
+.db-rowprops { width: 100%; max-width: var(--pg-w); margin: 0 auto 12px; padding: 0 var(--pg-gutter); box-sizing: border-box; font-size: 14px; }
 .db-rowprops dl { margin: 6px 0; display: grid; gap: 2px; }
 .db-prop-line { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 8px; align-items: flex-start; }
-.db-prop-line dt button { display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 5px; color: var(--muted); font-size: 14px; width: 100%; text-align: left; }
+.db-prop-line dt button { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 6px; margin-left: -6px; border-radius: 5px; color: var(--muted); font-size: 14px; width: 100%; text-align: left; }
+.db-prop-line dt button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .db-prop-line dt button:hover:not(:disabled) { background: var(--hover, rgba(127, 127, 127, .12)); }
-.db-prop-line dd { margin: 0; padding: 3px 6px; min-height: 28px; }
+.db-prop-line dd { display: flex; align-items: center; margin: 0; padding: 3px 6px; min-height: 32px; box-sizing: border-box; border-radius: 5px; }
+.db-prop-line dd:hover { background: var(--hover); }
+.db-prop-line dd > .editable { min-height: 26px; line-height: 26px; }
+/* An empty property says so, and shows where to press. */
+.db-prop-line .editable:empty::before { content: 'Empty'; color: var(--muted); }
+.db-rowprops hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0 0; }
+.db-rowprops .db-back { display: inline-flex; align-items: center; gap: 6px; }
 
 /* Settings modal */
 .db-modal-back { position: fixed; inset: 0; z-index: 130; display: grid; place-items: center; background: rgba(0, 0, 0, .4); padding: 16px; }
@@ -220,16 +267,28 @@
 .db-file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
 
 @media (max-width: 700px) {
-  .db-prop-line { grid-template-columns: 1fr; }
-  .db-feed-item dl > div { grid-template-columns: 1fr; }
+  .db-prop-line { grid-template-columns: 116px minmax(0, 1fr); }
   .db-col { flex-basis: 78vw; }
   .db-cal-day { min-height: 64px; }
   .db-cal-item { font-size: 11px; }
   .db-toolbar { gap: 0; }
-  .db-search-box { width: 110px; }
-  .db-cell.tools, .db-open { opacity: 1; }
+  .db-search-box { width: 130px; }
+  .db-table { --db-title: 200px; }
+  /* The chart shrinks with the screen; its labels should not. */
+  .db-chart:not(.donut) text { font-size: 19px; }
+  .db-feed-item dl > div { grid-template-columns: 96px minmax(0, 1fr); }
+  .db-list-row { flex-wrap: wrap; column-gap: 0; padding-block: 2px 8px; }
+  .db-list-main { order: 1; }
+  .db-list-row > .db-row-menu { order: 2; }
+  .db-list-props { order: 3; width: 100%; padding-left: 26px; flex-wrap: wrap; gap: 4px 10px; }
+  .db-list-prop { width: auto; max-width: 100%; }
 }
-@media (prefers-reduced-motion: reduce) { .db-foot { transition: none; } }
+/* No hover on a touch screen: the row's menu and Open are always there. */
+@media (hover: none) {
+  .db-cell.tools .icon-btn { opacity: 1; }
+  .db-open { display: block; }
+}
+@media (prefers-reduced-motion: reduce) { .db-foot, .db-chev { transition: none; } }
 
 /* Sub-items (src/subItems.ts): indent, fold arrow and done count in the title cell. */
 .db-indent { flex: none; }

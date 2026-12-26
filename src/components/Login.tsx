@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { LogoMark } from './LogoIntro.tsx';
 import { MicrosoftIcon } from './MicrosoftIcon.tsx';
 import { VStack } from '@astryxdesign/core/VStack';
@@ -11,7 +11,7 @@ import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { SiteFrame } from './Site.tsx';
 import { Mascot } from './SiteShots.tsx';
 import '../signin.css';
-import { friendlyAuthError, requestPasswordReset, resendConfirmation, signInOptions, signInWithPassword, signInWithProvider, signUpWithPassword, type Provider } from '../auth.ts';
+import { EMAIL_SIGN_IN, friendlyAuthError, requestPasswordReset, resendConfirmation, signInOptions, signInWithPassword, signInWithProvider, signUpWithPassword, type Provider } from '../auth.ts';
 
 interface Props {
   invite: string;
@@ -60,11 +60,12 @@ function strength(password: string): string | null {
 }
 
 const SUBTITLES: Record<Mode, string> = {
-  signin: 'Welcome back. Sign in with your email and password.',
+  signin: EMAIL_SIGN_IN ? 'Welcome back. Sign in with your email and password.' : 'New or returning, you use the same button.',
   signup: 'Create an account to join your team.',
   forgot: "Enter your email and we'll send you a reset link.",
-  sent: 'Check your inbox.',
-  verify: 'One more step.',
+  // These two say who the email went to instead (below).
+  sent: '',
+  verify: '',
 };
 
 const TITLES: Record<Mode, string> = {
@@ -86,17 +87,29 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
   // A provider sign-in that failed comes back with ?error=<code>.
   const [formError, setFormError] = useState<string | null>(() => {
     const code = new URLSearchParams(window.location.search).get('error');
-    return code ? friendlyAuthError({ code, message: 'Sign-in with that provider failed. Try again or use your email.' }) : null;
+    return code ? friendlyAuthError({ code, message: `Sign-in with that provider failed. Try again${EMAIL_SIGN_IN ? ' or use your email' : ''}.` }) : null;
   });
   const [busy, setBusy] = useState<Busy>(null);
   // The providers the server has keys for (empty until known, so no button leads nowhere).
   const [enabled, setEnabled] = useState<Provider[]>([]);
+  const [options, setOptions] = useState<'loading' | 'ready' | 'failed'>('loading');
   // False when the server's last confirmation or reset email was refused by the email provider.
   const [mailOk, setMailOk] = useState(true);
   const shownError = formError || error;
+  // On a phone the button is well below the message, so bring a new one into view.
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (shownError) errorRef.current?.scrollIntoView({ block: 'nearest' }); }, [shownError]);
+
+  function loadOptions() {
+    setOptions('loading');
+    signInOptions().then(
+      (o) => { setEnabled(o.providers); setMailOk(o.emailWorking); setOptions('ready'); },
+      (err) => { console.warn('sign-in options unavailable', err); setOptions('failed'); },
+    );
+  }
 
   useEffect(() => {
-    signInOptions().then((o) => { setEnabled(o.providers); setMailOk(o.emailWorking); }, (err) => console.warn('sign-in options unavailable', err));
+    loadOptions();
     const url = new URL(window.location.href);
     if (url.searchParams.has('error')) {
       url.searchParams.delete('error');
@@ -210,11 +223,11 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
   const providers = PROVIDERS.filter((p) => enabled.includes(p.id));
   const providerButtons = providers.length > 0 && (
     <>
-      <div className="ap-si-divider">or continue with</div>
+      {EMAIL_SIGN_IN && <div className="ap-si-divider">or continue with</div>}
       <div className="si-providers">
         {providers.map((p) => (
           <button key={p.id} type="button" className="si-provider" disabled={!!busy} onClick={() => void provider(p.id)}>
-            {p.icon}<span>{busy === p.id ? 'Opening…' : p.label}</span>
+            {p.icon}<span>{busy === p.id ? 'Opening…' : EMAIL_SIGN_IN ? p.label : `Continue with ${p.label}`}</span>
           </button>
         ))}
       </div>
@@ -225,7 +238,26 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
     <p className="ap-si-error" role="status">Confirmation and reset emails aren’t going out right now.{providers.length ? ' You can still sign in with ' + providers.map((p) => p.label).join(' or ') + '.' : ' Try again later.'}</p>
   );
 
+  // Without the email form the provider buttons are the only way in, so waiting and failing need saying.
+  function providersOnly() {
+    return (
+      <>
+        {options === 'loading' && <p className="ap-si-sub" role="status">Connecting to Relay. This can take a minute if it’s been quiet.</p>}
+        {(options === 'failed' || (options === 'ready' && !providers.length)) && (
+          <>
+            <p className="ap-si-error" role="alert">Couldn’t load the sign-in options.</p>
+            <button type="button" className="ap-pill quiet full" onClick={loadOptions}>Try again</button>
+          </>
+        )}
+        {providerButtons}
+        <div className="ap-si-divider">Have an invite?</div>
+        {inviteField}
+      </>
+    );
+  }
+
   function forms() {
+    if (!EMAIL_SIGN_IN && mode !== 'verify') return providersOnly();
     switch (mode) {
       case 'signin':
         return (
@@ -258,7 +290,7 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
                 Password
                 <input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 8 characters" minLength={8} maxLength={128} required aria-describedby="si-strength" />
               </label>
-              <p id="si-strength" className="si-strength" data-level={hint?.toLowerCase()} aria-live="polite">{hint ?? ''}</p>
+              <p id="si-strength" className="si-strength" data-level={hint?.toLowerCase()} aria-live="polite">{hint ? `${hint} password` : 'Longer is stronger.'}</p>
               <label className="ap-si-field">
                 Confirm password
                 <input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="Type it again" maxLength={128} required />
@@ -284,14 +316,14 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
       case 'sent':
         return (
           <>
-            <p className="ap-si-sub" role="status">We sent a reset link to {email}.</p>
+            <p className="ap-si-sub" role="status">Check your inbox. We sent a reset link to <b>{email}</b>.</p>
             <p className="si-switch"><button type="button" onClick={() => switchMode('signin')}>Back to sign in</button></p>
           </>
         );
       case 'verify':
         return (
           <>
-            {mailOk && <p className="ap-si-sub" role="status">Check your inbox. We sent a confirmation link to {email || 'your email'}. Open it, then sign in.</p>}
+            {mailOk && <p className="ap-si-sub" role="status">Check your inbox. We sent a confirmation link to <b>{email || 'your email'}</b>. Open it, then sign in.</p>}
             {resent && <p className="ap-si-ok" role="status">Confirmation email sent.</p>}
             {!mailOk && providerButtons}
             <button type="button" className="ap-pill quiet full" disabled={!!busy || !email} onClick={() => void resend()}>
@@ -312,8 +344,8 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
   return (
     <SignInStage onBack={onBack}>
           <h1>{joinView ? 'Join a workspace' : TITLES[mode]}</h1>
-          <p className="ap-si-sub">{joinView ? 'Paste the invite code your team sent you.' : SUBTITLES[mode]}</p>
-          {shownError && <p className="ap-si-error" role="alert">{shownError}</p>}
+          {(joinView || SUBTITLES[mode]) && <p className="ap-si-sub">{joinView ? 'Paste the invite code your team sent you.' : SUBTITLES[mode]}</p>}
+          {shownError && <p ref={errorRef} className="ap-si-error" role="alert">{shownError}</p>}
           {!shownError && !joinView && mailDown}
 
           {joinView ? (

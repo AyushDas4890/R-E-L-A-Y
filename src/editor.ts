@@ -226,7 +226,14 @@ export function formatDateId(id: string): string {
 
 // ---- Pasting and exporting markdown ----
 
-export interface Draft { type: BlockType; text: Rich[]; checked?: boolean; language?: string; depth: number }
+export interface Draft { type: BlockType; text: Rich[]; checked?: boolean; language?: string; rows?: string[][]; depth: number }
+
+// The server keeps at most 30 rows of 12 cells, all rows the same width.
+export function tableDraft(rows: string[][]): Draft {
+  const kept = rows.slice(0, 30);
+  const width = Math.min(12, Math.max(1, ...kept.map((r) => r.length)));
+  return { type: 'table', text: [], rows: kept.map((r) => Array.from({ length: width }, (_, i) => r[i] ?? '')), depth: 0 };
+}
 
 // Turns pasted text into blocks, one per line, recognising markdown lists, headings, to-dos, quotes,
 // dividers and fenced code. Indentation of two spaces (or a tab) nests a list item.
@@ -244,10 +251,20 @@ export function parseMarkdown(src: string): Draft[] {
       continue;
     }
     if (!line.trim()) continue;
+    // A table: a row of cells, then the |---|---| line under it.
+    if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|(\s*:?-+:?\s*\|)+\s*$/.test(lines[i + 1] ?? '')) {
+      const rows: string[][] = [];
+      for (; i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i]); i++) rows.push(lines[i].trim().slice(1, -1).split('|').map((c) => c.trim()));
+      i -= 1;
+      rows.splice(1, 1);
+      out.push(tableDraft(rows));
+      continue;
+    }
     const indent = /^(\s*)/.exec(line)![1].replace(/\t/g, '  ').length;
     const depth = Math.min(3, Math.floor(indent / 2));
     const body = line.trim();
-    const sc = lineShortcut(body);
+    // In Markdown a to-do is a list item: - [ ] text.
+    const sc = lineShortcut(body.replace(/^[-*+] (?=\[[ xX]?\] )/, '').replace(/^\[X\]/, '[x]'));
     if (sc && sc.type !== 'code') {
       out.push({ type: sc.type, text: inlineSpans(sc.rest), checked: sc.checked, depth: sc.type === 'bullet' || sc.type === 'number' || sc.type === 'todo' ? depth : 0 });
     } else if (/^(\*\*\*|___)$/.test(body)) {
@@ -368,6 +385,14 @@ export function counts(blocks: Block[]): { words: number; chars: number } {
   return { words: t ? t.split(/\s+/).length : 0, chars: t.length };
 }
 
+// Where a block dropped on `over` goes: the block it comes after (null = first), or 'stay' when that is where it is.
+export function dropAfter(ids: string[], from: string, over: string, below: boolean): string | null | 'stay' {
+  const at = ids.indexOf(over);
+  const after = below ? over : ids[at - 1] ?? null;
+  const was = ids.indexOf(from);
+  return over === from || after === from || (was >= 0 && after === (ids[was - 1] ?? null)) ? 'stay' : after;
+}
+
 // What a block becomes when its type changes: lists keep their text, dividers lose it, and so on.
 export function turnInto(b: Block, type: BlockType): Partial<Block> {
   const patch: Partial<Block> = { type };
@@ -387,7 +412,7 @@ export function draftsToBlocks(drafts: Draft[]): Block[] {
   const stack: { depth: number; block: Block }[] = [];
   for (const d of drafts) {
     const depth = Math.min(d.depth, 4);
-    const block = emptyBlock(d.type, { text: d.text, ...(d.checked !== undefined ? { checked: d.checked } : {}), ...(d.language ? { language: d.language } : {}) });
+    const block = emptyBlock(d.type, { text: d.text, ...(d.checked !== undefined ? { checked: d.checked } : {}), ...(d.language ? { language: d.language } : {}), ...(d.rows ? { rows: d.rows, header: true } : {}) });
     while (stack.length && stack[stack.length - 1].depth >= depth) stack.pop();
     if (stack.length && depth > 0) stack[stack.length - 1].block.children.push(block);
     else root.push(block);

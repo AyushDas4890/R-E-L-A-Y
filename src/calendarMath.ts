@@ -137,3 +137,21 @@ export function sourceColor(dbId: string): (typeof SOURCE_COLORS)[number] {
   for (const ch of dbId) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return SOURCE_COLORS[h % SOURCE_COLORS.length];
 }
+
+// A colour for each source that is on the calendar. Relay's own sources (ids that start with "relay:") have fixed
+// ones that databases never take. Databases keep their usual colour in the order given; one that is taken moves on
+// to the next free, so two only share a colour once all six are in use.
+export type SourceHue = (typeof SOURCE_COLORS)[number] | 'teal' | 'gray' | 'brown';
+const RELAY_HUES: Record<string, SourceHue> = { 'relay:reminders': 'gray', 'relay:scheduled': 'brown', 'relay:due': 'teal' };
+export function sourceHues(ids: string[]): Map<string, SourceHue> {
+  const out = new Map<string, SourceHue>();
+  const taken = new Set<SourceHue>();
+  for (const id of ids) {
+    const fixed = Object.hasOwn(RELAY_HUES, id) ? RELAY_HUES[id] : undefined;
+    const from = SOURCE_COLORS.indexOf(sourceColor(id));
+    const hue = fixed ?? SOURCE_COLORS.map((_, i) => SOURCE_COLORS[(from + i) % SOURCE_COLORS.length]).find((c) => !taken.has(c)) ?? sourceColor(id);
+    out.set(id, hue);
+    taken.add(hue);
+  }
+  return out;
+}

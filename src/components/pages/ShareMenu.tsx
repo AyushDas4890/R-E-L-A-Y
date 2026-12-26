@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { useRelayCtx } from '../../ctx.ts';
 import type { PageLevel, PageMeta, PageShare } from '../../types.ts';
 import { Popover } from '../ui/Popover.tsx';
+import { toast } from '../../dialogs.ts';
 
 type Level = Exclude<PageLevel, 'none'>;
 const LEVELS: [Level, string][] = [['view', 'Can view'], ['comment', 'Can comment'], ['edit-content', 'Can edit content (databases)'], ['edit', 'Can edit'], ['full', 'Full access']];
@@ -24,6 +25,13 @@ export function ShareMenu({ pageId, meta, level, anchor, onClose }: Props) {
   const [who, setWho] = useState('');
   const [add, setAdd] = useState<Level>('edit');
   const [copied, setCopied] = useState(false);
+  // The space the page lives in gives access too: say so, or the list looks like the page is closed.
+  const space = (() => {
+    let n = snap.pages.find((x) => x.id === pageId);
+    for (let i = 0; n?.parentId && i < 64; i++) n = snap.pages.find((x) => x.id === n!.parentId);
+    return snap.teamspaces.find((x) => x.id === n?.teamspaceId);
+  })();
+  const inherits = space && !access?.restricted;
 
   useEffect(() => {
     if (!full) return;
@@ -54,7 +62,9 @@ export function ShareMenu({ pageId, meta, level, anchor, onClose }: Props) {
       await navigator.clipboard.writeText(text);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
-    } catch { /* clipboard blocked */ }
+    } catch {
+      toast('The browser blocked copying. Select the link and copy it by hand.', 'error');
+    }
   };
 
   return (
@@ -66,7 +76,8 @@ export function ShareMenu({ pageId, meta, level, anchor, onClose }: Props) {
       {tab === 'share' && (
         <>
           {!full && <p className="muted db-note">You have <b>{levelLabel(level).toLowerCase()}</b> on this page. Only people with full access can change who else can open it.</p>}
-          {full && (
+          {full && access === null && <p className="muted db-note" role="status">Loading who has access…</p>}
+          {full && access && (
             <>
               <div className="share-add">
                 <select aria-label="Person or group" value={who} onChange={(e) => setWho(e.target.value)}>
@@ -79,10 +90,11 @@ export function ShareMenu({ pageId, meta, level, anchor, onClose }: Props) {
               </div>
               <ul className="share-list">
                 <li><span><b>{snap.users[meta.createdBy]?.name ?? 'Owner'}</b><small>Created this page</small></span><span className="muted">Full access</span></li>
+                {inherits && <li><span><b>{space.name} space</b><small>{space.kind === 'default' ? 'Everyone but guests' : space.kind === 'open' ? 'Its members; others can read' : 'Its members'}</small></span><span className="muted">Can edit</span></li>}
                 <li>
                   <span><b>Everyone in {snap.workspace.name}</b><small>Not guests</small></span>
                   <select aria-label="Workspace access" value={workspace?.level ?? 'none'} onChange={(e) => setLevel({ kind: 'workspace' }, e.target.value as Level | 'none')}>
-                    <option value="none">No access</option>{LEVELS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                    <option value="none">{inherits ? 'Nothing extra' : 'No access'}</option>{LEVELS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                   </select>
                 </li>
                 {entries.filter((e) => e.who.kind !== 'workspace').map((e) => {

@@ -48,7 +48,7 @@ import {
   workflowReply,
 } from '../src/premium.ts';
 import { parseSlash } from './slash.ts';
-import { createStore } from './store.ts';
+import { createStore, savesDone } from './store.ts';
 import { createMessageSync } from './messageSync.ts';
 import { addItem, cleanHome, moveItem, removeItem, updateItem } from './home.ts';
 import { createClient } from '@supabase/supabase-js';
@@ -85,7 +85,7 @@ import { MAX_FORM_BODY, formBusyHtml, formClosedHtml, formHeaders, parseAnswers,
 import { createPageStore, type PagesIndex, type PageStore } from './pageStore.ts';
 import { isTrashed } from './pages.ts';
 import { callerOf, costOf, createBucket, createLimiter, createTally, pathOf, table } from './guards.ts';
-import { appPolicy, supabaseSources } from './headers.ts';
+import { appPolicy, builtFile, supabaseSources } from './headers.ts';
 import { RENEW_MS, createIce, type Grant } from './ice.ts';
 import { canStillEdit } from '../src/editWindow.ts';
 
@@ -113,6 +113,8 @@ const MAX_TEXT = 8000;
 const MAX_CHANNELS = 2000;
 const MAX_SAVED = 2000;
 const MAX_OPEN_FLAGS = 50;
+// The longest a change waits for the workspace document to be written.
+const MAX_UNSAVED_MS = 2000;
 const MAX_SCHEDULE_MS = 5 * 366 * 86_400_000;
 
 interface DB {
@@ -357,11 +359,15 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
   void migrateInlineFiles().catch((err) => console.error('file migration failed:', err instanceof Error ? err.message : err));
 
   let saveTimer: NodeJS.Timeout | undefined;
+  let stopped = false;
   let dirty = false;
+  let dirtySince = 0;
   function persist(): void {
+    if (!dirty) dirtySince = Date.now();
     dirty = true;
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => void flush(), 250);
+    // Once things are quiet for a moment, but a workspace that never is gets saved too.
+    saveTimer = setTimeout(() => void flush(), Math.max(0, Math.min(250, dirtySince + MAX_UNSAVED_MS - Date.now())));
   }
   // Writes any pending change now. Called by the debounce above and on shutdown, so a redeploy
   // doesn't drop the last quarter-second of messages.
@@ -373,6 +379,9 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     await save(db).catch((err) => {
       dirty = true;
       console.error('persist failed:', err instanceof Error ? err.message : err);
+      dirtySince = Date.now();
+      clearTimeout(saveTimer);
+      if (!stopped) saveTimer = setTimeout(() => void flush(), 5000);
     });
   }
 
@@ -909,8 +918,8 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
           user.inactive = false;
           joinDefaultChannels(userId);
         }
-        // Keep profile details fresh from the identity provider.
-        user.name = name;
+        // Follow the account's name only while the person still uses it here: a name set in Settings stays.
+        if (!user.name || user.name === identity.formerName) user.name = name;
         user.avatarUrl = avatarUrl ?? user.avatarUrl;
         user.email = email ?? user.email;
         if (role === 'owner') user.role = 'owner';
@@ -1674,7 +1683,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       }
       case 'renameWorkspace': {
         if (!allowed(userId, 'manageWorkspace')) return;
-        const name = ev.name.trim().slice(0, 40);
+        const name = typeof ev.name === 'string' ? ev.name.trim().slice(0, 40) : '';
         if (!name) return;
         db.meta.name = name;
         broadcast({ t: 'workspace', workspace: workspaceInfo() });
@@ -2035,6 +2044,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
   }
 
   function stop(): void {
+    stopped = true;
     pages.stop();
     for (const t of timers) clearInterval(t);
   }
@@ -2303,13 +2313,16 @@ const server = http.createServer((req, res) => {
     return;
   }
   const policy = appHeaders();
-  const requested = path.normalize(path.join(distDir, url.pathname === '/' ? 'index.html' : url.pathname));
-  const isSafe = requested.startsWith(distDir + path.sep) || requested === distDir;
-  const file = isSafe && fs.existsSync(requested) && fs.statSync(requested).isFile()
-    ? requested
-    : path.join(distDir, 'index.html');
+  const built = builtFile(distDir, url.pathname);
+  if (!built) {
+    res.writeHead(404, { 'content-type': 'text/plain', 'cache-control': 'no-store' });
+    res.end('Not found.');
+    return;
+  }
+  const { file, cache } = built;
   res.writeHead(200, {
     'content-type': mime[path.extname(file)] ?? 'application/octet-stream',
+    'cache-control': cache,
     'x-content-type-options': 'nosniff',
     'x-frame-options': 'DENY',
     'referrer-policy': 'strict-origin-when-cross-origin',
@@ -2639,6 +2652,9 @@ async function route(ws: WebSocket, ev: ClientEvent): Promise<void> {
     }
     conn.onSignIn?.();
     conn.identity = identity;
+    // `seen` 0 is a profile copied from a workspace at startup: its name says nothing about the account's.
+    const before = Object.hasOwn(people.profiles, identity.userId) ? people.profiles[identity.userId] : undefined;
+    identity.formerName = before?.seen ? before.name : undefined;
     touchProfile(identity.userId, identity.name, identity.email, identity.avatarUrl);
     send(ws, { t: 'connections', state: connectionsState(identity.userId) });
     giveImageKey(ws, conn);
@@ -2905,6 +2921,8 @@ async function shutdown(signal: string): Promise<void> {
   await Promise.all([...homes.values()].map((h) => { clearTimeout(h.timer); return h.save().catch(() => undefined); }));
   await authStore.flush();
   await flushPeople();
+  // Including saves that were already on their way when the signal came.
+  await savesDone();
   process.exit();
 }
 process.on('SIGTERM', () => void shutdown('SIGTERM'));

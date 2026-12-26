@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { appPolicy, inlineScriptHashes, supabaseSources } from './headers.ts';
+import os from 'node:os';
+import path from 'node:path';
+import { appPolicy, builtFile, inlineScriptHashes, supabaseSources } from './headers.ts';
 
 const read = (file: string) => fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
 const html = read('index.html');
@@ -30,4 +32,26 @@ test('the inline script is named by its hash, whatever the line endings', () => 
 test('a missing Supabase address adds nothing', () => {
   assert.deepEqual(supabaseSources(undefined), []);
   assert.deepEqual(supabaseSources('https://x.supabase.co'), ['https://x.supabase.co', 'wss://x.supabase.co']);
+});
+
+test('a script from an older build is missing, not the page under its name', () => {
+  // The browser would keep the page as that script for a year.
+  const rules = (JSON.parse(read('vercel.json')) as { rewrites: { source: string; destination: string }[] }).rewrites;
+  const page = new RegExp(`^${rules.find((r) => r.destination === '/index.html')!.source}$`);
+  assert.ok(page.test('/') && page.test('/reset') && page.test('/assetsish'));
+  assert.ok(!page.test('/assets/index-old.js'));
+
+  const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-dist-'));
+  try {
+    fs.mkdirSync(path.join(dist, 'assets'));
+    for (const f of ['index.html', 'sw.js', 'assets/index-new.js']) fs.writeFileSync(path.join(dist, f), 'x');
+    const at = (p: string) => { const f = builtFile(dist, p); return f && [path.relative(dist, f.file).replaceAll(path.sep, '/'), f.cache]; };
+    assert.equal(at('/assets/index-old.js'), null);
+    assert.deepEqual(at('/assets/index-new.js'), ['assets/index-new.js', 'public, max-age=31536000, immutable']);
+    // Anything else that isn't a file is the app, which has to be the newest build.
+    for (const p of ['/', '/reset', '/assets', '/../secret', '/..%2f']) assert.deepEqual(at(p), ['index.html', 'no-cache'], p);
+    assert.deepEqual(at('/sw.js'), ['sw.js', 'no-cache']);
+  } finally {
+    fs.rmSync(dist, { recursive: true, force: true });
+  }
 });

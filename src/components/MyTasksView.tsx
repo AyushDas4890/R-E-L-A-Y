@@ -6,22 +6,25 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Text } from '@astryxdesign/core/Text';
+import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
-import { Token } from '@astryxdesign/core/Token';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
-import { List, ListItem } from '@astryxdesign/core/List';
+import { ListItem } from '@astryxdesign/core/List';
+import { Skeleton } from '@astryxdesign/core/Skeleton';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { useRelayCtx } from '../ctx.ts';
+import { localDay } from '../dbquery.ts';
 import { groupTasks, myTasks, type MyTask } from '../myTasks.ts';
 import type { MyRowTask } from '../types.ts';
+import { dayName } from '../when.ts';
+import { Icon } from './Icon.tsx';
+import { PageFrame } from './ui/PageHeader.tsx';
+import { Rows, When } from './ui/Rows.tsx';
 
-const localToday = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
 const KIND: Record<MyTask['target']['kind'], string> = { row: 'Database', list: 'Channel list', item: 'Pipeline', decision: 'Decision' };
 
-export function MyTasksView({ onOpenPage }: { onOpenPage: (id: string) => void }) {
+// This person's tasks and what can be done with one; the Overview shows the urgent part of the same list.
+export function useMyTasks(onOpenPage: (id: string) => void) {
   const { snap, send, listen, openChannel, openPipelineItem, openDecision } = useRelayCtx();
   const [rows, setRows] = useState<MyRowTask[] | null>(null);
   // Ticked here a moment ago: hidden at once, before the change comes back.
@@ -35,11 +38,8 @@ export function MyTasksView({ onOpenPage }: { onOpenPage: (id: string) => void }
     return () => { off(); window.clearInterval(again); };
   }, [listen, send]);
 
-  const today = localToday();
   const tasks = myTasks({ me: snap.me, rows: rows ?? [], lists: snap.lists, channels: snap.channels, pipelines: snap.pipelines, decisions: snap.decisions ?? [] })
     .filter((t) => !ticked.has(t.key));
-  const groups = groupTasks(tasks, today);
-
   const open = (t: MyTask) => {
     const g = t.target;
     if (g.kind === 'row') onOpenPage(g.pageId);
@@ -47,8 +47,6 @@ export function MyTasksView({ onOpenPage }: { onOpenPage: (id: string) => void }
     else if (g.kind === 'item') openPipelineItem(g.id);
     else openDecision(g.id);
   };
-  // Pipeline items move through stages, so they are finished from the pipeline, not ticked off here.
-  const canTick = (t: MyTask) => t.target.kind === 'list' || t.target.kind === 'decision' || (t.target.kind === 'row' && !!t.target.done);
   const tick = (t: MyTask) => {
     const g = t.target;
     if (g.kind === 'row' && g.done) send({ t: 'rowUpdate', id: g.dbId, rowId: g.rowId, props: { [g.done.prop]: g.done.value } });
@@ -57,45 +55,58 @@ export function MyTasksView({ onOpenPage }: { onOpenPage: (id: string) => void }
     else return;
     setTicked((s) => new Set(s).add(t.key));
   };
-  const dueText = (due?: string) => {
-    if (!due) return '';
-    if (due === today) return 'Today';
-    return new Date(`${due}T00:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
-  };
+  return { tasks, loading: rows === null, open, tick, refresh: () => send({ t: 'myTasks' }) };
+}
 
+// Why a task can't be ticked off from a list, or '' when it can.
+const tickBlocked = (t: MyTask) => t.target.kind === 'item' ? 'Finish it from the pipeline' : t.target.kind === 'row' && !t.target.done ? 'Finish it in its database' : '';
+
+export function TaskRow({ task: t, today, onOpen, onTick }: { task: MyTask; today: string; onOpen: (t: MyTask) => void; onTick: (t: MyTask) => void }) {
+  const blocked = tickBlocked(t);
   return (
-    <VStack gap={4} padding={6}>
-      <HStack gap={2} hAlign="between" vAlign="center" wrap="wrap">
-        <VStack gap={1}>
-          <Heading level={1}>My tasks</Heading>
-          <Text type="supporting" as="p">Everything assigned to you, from databases, channel lists, pipelines and decisions, in one list.</Text>
-        </VStack>
-        <Button label="Refresh" size="sm" onClick={() => send({ t: 'myTasks' })} />
-      </HStack>
-      {rows === null ? (
-        <Text type="supporting">Gathering your tasks…</Text>
-      ) : groups.length === 0 ? (
-        <EmptyState headingLevel={2} title="Nothing assigned to you"
-          description="When someone puts your name on a task, in a database, a channel’s list, a pipeline item or a decision, it shows up here." />
-      ) : groups.map((g) => (
-        <VStack key={g.id} gap={2}>
-          <HStack gap={2} vAlign="center">
-            <Heading level={2}>{g.label}</Heading>
-            <Token size="sm" label={String(g.tasks.length)} />
-          </HStack>
-          <List aria-label={g.label}>
-            {g.tasks.map((t) => (
-              <ListItem key={t.key} itemKey={t.key} label={t.title}
-                description={`${KIND[t.target.kind]} · ${t.where}${t.due ? ` · due ${dueText(t.due)}` : ''}`}
-                startContent={canTick(t) ? <CheckboxInput label={`Mark “${t.title}” done`} isLabelHidden value={false} onChange={() => tick(t)} />
-                  // A pipeline item finishes on its last stage, with its checklist, so it can't be ticked off here.
-                  : t.target.kind === 'item' ? <CheckboxInput label={`Mark “${t.title}” done`} isLabelHidden value={false} isDisabled disabledMessage="Finish it from the pipeline" />
-                    : undefined}
-                endContent={<Button size="sm" variant="ghost" label="Open" onClick={() => open(t)} />} />
-            ))}
-          </List>
-        </VStack>
-      ))}
+    <ListItem
+      label={t.title}
+      description={KIND[t.target.kind] === t.where ? t.where : `${KIND[t.target.kind]} · ${t.where}`}
+      startContent={<CheckboxInput label={`Mark “${t.title}” done`} isLabelHidden value={false} isDisabled={!!blocked} disabledMessage={blocked || undefined} onChange={() => onTick(t)} />}
+      endContent={t.due ? <span className={t.due < today ? 'page-late' : undefined}><When text={dayName(t.due, today)} /></span> : undefined}
+      onClick={() => onOpen(t)}
+    />
+  );
+}
+
+export function RowsLoading({ label }: { label: string }) {
+  return (
+    <VStack gap={3} role="status" aria-label={label}>
+      {[0, 1, 2].map((i) => <Skeleton key={i} index={i} height={40} />)}
     </VStack>
+  );
+}
+
+export function MyTasksView({ onOpenPage }: { onOpenPage: (id: string) => void }) {
+  const { tasks, loading, open, tick, refresh } = useMyTasks(onOpenPage);
+  const today = localDay();
+  return (
+    <PageFrame
+      title="My tasks"
+      description="Everything assigned to you in databases, channel lists, pipelines and decisions."
+      actions={<Button variant="ghost" label="Refresh" onClick={refresh} />}
+    >
+      {loading ? <RowsLoading label="Gathering your tasks" /> : tasks.length === 0 ? (
+        <EmptyState headingLevel={2} icon={<Icon n="checkSquare" size={24} />} title="Nothing assigned to you"
+          description="When someone puts your name on a task in a database, a channel’s list, a pipeline item or a decision, it shows up here." />
+      ) : (
+        <VStack gap={6}>
+          {groupTasks(tasks, today).map((g) => (
+            <VStack key={g.id} as="section" gap={1}>
+              <HStack gap={2} vAlign="center">
+                <Heading level={2} className="page-section">{g.label}</Heading>
+                <Badge label={g.tasks.length} variant={g.id === 'overdue' ? 'red' : 'neutral'} />
+              </HStack>
+              <Rows label={g.label}>{g.tasks.map((t) => <TaskRow key={t.key} task={t} today={today} onOpen={open} onTick={tick} />)}</Rows>
+            </VStack>
+          ))}
+        </VStack>
+      )}
+    </PageFrame>
   );
 }

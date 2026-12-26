@@ -1,7 +1,7 @@
 // One editable run of rich text. The DOM is the source of truth while someone types (so the caret never
 // jumps); it is only rewritten when the text changed from outside, e.g. a teammate's edit.
 import { useLayoutEffect, useRef, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { formatDateId, formatRange, hasFlag, inlineMarkdown, parseMarkdown, plain, richLength, sameRich, setColor, setLink, tidy, trigger, type Draft } from '../../editor.ts';
+import { TEXTY, formatDateId, formatRange, hasFlag, inlineMarkdown, parseMarkdown, plain, replaceRange, richLength, sameRich, setColor, setLink, tableDraft, tidy, trigger, type Draft } from '../../editor.ts';
 import type { Rich } from '../../types.ts';
 import { promptDialog } from '../../dialogs.ts';
 
@@ -65,6 +65,85 @@ function walk(node: Node, ctx: Partial<Rich>, out: Rich[]): void {
   // Browsers wrap a new line in a div or p; that is a line break for us.
   if ((node.tagName === 'DIV' || node.tagName === 'P') && out.length) out.push({ t: '\n' });
   node.childNodes.forEach((c) => walk(c, next, out));
+}
+
+const SKIP = new Set(['SCRIPT', 'STYLE', 'META', 'TITLE', 'LINK', 'NOSCRIPT', 'TEMPLATE', 'BUTTON', 'SVG', 'svg', 'HEAD']);
+const BREAKS = new Set(['P', 'DIV', 'SECTION', 'ARTICLE', 'MAIN', 'HEADER', 'FOOTER', 'ASIDE', 'NAV', 'FIGURE', 'FIGCAPTION', 'DL', 'DT', 'DD', 'BLOCKQUOTE', 'UL', 'OL', 'LI', 'TABLE', 'ADDRESS', 'DETAILS', 'SUMMARY']);
+
+// Formatted text from another app or web page, as blocks. The HTML is parsed into a document that is never shown
+// (nothing in it loads or runs), and only text, styles and safe links are read from it.
+function draftsFromHtml(html: string): Draft[] {
+  const out: Draft[] = [];
+  let line: Rich[] = [];
+  type At = Pick<Draft, 'type' | 'depth' | 'checked'>;
+  const flush = (at: At) => {
+    const spans = tidy(line);
+    line = [];
+    if (spans.length) spans[0].t = spans[0].t.trimStart();
+    if (spans.length) spans[spans.length - 1].t = spans[spans.length - 1].t.trimEnd();
+    const text = tidy(spans);
+    if (text.length) out.push({ ...at, text });
+  };
+  const visit = (node: Node, ctx: Partial<Rich>, at: At) => {
+    if (node.nodeType === 3) {
+      const t = (node.nodeValue ?? '').replace(/[\s\u00a0]+/g, ' ');
+      if (t !== ' ' || line.length) line.push({ ...ctx, t });
+      return;
+    }
+    if (node.nodeType !== 1 || SKIP.has(node.nodeName)) return;
+    const el = node as HTMLElement;
+    const tag = el.tagName;
+    if (el.dataset.m && el.classList.contains('pg-mention')) return walk(el, {}, line);
+    const kids = (c: Partial<Rich>, a: At) => el.childNodes.forEach((n) => visit(n, c, a));
+    if (tag === 'BR') return at.type === 'text' ? flush(at) : void line.push({ ...ctx, t: '\n' });
+    if (tag === 'HR') { flush(at); out.push({ type: 'divider', text: [], depth: 0 }); return; }
+    if (tag === 'PRE') { flush(at); out.push({ type: 'code', text: [{ t: (el.textContent ?? '').replace(/\n$/, '') }], language: 'plain', depth: 0 }); return; }
+    if (tag === 'TABLE') {
+      flush(at);
+      const rows = [...el.querySelectorAll('tr')].filter((r) => r.closest('table') === el).map((r) => [...r.children].map((c) => (c.textContent ?? '').replace(/\s+/g, ' ').trim()));
+      // A one-cell table is a page's layout, not a table.
+      if (rows.length && rows.some((r) => r.length > 1)) out.push(tableDraft(rows));
+      else { kids(ctx, at); flush(at); }
+      return;
+    }
+    const h = /^H([1-6])$/.exec(tag);
+    if (h) { const a: At = { type: (['h1', 'h2', 'h3'] as const)[Math.min(3, Number(h[1])) - 1], depth: 0 }; flush(at); kids({}, a); flush(a); return; }
+    if (tag === 'LI') {
+      flush(at);
+      const box = el.querySelector<HTMLInputElement>('input[type="checkbox"]');
+      const mine = box?.closest('li') === el ? box : null;
+      const a: At = mine ? { type: 'todo', checked: mine.hasAttribute('checked'), depth: at.depth } : { type: el.parentElement?.tagName === 'OL' ? 'number' : 'bullet', depth: at.depth };
+      kids(ctx, a);
+      flush(a);
+      return;
+    }
+    if (BREAKS.has(tag)) {
+      flush(at);
+      const list = tag === 'UL' || tag === 'OL';
+      const a: At = tag === 'BLOCKQUOTE' ? { type: 'quote', depth: 0 } : list ? { ...at, depth: el.parentElement?.closest('ul, ol') ? at.depth + 1 : 0 } : at;
+      kids(ctx, a);
+      flush(a);
+      return;
+    }
+    const next: Partial<Rich> = { ...ctx };
+    const on = (k: 'b' | 'i' | 'u' | 's' | 'c', yes: boolean) => { if (yes) next[k] = 1; else delete next[k]; };
+    if (tag === 'B' || tag === 'STRONG') on('b', true);
+    if (tag === 'I' || tag === 'EM') on('i', true);
+    if (tag === 'U') on('u', true);
+    if (tag === 'S' || tag === 'DEL' || tag === 'STRIKE') on('s', true);
+    if (tag === 'CODE' || tag === 'KBD') on('c', true);
+    // Google Docs and Word write bold as a style, and wrap everything in a <b> that is not bold.
+    const { fontWeight: w, fontStyle } = el.style;
+    if (w) on('b', w === 'bold' || Number(w) >= 600);
+    if (fontStyle) on('i', fontStyle === 'italic');
+    if (/line-through/.test(el.style.textDecoration)) on('s', true);
+    const href = tag === 'A' ? el.getAttribute('href') ?? '' : '';
+    if (/^(https?:\/\/|mailto:)/i.test(href)) next.link = href;
+    kids(next, at);
+  };
+  new DOMParser().parseFromString(html, 'text/html').body.childNodes.forEach((n) => visit(n, {}, { type: 'text', depth: 0 }));
+  flush({ type: 'text', depth: 0 });
+  return out;
 }
 
 function fromDom(el: HTMLElement): Rich[] {
@@ -155,7 +234,8 @@ export function caretLine(el: HTMLElement): { first: boolean; last: boolean } {
   const caret = rects.length ? rects[rects.length - 1] : (sel.anchorNode instanceof Element ? sel.anchorNode.getBoundingClientRect() : box);
   const style = getComputedStyle(el);
   const line = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.5;
-  return { first: caret.top - box.top < line * 0.9, last: box.bottom - caret.bottom < line * 0.9 };
+  // Headings have their space above inside the box.
+  return { first: caret.top - box.top - (parseFloat(style.paddingTop) || 0) < line * 0.9, last: box.bottom - caret.bottom - (parseFloat(style.paddingBottom) || 0) < line * 0.9 };
 }
 
 export interface CaretInfo { spans: Rich[]; start: number; end: number; el: HTMLElement }
@@ -165,6 +245,8 @@ export interface EditableProps {
   editable: boolean;
   placeholder?: string;
   className?: string;
+  // What the box is, for a screen reader.
+  name?: string;
   multiline?: boolean;
   label: MentionLabel;
   blockId: string;
@@ -179,10 +261,12 @@ export interface EditableProps {
 
 export function Editable(p: EditableProps) {
   const ref = useRef<HTMLDivElement | null>(null);
+  // An input method (Japanese, Chinese, accents) is mid-word: rewriting the text now would break the word being formed.
+  const composing = useRef(false);
 
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    if (!el || composing.current) return;
     const dom = fromDom(el);
     if (sameRich(dom, p.text) && el.dataset.ready) return;
     const focused = document.activeElement === el;
@@ -209,8 +293,14 @@ export function Editable(p: EditableProps) {
   };
 
   const onInput = () => {
+    if (composing.current) return;
     const i = info();
     if (!i) return;
+    // Browsers leave a <br> behind in an emptied line, which would hide the placeholder.
+    if (!i.spans.length && i.el.firstChild) {
+      i.el.innerHTML = '';
+      setSelection(i.el, 0);
+    }
     const md = inlineMarkdown(i.spans, i.end);
     if (md) {
       commit(md.spans, md.caret);
@@ -227,6 +317,7 @@ export function Editable(p: EditableProps) {
   };
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     const i = info();
     if (!i) return;
     const mod = e.metaKey || e.ctrlKey;
@@ -253,7 +344,6 @@ export function Editable(p: EditableProps) {
       }
     }
     if (p.multiline && e.key === 'Enter' && !mod) {
-      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
       e.preventDefault();
       document.execCommand('insertLineBreak');
       return;
@@ -270,14 +360,25 @@ export function Editable(p: EditableProps) {
     e.preventDefault();
     const text = e.clipboardData.getData('text/plain');
     const i = info();
-    if (!text || !i) return;
-    if (p.multiline || !text.includes('\n')) {
+    if (!i) return;
+    if (p.multiline) {
       document.execCommand('insertText', false, text);
       return;
     }
-    const drafts = parseMarkdown(text);
-    if (drafts.length > 1 && p.onPasteBlocks) p.onPasteBlocks(drafts, i);
-    else document.execCommand('insertText', false, text.replace(/\s*\n\s*/g, ' '));
+    // A link pasted over selected words links them.
+    if (i.start !== i.end && /^(https?:\/\/|mailto:)\S+$/i.test(text.trim())) return commit(setLink(i.spans, i.start, i.end, text.trim()), i.start, i.end);
+    const md = text ? parseMarkdown(text) : [];
+    const html = e.clipboardData.getData('text/html');
+    // Text written as Markdown, or copied out of a code editor, is read as text; its HTML is only colors.
+    const asText = !html || e.clipboardData.types.includes('vscode-editor-data') || (md.length > 1 && md.some((d) => d.type !== 'text' && d.type !== 'number'));
+    const drafts = asText ? md : draftsFromHtml(html);
+    if (drafts.length > 1 || (drafts[0] && !TEXTY.has(drafts[0].type))) p.onPasteBlocks?.(drafts, i);
+    else if (drafts[0] && !asText) {
+      // The spaces around a copied word are part of what was copied.
+      const spans = tidy([{ t: /^[ \t]/.test(text) ? ' ' : '' }, ...drafts[0].text, { t: /\S[ \t]+$/.test(text) ? ' ' : '' }]);
+      commit(replaceRange(i.spans, i.start, i.end, spans), i.start + richLength(spans));
+    }
+    else if (text) document.execCommand('insertText', false, text.replace(/\s*\n\s*/g, ' '));
   };
 
   return (
@@ -291,15 +392,25 @@ export function Editable(p: EditableProps) {
       data-ph={p.placeholder}
       contentEditable={p.editable}
       suppressContentEditableWarning
-      spellCheck
+      spellCheck={!p.multiline}
       role="textbox"
+      aria-label={p.name}
       aria-multiline={p.multiline ? true : undefined}
       onInput={onInput}
+      onCompositionStart={() => { composing.current = true; }}
+      onCompositionEnd={() => { composing.current = false; onInput(); }}
       onKeyDown={onKeyDown}
       onPaste={onPaste}
       onFocus={p.onFocus}
     />
   );
+}
+
+// The styles the whole selection already has, for the toolbar's pressed buttons.
+export function selectionFlags(el: HTMLElement): string {
+  const s = selectionIn(el);
+  const spans = s && s.start !== s.end ? fromDom(el) : null;
+  return spans ? (['b', 'i', 'u', 's', 'c'] as const).filter((f) => hasFlag(spans, s!.start, s!.end, f)).join('') : '';
 }
 
 // Used by the floating toolbar: applies one change to the selection of whatever block is being edited.

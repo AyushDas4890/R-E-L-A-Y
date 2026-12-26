@@ -26,7 +26,7 @@
   --accent: #007aff; --accent-2: #0066cc; --danger: #ff3b30; --on-accent: #fff;
   --t1: rgba(0, 0, 0, .03); --t2: rgba(0, 0, 0, .05); --t3: rgba(0, 0, 0, .08); --t4: rgba(0, 0, 0, .12);
   --edge: rgba(0, 0, 0, .16); --hair-c: rgba(0, 0, 0, .1); --shadow: rgba(20, 24, 40, .28);
-  --menu-bg: rgba(255, 255, 255, .78); --scrim: rgba(0, 0, 0, .22); --input-line: rgba(60, 60, 67, .22);
+  --menu-bg: #fff; --scrim: rgba(0, 0, 0, .22); --input-line: rgba(60, 60, 67, .22);
   --pop: 0 0 0 .5px rgba(0, 0, 0, .12), 0 24px 70px -12px rgba(20, 24, 40, .35), 0 6px 20px rgba(20, 24, 40, .1);
   --side-text: var(--text); --side-muted: #6e6e73; --side-hover: rgba(0, 0, 0, .05); --side-active: rgba(0, 0, 0, .07);
   --tag-bg: rgba(0, 122, 255, .1);
@@ -44,7 +44,7 @@
   --accent: #0a84ff; --accent-2: #64a8ff; --danger: #ff453a; --on-accent: #fff;
   --t1: rgba(255, 255, 255, .04); --t2: rgba(255, 255, 255, .07); --t3: rgba(255, 255, 255, .1); --t4: rgba(255, 255, 255, .15);
   --edge: rgba(255, 255, 255, .22); --hair-c: rgba(255, 255, 255, .12); --shadow: rgba(0, 0, 0, .65);
-  --menu-bg: rgba(44, 44, 46, .78); --scrim: rgba(0, 0, 0, .5); --input-line: rgba(235, 235, 245, .24);
+  --menu-bg: #2c2c2e; --scrim: rgba(0, 0, 0, .5); --input-line: rgba(235, 235, 245, .24);
   --pop: 0 0 0 .5px rgba(255, 255, 255, .16), 0 24px 70px -12px rgba(0, 0, 0, .75), 0 6px 20px rgba(0, 0, 0, .4);
   --side-text: var(--text); --side-muted: #98989d; --side-hover: rgba(255, 255, 255, .08); --side-active: rgba(255, 255, 255, .12);
   --tag-bg: rgba(10, 132, 255, .2);
@@ -269,29 +269,8 @@
 [data-theme^='apple'] .title-btn:hover { background: rgba(255, 255, 255, 0.06); }
 [data-theme^='apple'] .channel-prefix { color: var(--muted); font-size: 18px; font-weight: 600; flex-shrink: 0; }
 [data-theme^='apple'] .channel-name { color: var(--text); font-weight: 700; white-space: nowrap; }
-[data-theme^='apple'] .topic-divider { width: 1px; height: 14px; background: rgba(255, 255, 255, 0.15); flex-shrink: 0; margin: 0 4px; }
 [data-theme^='apple'] .channel-title .topic { font-size: 13px; color: var(--muted); line-height: 1.3; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; max-width: 380px; }
 [data-theme^='apple'] .head-actions { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; flex-shrink: 0; }
-[data-theme^='apple'] .invite-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  color: var(--text);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-[data-theme^='apple'] .invite-btn:hover { background: rgba(255, 255, 255, 0.12); }
-@media (max-width: 1024px) {
-  [data-theme^='apple'] .invite-btn span { display: none; }
-  [data-theme^='apple'] .invite-btn { width: 28px; height: 28px; padding: 0; justify-content: center; }
-}
 [data-theme^='apple'] .channel-tabs { display: flex; align-items: center; gap: 2px; width: 100%; padding: 2px 0 0; border-radius: 0; background: transparent; }
 [data-theme^='apple'] .channel-tabs button {
   padding: 4px 10px;
@@ -318,35 +297,36 @@
 }
 [data-theme='apple'] .channel-tabs button.on { background: rgba(0, 0, 0, 0.08); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06); }
 [data-theme='apple-dark'] .channel-tabs button.on { background: rgba(255, 255, 255, 0.12); color: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15); }
-[data-theme^='apple'] .tab-add { width: 24px; height: 24px; border-radius: 4px; display: inline-grid; place-items: center; background: transparent; border: none; color: var(--muted); cursor: pointer; transition: background .15s, color .15s; }
-[data-theme^='apple'] .tab-add:hover { background: rgba(255, 255, 255, 0.08); color: var(--text); }
 
 /* ---------- Buttons ---------- */
 [data-theme^='apple'] .icon-btn, [data-theme^='apple'] .side-head-btn, [data-theme^='apple'] .compose-btn, [data-theme^='apple'] .star-btn,
-[data-theme^='apple'] .ghost-btn, [data-theme^='apple'] .chip-btn, [data-theme^='apple'] .send-btn, [data-theme^='apple'] .invite-btn {
+[data-theme^='apple'] .ghost-btn, [data-theme^='apple'] .chip-btn, [data-theme^='apple'] .send-btn {
   transition: background-color .15s ease, transform .12s var(--ap-spring), box-shadow .15s, color .15s;
 }
 [data-theme^='apple'] .icon-btn:active, [data-theme^='apple'] .side-head-btn:active, [data-theme^='apple'] .compose-btn:active,
-[data-theme^='apple'] .ghost-btn:active, [data-theme^='apple'] .chip-btn:active, [data-theme^='apple'] .invite-btn:active { transform: scale(.93); }
+[data-theme^='apple'] .ghost-btn:active, [data-theme^='apple'] .chip-btn:active { transform: scale(.93); }
 [data-theme^='apple'] .icon-btn { border-radius: 9px; }
-[data-theme^='apple'] .ghost-btn, [data-theme^='apple'] .huddle-btn, [data-theme^='apple'] .member-stack, [data-theme^='apple'] .chip-btn, [data-theme^='apple'] .invite-btn { border-radius: 999px; }
+[data-theme^='apple'] .ghost-btn, [data-theme^='apple'] .ask-ok, [data-theme^='apple'] .huddle-btn, [data-theme^='apple'] .member-stack, [data-theme^='apple'] .chip-btn { border-radius: 999px; }
 [data-theme^='apple'] .send-btn {
   border-radius: 999px; background: var(--accent); color: #fff; font-weight: 600;
   box-shadow: inset 0 .5px 0 rgba(255, 255, 255, .3), 0 1px 2px color-mix(in srgb, var(--accent) 40%, transparent);
 }
 [data-theme^='apple'] .send-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, white); }
 [data-theme^='apple'] .send-btn:active:not(:disabled) { transform: scale(.95); }
-[data-theme^='apple'] .send-btn:disabled { opacity: .4; }
+[data-theme^='apple'] .send-btn.danger, [data-theme^='apple'] .send-btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 82%, #000); box-shadow: none; }
+/* Off, not faded: a pale accent made the label hard to read. */
+[data-theme^='apple'] .send-btn:disabled { opacity: 1; background: var(--t3); color: var(--muted); box-shadow: none; }
 
 /* ---------- Messages ---------- */
-[data-theme^='apple'] .message-list { padding: 12px 0 16px; }
+[data-theme^='apple'] .message-list:not(.virtual) { padding: 12px 0 16px; }
 [data-theme^='apple'] .msg { margin: 0 10px; padding: var(--msg-pad-y) 14px; border-radius: 14px; transition: background-color .15s ease; }
-[data-theme^='apple'] .msg:hover { background: var(--t1); }
+/* Joins, topic changes and the like: quiet lines under the text column, close together. */
+[data-theme^='apple'] .msg.system { padding-block: 2px; padding-left: 62px; }
+@media (hover: hover) { [data-theme^='apple'] .msg:not(.pinned):hover { background: var(--t1); } }
 [data-theme^='apple'] .avatar { border-radius: 30%; }
 [data-theme^='apple'] .msg .meta b, [data-theme^='apple'] .msg .meta strong { font-weight: 600; letter-spacing: -.012em; }
 [data-theme^='apple'] .msg .text { font-size: 15px; line-height: 1.5; letter-spacing: -.01em; }
 [data-theme^='apple'] .msg .actions { border-radius: 12px; background: var(--menu-bg); backdrop-filter: var(--ap-blur); -webkit-backdrop-filter: var(--ap-blur); box-shadow: var(--lift); }
-[data-theme^='apple'] .msg.pinned { border-radius: 14px; }
 [data-theme^='apple'] .day-divider { font-size: 12px; font-weight: 600; letter-spacing: .01em; }
 [data-theme^='apple'] .day-divider::before, [data-theme^='apple'] .day-divider::after { background: var(--hair-c); height: .5px; }
 [data-theme^='apple'] .day-divider span { border: 0; background: var(--t2); color: var(--muted); padding: 3px 12px; }
@@ -370,12 +350,11 @@
 /* ---------- Floating surfaces: material, spring in ---------- */
 [data-theme^='apple'] .menu, [data-theme^='apple'] .popover {
   border-radius: 14px; background: var(--menu-bg); box-shadow: var(--pop);
-  backdrop-filter: var(--ap-blur); -webkit-backdrop-filter: var(--ap-blur);
+  backdrop-filter: none; -webkit-backdrop-filter: none;
   animation: ap-pop .26s var(--ap-pop) both; transform-origin: var(--ap-origin, 50% 0);
 }
 [data-theme^='apple'] .modal, [data-theme^='apple'] .palette {
   border-radius: 22px; background: var(--menu-bg); box-shadow: var(--pop);
-  backdrop-filter: blur(50px) saturate(190%); -webkit-backdrop-filter: blur(50px) saturate(190%);
   animation: ap-sheet .42s var(--ap-spring) both;
 }
 [data-theme^='apple'] .modal-scrim, [data-theme^='apple'] .scrim { background: var(--scrim); animation: ap-fade .3s ease both; }
@@ -407,6 +386,7 @@
   [data-theme^='apple'] .channel-title h2 { font-size: 22px; }
   [data-theme^='apple'] .channel-head { padding: 12px 14px 0; }
   [data-theme^='apple'] .msg { margin: 0 4px; padding: var(--msg-pad-y) 10px; }
+  [data-theme^='apple'] .msg.system { padding-left: 58px; }
   [data-theme^='apple'] .composer { padding: 0 10px max(10px, env(safe-area-inset-bottom)); }
   /* Bottom tab bar: frosted, accent for the current tab, like iOS */
   [data-theme^='apple'] .shell .tabbar {
@@ -417,7 +397,7 @@
   [data-theme^='apple'] .tabbar button span { font-weight: 500; letter-spacing: .005em; }
   [data-theme^='apple'] .tabbar button.on { color: var(--accent); }
   [data-theme^='apple'] .tabbar button.on::before { display: none; }
-  [data-theme^='apple'] .channel-title :is(.topic, .topic-divider), [data-theme^='apple'] .invite-btn { display: none; }
+  [data-theme^='apple'] .channel-title .topic { display: none; }
   [data-theme^='apple'] .starter-cards { gap: 10px; }
 }
 
@@ -431,8 +411,8 @@
 @media (prefers-reduced-transparency: reduce) {
   [data-theme^='apple'] .sidebar, [data-theme^='apple'] .topbar, [data-theme^='apple'] .menu, [data-theme^='apple'] .popover,
   [data-theme^='apple'] .modal, [data-theme^='apple'] .palette, [data-theme^='apple'] .msg .actions { backdrop-filter: none; -webkit-backdrop-filter: none; }
-  [data-theme='apple'] { --side-bg: #f2f2f5; --menu-bg: #fff; }
-  [data-theme='apple-dark'] { --side-bg: #232326; --menu-bg: #2c2c2e; }
+  [data-theme='apple'] { --side-bg: #f2f2f5; }
+  [data-theme='apple-dark'] { --side-bg: #232326; }
 }
 @media (prefers-contrast: more) {
   [data-theme='apple'] { --hair-c: rgba(0, 0, 0, .35); --muted: #4a4a4f; }
@@ -443,18 +423,56 @@
 /* On a wide screen a channel has no floating top bar: its head carries back and forward, the sidebar opener
    and Do Not Disturb, and the title, tabs and actions share one row. A narrow head puts the tabs on a row
    of their own. */
-.head-nav, .head-dnd { display: none; }
+.head-nav, .head-dnd, .head-menu, .menu-narrow, .menu-phone { display: none; }
 [data-theme^='apple'] .channel-head { container-type: inline-size; }
-/* The title takes what the tabs and actions leave (the topic, then the name, shorten first), so its own width
-   never pushes the actions onto a second row. */
-[data-theme^='apple'] .channel-head-top { flex-wrap: wrap; row-gap: 6px; }
-[data-theme^='apple'] .channel-head-top .channel-title { flex: 1 1 0; min-width: 120px; }
+/* Channel head: the name leads and keeps its width, the topic takes what is left, then the tabs and the actions.
+   A narrow head gives things up in this order: topic, extra faces and the bell (the More menu has the levels),
+   the tabs' labels, the members button. Everything dropped is in the More menu or the details. */
+[data-theme^='apple'] .channel-head-top .channel-title { flex: 1 1 0; min-width: 72px; gap: 4px; }
 [data-theme^='apple'] .channel-title h2 { flex-shrink: 0; max-width: 100%; }
 [data-theme^='apple'] .channel-title .title-btn { flex-shrink: 1; min-width: 0; }
 [data-theme^='apple'] .channel-name { overflow: hidden; text-overflow: ellipsis; }
-[data-theme^='apple'] .channel-head-top .channel-tabs { width: auto; flex: none; padding: 0; }
-@container (max-width: 1000px) {
-  [data-theme^='apple'] .channel-head-top .channel-tabs { order: 5; flex-basis: 100%; overflow-x: auto; scrollbar-width: none; }
+[data-theme^='apple'] .channel-title button.topic { flex: 0 1 auto; max-width: none; min-height: 28px; padding: 0 8px; border-radius: 6px; text-align: left; }
+[data-theme^='apple'] .channel-title button.topic:hover { background: var(--hover); color: var(--text); }
+[data-theme^='apple'] .channel-head-top .channel-tabs { width: auto; flex: none; padding: 0; overflow: visible; }
+[data-theme^='apple'] .channel-head-top .channel-tabs button:focus-visible { outline-offset: -1px; }
+[data-theme^='apple'] .channel-head-top .head-actions { gap: 4px; }
+/* The head blurs what is behind it, and a blur can't see through its parent's, so its menus are solid. */
+[data-theme^='apple'] .channel-head .menu { background: var(--surface); }
+[data-theme^='apple'] .channel-head-top .member-stack { border: 0; background: none; box-shadow: none; }
+[data-theme^='apple'] .channel-head-top .member-stack:hover { background: var(--hover); }
+@media (min-width: 769px) {
+  [data-theme^='apple'] .channel-head:has(> .channel-head-top) { padding-block: 10px; }
+  @container (max-width: 900px) {
+    [data-theme^='apple'] .channel-head-top :is(.topic, .head-bell, .member-avatars .avatar:nth-child(n+2)) { display: none; }
+    [data-theme^='apple'] .channel-head-top .menu-narrow { display: block; }
+  }
+  @container (max-width: 700px) {
+    [data-theme^='apple'] .channel-head-top .channel-tabs button:not(.on) .tab-label { display: none; }
+  }
+  @container (max-width: 560px) {
+    [data-theme^='apple'] .channel-head-top :is(.tab-label, .member-stack) { display: none; }
+  }
+}
+/* Phone: the head is the top bar too. One row for the channel list, the name and the actions, one for the tabs. */
+@media (max-width: 768px) {
+  [data-theme^='apple'] .shell.in-channel { --topbar: 48px; }
+  [data-theme^='apple'] .shell.in-channel .topbar { display: none; }
+  [data-theme^='apple'] .shell.in-channel .panel { top: 0; padding-top: env(safe-area-inset-top); }
+  [data-theme^='apple'] .channel-head:has(> .channel-head-top) { padding: env(safe-area-inset-top) 8px 0; }
+  [data-theme^='apple'] .channel-head-top { flex-wrap: wrap; gap: 0 4px; }
+  [data-theme^='apple'] .channel-head-top > .channel-title { min-height: 48px; }
+  [data-theme^='apple'] .channel-head-top .channel-title h2 { font-size: 17px; }
+  [data-theme^='apple'] .channel-head-top .channel-tabs { order: 5; flex: 1 0 100%; height: 44px; padding-bottom: 2px; align-items: stretch; overflow-x: auto; scrollbar-width: none; }
+  [data-theme^='apple'] .channel-head-top .channel-tabs button { height: auto; padding: 0 9px; border-block: 4px solid transparent; border-radius: 10px; background-clip: padding-box; box-shadow: none; }
+  [data-theme^='apple'] .channel-head-top :is(.head-menu, .head-icon) { display: inline-grid; width: 40px; height: 40px; }
+  [data-theme^='apple'] .channel-head-top .title-btn { min-height: 40px; }
+  [data-theme^='apple'] .channel-head-top .head-actions { gap: 0; }
+  [data-theme^='apple'] .channel-head-top .member-stack { height: 40px; }
+  [data-theme^='apple'] .channel-head-top :is(.star-btn, .head-bell, .head-dnd, .member-avatars .avatar:nth-child(n+2)) { display: none; }
+  [data-theme^='apple'] .channel-head-top :is(.menu-narrow, .menu-phone) { display: block; }
+  [data-theme^='apple'] .channel-head-top .menu { max-height: calc(100dvh - 130px); overflow-y: auto; }
+  [data-theme^='apple'] .channel-head-top .menu button { min-height: 40px; }
 }
 @media (min-width: 769px) {
   [data-theme^='apple'] .shell.in-channel .topbar { display: none; }
@@ -478,7 +496,14 @@
 @media (max-width: 768px) {
   [data-theme^='apple'] .composer-actions { flex-wrap: nowrap; }
   [data-theme^='apple'] .composer-actions .btn-label { display: none; }
-  [data-theme^='apple'] .composer-actions .send-btn { padding: 8px 12px; }
+  [data-theme^='apple'] .composer-actions .send-btn { padding: 8px 12px; min-height: 40px; }
+  [data-theme^='apple'] .composer-actions .ghost-btn { min-height: 40px; }
+  [data-theme^='apple'] .composer-actions .icon-btn { width: 40px; height: 40px; }
+  /* Before anything is typed it is one row: attach, record, send. The rest comes with the keyboard. */
+  [data-theme^='apple'] .composer-box.idle:not(:focus-within) { display: flex; align-items: center; padding-block: 4px; }
+  [data-theme^='apple'] .composer-box.idle:not(:focus-within) textarea { flex: 1; min-width: 0; }
+  [data-theme^='apple'] .composer-box.idle:not(:focus-within) .composer-actions { flex: none; }
+  [data-theme^='apple'] .composer-box.idle:not(:focus-within) :is(.spacer, .ghost-btn, .icon-btn:not(.attach-btn, [aria-label='Record audio clip'])) { display: none; }
 }
 
 /* "Someone is typing" floats above the composer while it is true instead of keeping an empty row. */
