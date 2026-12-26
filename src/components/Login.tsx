@@ -11,7 +11,7 @@ import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { SiteFrame } from './Site.tsx';
 import { Mascot } from './SiteShots.tsx';
 import '../signin.css';
-import { friendlyAuthError, requestPasswordReset, resendConfirmation, signInOptions, signInWithPassword, signInWithProvider, signUpWithPassword, type Provider } from '../auth.ts';
+import { EMAIL_SIGN_IN, friendlyAuthError, requestPasswordReset, resendConfirmation, signInOptions, signInWithPassword, signInWithProvider, signUpWithPassword, type Provider } from '../auth.ts';
 
 interface Props {
   invite: string;
@@ -60,7 +60,7 @@ function strength(password: string): string | null {
 }
 
 const SUBTITLES: Record<Mode, string> = {
-  signin: 'Welcome back. Sign in with your email and password.',
+  signin: EMAIL_SIGN_IN ? 'Welcome back. Sign in with your email and password.' : 'New or returning, you use the same button.',
   signup: 'Create an account to join your team.',
   forgot: "Enter your email and we'll send you a reset link.",
   // These two say who the email went to instead (below).
@@ -87,11 +87,12 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
   // A provider sign-in that failed comes back with ?error=<code>.
   const [formError, setFormError] = useState<string | null>(() => {
     const code = new URLSearchParams(window.location.search).get('error');
-    return code ? friendlyAuthError({ code, message: 'Sign-in with that provider failed. Try again or use your email.' }) : null;
+    return code ? friendlyAuthError({ code, message: `Sign-in with that provider failed. Try again${EMAIL_SIGN_IN ? ' or use your email' : ''}.` }) : null;
   });
   const [busy, setBusy] = useState<Busy>(null);
   // The providers the server has keys for (empty until known, so no button leads nowhere).
   const [enabled, setEnabled] = useState<Provider[]>([]);
+  const [options, setOptions] = useState<'loading' | 'ready' | 'failed'>('loading');
   // False when the server's last confirmation or reset email was refused by the email provider.
   const [mailOk, setMailOk] = useState(true);
   const shownError = formError || error;
@@ -99,8 +100,16 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
   const errorRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => { if (shownError) errorRef.current?.scrollIntoView({ block: 'nearest' }); }, [shownError]);
 
+  function loadOptions() {
+    setOptions('loading');
+    signInOptions().then(
+      (o) => { setEnabled(o.providers); setMailOk(o.emailWorking); setOptions('ready'); },
+      (err) => { console.warn('sign-in options unavailable', err); setOptions('failed'); },
+    );
+  }
+
   useEffect(() => {
-    signInOptions().then((o) => { setEnabled(o.providers); setMailOk(o.emailWorking); }, (err) => console.warn('sign-in options unavailable', err));
+    loadOptions();
     const url = new URL(window.location.href);
     if (url.searchParams.has('error')) {
       url.searchParams.delete('error');
@@ -214,11 +223,11 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
   const providers = PROVIDERS.filter((p) => enabled.includes(p.id));
   const providerButtons = providers.length > 0 && (
     <>
-      <div className="ap-si-divider">or continue with</div>
+      {EMAIL_SIGN_IN && <div className="ap-si-divider">or continue with</div>}
       <div className="si-providers">
         {providers.map((p) => (
           <button key={p.id} type="button" className="si-provider" disabled={!!busy} onClick={() => void provider(p.id)}>
-            {p.icon}<span>{busy === p.id ? 'Opening…' : p.label}</span>
+            {p.icon}<span>{busy === p.id ? 'Opening…' : EMAIL_SIGN_IN ? p.label : `Continue with ${p.label}`}</span>
           </button>
         ))}
       </div>
@@ -229,7 +238,26 @@ export function Login({ invite, onInvite, error, signedIn, onSignOut, onBack, in
     <p className="ap-si-error" role="status">Confirmation and reset emails aren’t going out right now.{providers.length ? ' You can still sign in with ' + providers.map((p) => p.label).join(' or ') + '.' : ' Try again later.'}</p>
   );
 
+  // Without the email form the provider buttons are the only way in, so waiting and failing need saying.
+  function providersOnly() {
+    return (
+      <>
+        {options === 'loading' && <p className="ap-si-sub" role="status">Connecting to Relay. This can take a minute if it’s been quiet.</p>}
+        {(options === 'failed' || (options === 'ready' && !providers.length)) && (
+          <>
+            <p className="ap-si-error" role="alert">Couldn’t load the sign-in options.</p>
+            <button type="button" className="ap-pill quiet full" onClick={loadOptions}>Try again</button>
+          </>
+        )}
+        {providerButtons}
+        <div className="ap-si-divider">Have an invite?</div>
+        {inviteField}
+      </>
+    );
+  }
+
   function forms() {
+    if (!EMAIL_SIGN_IN && mode !== 'verify') return providersOnly();
     switch (mode) {
       case 'signin':
         return (
