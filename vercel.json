@@ -2,6 +2,20 @@
   "framework": "vite",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "redirects": [
+    {
+      "source": "/",
+      "has": [{ "type": "host", "value": "slack-reverse.vercel.app" }],
+      "destination": "https://relayhq-app.pages.dev/",
+      "permanent": false
+    },
+    {
+      "source": "/:path*",
+      "has": [{ "type": "host", "value": "slack-reverse.vercel.app" }],
+      "destination": "https://relayhq-app.pages.dev/:path*",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     { "source": "/p/:token", "destination": "https://relay-server-m7b5.onrender.com/p/:token" },
     { "source": "/form/:token", "destination": "https://relay-server-m7b5.onrender.com/form/:token" },

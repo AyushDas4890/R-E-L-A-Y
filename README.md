@@ -1,9 +1,9 @@
 <div align="center">
 
-<a href="https://slack-reverse.vercel.app"><img src="docs/readme/banner.svg" alt="Relay: team chat that talks back" width="100%"></a>
+<a href="https://relayhq-app.pages.dev"><img src="docs/readme/banner.svg" alt="Relay: team chat that talks back" width="100%"></a>
 
 <p>
-  <a href="https://slack-reverse.vercel.app"><img alt="Live demo" src="https://img.shields.io/badge/live%20demo-slack--reverse.vercel.app-9df5c5?style=for-the-badge&labelColor=1a0b07"></a>
+  <a href="https://relayhq-app.pages.dev"><img alt="Live demo" src="https://img.shields.io/badge/live%20demo-relayhq--app.pages.dev-9df5c5?style=for-the-badge&labelColor=1a0b07"></a>
   <img alt="React 19" src="https://img.shields.io/badge/React-19-f0b07a?style=for-the-badge&logo=react&logoColor=f0b07a&labelColor=1a0b07">
   <img alt="Node 24" src="https://img.shields.io/badge/Node-24-f0b07a?style=for-the-badge&logo=nodedotjs&logoColor=f0b07a&labelColor=1a0b07">
   <img alt="WebRTC" src="https://img.shields.io/badge/WebRTC-huddles-f0b07a?style=for-the-badge&logo=webrtc&logoColor=f0b07a&labelColor=1a0b07">
@@ -12,9 +12,9 @@
 
 **A Slack-style team chat with every premium feature unlocked, a bot teammate and a brand-new look.**
 
-### 🌐 Try it live: **[slack-reverse.vercel.app](https://slack-reverse.vercel.app)**
+### 🌐 Try it live: **[relayhq-app.pages.dev](https://relayhq-app.pages.dev)**
 
-<a href="https://slack-reverse.vercel.app"><img alt="Open Relay" src="https://img.shields.io/badge/%E2%96%B6%20%20Open%20Relay-slack--reverse.vercel.app-f0b07a?style=for-the-badge&labelColor=120806"></a>
+<a href="https://relayhq-app.pages.dev"><img alt="Open Relay" src="https://img.shields.io/badge/%E2%96%B6%20%20Open%20Relay-relayhq--app.pages.dev-f0b07a?style=for-the-badge&labelColor=120806"></a>
 
 <sub>Sign in with email and password, Google, GitHub or Microsoft. The server sleeps when idle, so the first visit can take up to a minute to connect.</sub>
 
@@ -26,7 +26,7 @@
 
 ## 🎬 Take the tour
 
-> Everything below is from the live site. Open **[slack-reverse.vercel.app](https://slack-reverse.vercel.app)** to try it yourself.
+> Everything below is from the live site. Open **[relayhq-app.pages.dev](https://relayhq-app.pages.dev)** to try it yourself.
 
 <table>
 <tr>
@@ -36,7 +36,7 @@
 
 A motion-graphic landing page with a robot that follows your cursor, a live demo chat and a scroll-driven tour of the product.
 
-<a href="https://slack-reverse.vercel.app"><img src="docs/readme/hero.jpg" alt="Relay home page: Team chat that talks back, with the Relay robot and a live demo chat"></a>
+<a href="https://relayhq-app.pages.dev"><img src="docs/readme/hero.jpg" alt="Relay home page: Team chat that talks back, with the Relay robot and a live demo chat"></a>
 
 </td>
 <td width="50%" valign="top">
@@ -45,7 +45,7 @@ A motion-graphic landing page with a robot that follows your cursor, a live demo
 
 A 3D stage where the scene and the card tilt toward your cursor. Sign in with email and password, Google, GitHub or Microsoft, with an optional invite code.
 
-<a href="https://slack-reverse.vercel.app"><img src="docs/readme/signin.jpg" alt="Relay sign-in page with a 3D robot and a glass card offering email, Google, GitHub and Microsoft sign-in"></a>
+<a href="https://relayhq-app.pages.dev"><img src="docs/readme/signin.jpg" alt="Relay sign-in page with a 3D robot and a glass card offering email, Google, GitHub and Microsoft sign-in"></a>
 
 </td>
 </tr>
@@ -252,7 +252,7 @@ Without Supabase settings, state persists to `data/db.json` and accounts and ses
 
 ## 🚀 Deploy
 
-The live instance runs this setup: the UI at **[slack-reverse.vercel.app](https://slack-reverse.vercel.app)** (Vercel) and the server at **[relay-server-m7b5.onrender.com](https://relay-server-m7b5.onrender.com/healthz)** (Render).
+The live instance runs this setup: the UI at **[relayhq-app.pages.dev](https://relayhq-app.pages.dev)** (Cloudflare Pages) and the server at **[relay-server-m7b5.onrender.com](https://relay-server-m7b5.onrender.com/healthz)** (Render).
 
 Relay needs a long-running server for WebSockets, so the server runs on a WebSocket-capable host and the UI on Vercel.
 
