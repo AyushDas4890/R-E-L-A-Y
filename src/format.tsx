@@ -13,8 +13,10 @@ export function safeUrl(url: string | undefined): string | undefined {
   return url && /^(https?:|data:(image|video|audio|text|application)\/|blob:)/i.test(url) ? url : undefined;
 }
 
+// Kept, because making a formatter is slow and every message on screen asks for a time.
+const clock = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' });
 export function timeLabel(ts: number): string {
-  return new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return clock.format(ts);
 }
 
 export const fileSize = (bytes: number): string => (bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);

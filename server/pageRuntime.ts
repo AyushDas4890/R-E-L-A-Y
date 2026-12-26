@@ -50,12 +50,16 @@ export function createPageRuntime(deps: PageDeps) {
   let timer: NodeJS.Timeout | undefined;
 
   // ---- Saving: the same debounce as the workspace document, per piece ----
+  let waitingSince = 0;
   function schedule(ms = 250): void {
     clearTimeout(timer);
-    timer = setTimeout(() => void flush(), ms);
+    waitingSince ||= Date.now();
+    // While people keep typing it is written every 2 seconds.
+    timer = setTimeout(() => void flush(), Math.max(0, Math.min(ms, waitingSince + Math.max(ms, 2000) - Date.now())));
   }
   async function flush(): Promise<void> {
     clearTimeout(timer);
+    waitingSince = 0;
     let failed = false;
     if (indexDirty) {
       indexDirty = false;

@@ -259,3 +259,12 @@ test('each person’s own space is theirs alone', async () => {
 test('the server is still up after all of that', async () => {
   assert.ok(await alive());
 });
+
+test('renaming a workspace to something that is not text does nothing', async () => {
+  const owner = await Tab.join('owner1');
+  const name = owner.snap.workspace.name;
+  for (const bad of [null, 7, {}, ['x']]) assert.deepEqual((await owner.ask({ t: 'renameWorkspace', name: bad })).filter((e) => e.t === 'error'), []);
+  owner.send({ t: 'refresh' });
+  await sleep(150);
+  assert.equal(owner.snap.workspace.name, name);
+});

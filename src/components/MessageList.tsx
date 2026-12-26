@@ -15,8 +15,7 @@ import { Icon } from './Icon.tsx';
 import { confirmDialog, promptDialog, toast } from '../dialogs.ts';
 import { canStillEdit, editClosesAt, editedTitle } from '../editWindow.ts';
 import { actorFromSnapshot } from '../pipelineView.ts';
-import { AddToPipeline } from './AddToPipeline.tsx';
-import { RecordDecision } from './DecisionsView.tsx';
+import { AddToPipeline, RecordDecision } from '../views.tsx';
 
 // Re-renders once when the editing window of the viewer's own message closes, so Edit disappears on time.
 function useEditWindow(m: Message, mine: boolean): boolean {

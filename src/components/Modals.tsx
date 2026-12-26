@@ -3,25 +3,13 @@ import { PLAN_FEATURES } from '../types.ts';
 import { useRelayCtx } from '../ctx.ts';
 import { channelLabel, timeLabel } from '../format.tsx';
 import { Icon } from './Icon.tsx';
+import { trapTab } from '../trapTab.ts';
 
 // The Workflows page lives in its own file; App has always taken it from here.
 export { WorkflowsView } from './WorkflowsView.tsx';
 
 // Modals can stack (a confirm opened from inside another modal), so only the newest one answers Escape.
 const openModals: object[] = [];
-
-/** Keeps Tab and Shift+Tab inside the dialog: from the last focusable control Tab wraps to the first, and back. */
-export function trapTab(e: React.KeyboardEvent<HTMLElement>) {
-  if (e.key !== 'Tab') return;
-  const focusable = [...e.currentTarget.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
-    .filter((el) => !(el as HTMLButtonElement).disabled && el.offsetParent !== null);
-  if (focusable.length === 0) { e.preventDefault(); return; }
-  const first = focusable[0];
-  const last = focusable[focusable.length - 1];
-  const active = document.activeElement;
-  if (e.shiftKey && (active === first || active === e.currentTarget)) { e.preventDefault(); last.focus(); }
-  else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
-}
 
 // `actions` sit in the header beside Close; `tall` holds one height while the content changes (tabs).
 export function Modal({ title, onClose, children, wide, tall, actions }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean; tall?: boolean; actions?: React.ReactNode }) {

@@ -121,6 +121,11 @@ kbd { font: 11px var(--font); border: 1px solid var(--line); border-radius: 5px;
 .banner.error { background: #8f2437; }
 .banner .icon-btn { width: 24px; height: 24px; display: grid; place-items: center; color: inherit; }
 .empty { flex: 1; display: grid; place-content: center; text-align: center; padding: 20px; }
+/* A view still being downloaded (views.tsx): blank at first, so a quick one doesn't flash a message. */
+.part-wait { flex: 1; display: grid; place-content: center; }
+.part-wait::after { content: 'Loading…'; color: var(--muted); font-size: 13px; opacity: 0; animation: part-wait .2s .5s forwards; }
+@keyframes part-wait { to { opacity: 1; } }
+.empty .part-actions { display: flex; gap: 8px; justify-content: center; margin-top: 16px; }
 
 .ghost-btn { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 13px; }
 .ghost-btn:hover:not(:disabled), .ghost-btn.on { border-color: var(--accent); background: var(--hover); }

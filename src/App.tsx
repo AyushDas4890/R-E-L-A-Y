@@ -8,56 +8,70 @@ import { ResetPassword } from './components/ResetPassword.tsx';
 import { Boot } from './components/Boot.tsx';
 import { useRoute } from './components/Site.tsx';
 import { landingUrl } from './landing.ts';
-import { gsap } from 'gsap';
+import { gsap } from './loads.ts';
 import { Avatar } from './components/Avatar.tsx';
-import { Composer } from './components/Composer.tsx';
-import { CallOverlay, HuddleBar } from './components/Huddle.tsx';
 import { useCallSwitches, useHuddleCalls } from './huddle-call.ts';
-import { MessageList } from './components/MessageList.tsx';
-import { UserSettings } from './components/UserSettings.tsx';
 import {
+  AdminModal,
+  Backdrop,
+  CalendarApp,
+  CallOverlay,
+  CanvasPanel,
+  CompanyNav,
+  Composer,
+  DecisionsView,
+  DetailsPanel,
+  DirectoryView,
+  DmsView,
+  HomeScreen,
+  HomeView,
+  HuddleBar,
+  HuddlesView,
+  InboxView,
+  InviteModal,
+  LibraryView,
+  ListPanel,
+  MessageList,
+  MyTasksView,
   NewChannelModal,
+  PageTree,
+  PageView,
+  PipelinesView,
   PlanModal,
+  RailSpaces,
+  SavedView,
   ScheduledModal,
   SchedulePicker,
   SearchPalette,
   ShortcutsModal,
-  trapTab,
+  SidebarBrand,
+  SidebarSearch,
+  SidebarUser,
+  SideResize,
+  SideScroll,
+  TeamspaceModal,
+  TermsGate,
+  ThreadPanel,
+  UserSettings,
+  WhiteboardView,
   WorkflowsView,
-} from './components/Modals.tsx';
-import { CanvasPanel, DetailsPanel, ThreadPanel } from './components/Panels.tsx';
-import { AdminModal, TermsGate } from './components/Admin.tsx';
+  WorkspaceSwitcher,
+} from './views.tsx';
 import { seesAdminTab, type AdminTab } from './adminTabs.ts';
-import { ListPanel } from './components/Lists.tsx';
-import { DirectoryView, DmsView, HuddlesView, SavedView } from './components/Views.tsx';
-import { HomeScreen } from './components/HomeScreen.tsx';
-import { PipelinesView } from './components/PipelinesView.tsx';
-import { DecisionsView } from './components/DecisionsView.tsx';
-import { MyTasksView } from './components/MyTasksView.tsx';
-import { WhiteboardView } from './components/board/WhiteboardView.tsx';
-import { InviteModal, WorkspaceTile } from './components/Workspaces.tsx';
 import { canPost, isAdmin } from './premium.ts';
 import { keepWorkspaceLink } from './session.ts';
 import { INTERNAL } from './dnd.ts';
-import './dnd.css';
 import { dndPresets, useChannelLevels, useDnd, useMessageAlerts, usePrefsMigration, type ChannelLevel } from './notify.ts';
 import { clampSide, SIDE_DEFAULT, SIDE_MAX, SIDE_MIN, useAppearance } from './appearance.ts';
-import { Backdrop } from './components/Appearance.tsx';
 import { Icon, type IconName } from './components/Icon.tsx';
-import { PageTree, type NewPageOptions } from './components/pages/PageTree.tsx';
-import { CalendarApp } from './components/pages/CalendarApp.tsx';
-import { HomeView } from './components/pages/HomeView.tsx';
-import { InboxView } from './components/pages/InboxView.tsx';
-import { LibraryView } from './components/pages/LibraryView.tsx';
-import { TeamspaceModal } from './components/pages/TeamspaceModal.tsx';
+import type { NewPageOptions } from './components/pages/PageTree.tsx';
 import { pushRecent, recordRecent } from './recent.ts';
 import { nextChannel } from './shortcuts.ts';
-import { PageView } from './components/pages/PageView.tsx';
 import { confirmDialog, promptDialog, toast } from './dialogs.ts';
 import { personAction } from './connect.ts';
 import type { Permission } from './roles.ts';
-import { CompanyNav, RailSpaces, SidebarBrand, SidebarSearch, SidebarUser, SideResize, SideScroll, WorkspaceSwitcher } from './components/Sidebar.tsx';
 import { companyRows, pageLabel, personLabel, PLACE_NAME, type CompanyRow } from './sidebar.ts';
+import { trapTab } from './trapTab.ts';
 import type { Snapshot } from './types.ts';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 

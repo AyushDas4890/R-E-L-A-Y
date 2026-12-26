@@ -5,7 +5,8 @@ import { usePrefs } from './notify.ts';
 import { currentSession, SESSION_EVENT, signOutHere } from './auth.ts';
 import { dropWorkspaceLink, readWorkspaceLink, subjectOf } from './session.ts';
 import { TAB, outbox } from './outbox.ts';
-import { forgetUnsent, sendParked } from './unsent.ts';
+import { homeScreen, shell, useGate, warmViews } from './loads.ts';
+import { forgetUnsent, sendParked, takeDrafts } from './unsent.ts';
 import { pictures } from './pictures.ts';
 import type { Analytics, ClientEvent, ConnectionsState, HomeItem, PersonHit, ServerEvent, Snapshot, WorkspaceSummary } from './types.ts';
 import { toast } from './dialogs.ts';
@@ -222,12 +223,18 @@ export function useAuthToken(): { token: string | null; ready: boolean; signOut:
       .finally(() => { if (live) setReady(true); });
     const giveUp = setTimeout(() => setReady(true), 4000);
     void check().finally(() => clearTimeout(giveUp));
+    // Someone who was in a workspace here is most likely still signed in, and someone filling in the form is about
+    // to be: get the workspace's code ready meanwhile.
+    const ahead = () => { void shell.load(); };
+    if (readWorkspace()) ahead();
+    window.addEventListener('input', ahead, { once: true });
     const onVisible = () => { if (document.visibilityState === 'visible') void check(); };
     window.addEventListener(SESSION_EVENT, check);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       live = false;
       clearTimeout(giveUp);
+      window.removeEventListener('input', ahead);
       window.removeEventListener(SESSION_EVENT, check);
       document.removeEventListener('visibilitychange', onVisible);
     };
@@ -272,6 +279,8 @@ export function useRelay(session: Session | null, opts: { openPipelineItem?: (it
   const openPipelineItem = useRef(opts.openPipelineItem);
   openPipelineItem.current = opts.openPipelineItem;
   const pipelines = useRef<PipelineState | null>(null);
+  const typing = useRef(state.typing);
+  typing.current = state.typing;
   const [connected, setConnected] = useState(false);
   // In a workspace, so what is sent now arrives. (`connected` is true a moment earlier, before sign-in is done.)
   const [online, setOnline] = useState(false);
@@ -370,6 +379,7 @@ export function useRelay(session: Session | null, opts: { openPipelineItem?: (it
           }
           if (ev.t === 'init' || ev.t === 'home') {
             const here = ev.t === 'init' ? ev.snapshot.workspace.id : null;
+            if (ev.t === 'init') takeDrafts(ev.snapshot.me);
             if (here) place.current = here;
             for (const again of outbox.again(here)) ws.send(JSON.stringify(again));
             if (here) sendParked((parked) => ws.send(JSON.stringify(outbox.pack(parked, here))));
@@ -412,7 +422,9 @@ export function useRelay(session: Session | null, opts: { openPipelineItem?: (it
     window.addEventListener('online', retryNow);
     document.addEventListener('visibilitychange', retryNow);
     const sweep = setInterval(() => {
-      dispatch({ expireTyping: Date.now() });
+      const now = Date.now();
+      // Only when a note is due to go: every dispatch draws the whole app again.
+      if (Object.values(typing.current).some((users) => Object.values(users).some((until) => until <= now))) dispatch({ expireTyping: now });
       // Older messages that were loaded go away with this, so rather while nobody is looking.
       const since = agingSince.current;
       if (since && place.current && wsRef.current?.readyState === WebSocket.OPEN && (document.hidden || Date.now() - since > FRESH_COPY_MS)) {
@@ -471,7 +483,15 @@ export function useRelay(session: Session | null, opts: { openPipelineItem?: (it
     if (wsRef.current) authenticate(wsRef.current);
   }, []);
 
-  return { snap: state.snap, typing: state.typing, error: state.error, authError: state.authError, analytics: state.analytics, workspaces: state.workspaces, atHome: state.atHome, home: state.home, connections: state.connections, found: state.found, lastWorkspace: lastWorkspace.current, connected, online, epoch: state.epoch, send, listen, clearError, switchWorkspace, goHome };
+  // The code for a screen is downloaded beside the connection. If the connection wins, the loading screen stays.
+  const atHome = useGate(homeScreen, state.atHome) && state.atHome;
+  const signedIn = !!session;
+  useEffect(() => { if (signedIn) void shell.load(); }, [signedIn]);
+  const snap = useGate(shell, !!state.snap) ? state.snap : null;
+  const inside = !!snap;
+  useEffect(() => (inside ? warmViews() : undefined), [inside]);
+
+  return { snap, typing: state.typing, error: state.error, authError: state.authError, analytics: state.analytics, workspaces: state.workspaces, atHome, home: state.home, connections: state.connections, found: state.found, lastWorkspace: lastWorkspace.current, connected, online, epoch: state.epoch, send, listen, clearError, switchWorkspace, goHome };
 }
 
 // Read state lives on the server, so it follows the person to every device. The server stamps the
@@ -521,5 +541,5 @@ export function useUnread(snap: Snapshot | null, lastRead: Record<string, number
       if (mentionsUser(m.text, snap.me, snap.groups)) entry.mentions += 1;
     }
     return out;
-  }, [snap, lastRead]);
+  }, [snap?.messages, snap?.groups, snap?.me, lastRead]);
 }

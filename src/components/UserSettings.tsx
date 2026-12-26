@@ -5,7 +5,7 @@ import type { Appearance } from '../appearance.ts';
 import { AppearanceSettings } from './Appearance.tsx';
 import { Avatar } from './Avatar.tsx';
 import { Icon, type IconName } from './Icon.tsx';
-import { trapTab } from './Modals.tsx';
+import { trapTab } from '../trapTab.ts';
 import { confirmDialog } from '../dialogs.ts';
 
 export type SettingsTab = 'account' | 'profile' | 'appearance' | 'notifications' | 'keybinds';

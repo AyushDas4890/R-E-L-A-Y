@@ -12,8 +12,8 @@ export default defineConfig({
       output: {
         // Libraries change far less often than app code, so they get their own long-cached files.
         manualChunks: {
-          react: ['react', 'react-dom'],
-          gsap: ['gsap', 'gsap/ScrollTrigger', 'gsap/ScrollSmoother', 'gsap/SplitText'],
+          react: ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime'],
+          gsap: ['gsap'],
         },
       },
     },
