@@ -24,6 +24,6 @@ export const emojiByName = (name: string): string | undefined => BY_NAME.get(nam
 export function findEmoji(query: string, max = 60): EmojiEntry[] {
   const q = query.trim().toLowerCase().replace(/^:|:$/g, '').replace(/_/g, ' ');
   if (!q) return [];
-  const rank = (e: EmojiEntry) => (e.words.startsWith(`${q} `) ? 0 : e.words.startsWith(q) ? 1 : ` ${e.words}`.includes(` ${q}`) ? 2 : 3);
+  const rank = (e: EmojiEntry) => (e.name === q.replace(/ /g, '_') ? -1 : e.words.startsWith(`${q} `) ? 0 : e.words.startsWith(q) ? 1 : ` ${e.words}`.includes(` ${q}`) ? 2 : 3);
   return ALL.map((e, i) => ({ e, i, r: rank(e) })).filter((x) => x.r < 3).sort((a, b) => a.r - b.r || a.i - b.i).slice(0, max).map((x) => x.e);
 }

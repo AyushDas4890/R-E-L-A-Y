@@ -4,6 +4,8 @@ import { toast } from './dialogs.ts';
 import { messageBlocks } from './messageBlocks.ts';
 import type { Channel, User, UserGroup } from './types.ts';
 import { personLabel } from './sidebar.ts';
+import { customName, emojiUrl } from './customEmoji.ts';
+import { messageLinkId } from './messageLink.ts';
 
 export const EMOJI = ['👍', '❤️', '😂', '🎉', '🙏', '👀', '🔥', '✅', '🚀', '😮', '😢', '💯'];
 
@@ -11,6 +13,13 @@ export const EMOJI = ['👍', '❤️', '😂', '🎉', '🙏', '👀', '🔥', 
 // Anything else (javascript:, vbscript:, ...) is dropped.
 export function safeUrl(url: string | undefined): string | undefined {
   return url && /^(https?:|data:(image|video|audio|text|application)\/|blob:)/i.test(url) ? url : undefined;
+}
+
+/** An emoji as it is stored: a character, or :name: for one of the workspace's own. One that was removed shows its name. */
+export function Emoji({ value }: { value: string }) {
+  const name = customName(value);
+  const url = name ? safeUrl(emojiUrl(name)) : undefined;
+  return url ? <img className="emoji-img" src={url} alt={value} title={value} draggable={false} /> : <>{value}</>;
 }
 
 // Kept, because making a formatter is slow and every message on screen asks for a time.
@@ -50,7 +59,7 @@ export function channelLabel(ch: Channel, users: Record<string, User>, me: strin
   return personLabel(users[other], users);
 }
 
-const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(_[^_\n]+_)|(~[^~\n]+~)|(<@[\w-]+>)|(<!g:[\w-]+>)|(https?:\/\/[^\s<]+)|(#[a-z0-9_-]+)/gi;
+const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(_[^_\n]+_)|(~[^~\n]+~)|(<@[\w-]+>)|(<!g:[\w-]+>)|(<!(?:channel|here)>)|(:[a-z0-9_+]{2,32}:)|(https?:\/\/[^\s<]+)|(#[a-z0-9_-]+)/gi;
 
 function inline(text: string, users: Record<string, User>, keyBase: string, groups: UserGroup[] = []): ReactNode[] {
   const out: ReactNode[] = [];
@@ -67,7 +76,9 @@ function inline(text: string, users: Record<string, User>, keyBase: string, grou
     }
     if (at > last) out.push(text.slice(last, at));
     const key = `${keyBase}-${i++}`;
-    if (tok.startsWith('`')) out.push(<code key={key}>{tok.slice(1, -1)}</code>);
+    if (tok === '<!channel>' || tok === '<!here>') out.push(<span key={key} className="mention group">@{tok.slice(2, -1)}</span>);
+    else if (tok.startsWith(':')) out.push(emojiUrl(tok.slice(1, -1)) ? <Emoji key={key} value={tok} /> : tok);
+    else if (tok.startsWith('`')) out.push(<code key={key}>{tok.slice(1, -1)}</code>);
     else if (tok.startsWith('**')) out.push(<strong key={key}>{tok.slice(2, -2)}</strong>);
     else if (tok.startsWith('_')) out.push(<em key={key}>{tok.slice(1, -1)}</em>);
     else if (tok.startsWith('~')) out.push(<s key={key}>{tok.slice(1, -1)}</s>);
@@ -87,7 +98,8 @@ function inline(text: string, users: Record<string, User>, keyBase: string, grou
       );
     } else if (tok.startsWith('http')) {
       out.push(
-        <a key={key} href={tok} target="_blank" rel="noreferrer noopener">
+        // A link to a message opens here, not in a new tab (MessageRow catches the press).
+        <a key={key} href={tok} data-message={messageLinkId(tok, window.location.origin) ?? undefined} target="_blank" rel="noreferrer noopener">
           {tok}
         </a>,
       );

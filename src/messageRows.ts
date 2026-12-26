@@ -34,7 +34,7 @@ export function buildRows(messages: Message[], lastRead: number, me: string, new
       unreadPlaced = afterDivider = true;
     }
     // The divider starts a fresh run, so the first unread message shows its author.
-    const compact = !newDay && !afterDivider && !!prev && !prev.system && !m.system && prev.userId === m.userId && m.ts - prev.ts < COMPACT_GAP;
+    const compact = !newDay && !afterDivider && !!prev && !prev.system && !m.system && !m.inChannel && !prev.inChannel && prev.userId === m.userId && m.ts - prev.ts < COMPACT_GAP;
     rows.push({ kind: 'msg', key: m.id, m, compact });
     prev = m;
     prevDay = day;

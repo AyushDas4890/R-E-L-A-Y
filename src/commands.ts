@@ -16,6 +16,7 @@ export const COMMANDS: Command[] = [
   { id: 'go-pages', label: 'Go to Overview', keywords: ['home', 'pages', 'docs', 'wiki', 'notes'], group: 'Navigate' },
   { id: 'go-tasks', label: 'Go to My tasks', keywords: ['todo', 'due', 'work'], group: 'Navigate' },
   { id: 'go-activity', label: 'Go to Inbox', keywords: ['activity', 'updates', 'mentions', 'notifications', 'reactions'], group: 'Navigate' },
+  { id: 'go-threads', label: 'Go to Threads', keywords: ['replies', 'follow', 'conversations'], group: 'Navigate' },
   { id: 'go-dms', label: 'Go to Messages', keywords: ['dm', 'dms', 'direct messages'], group: 'Navigate' },
   { id: 'go-people', label: 'Go to People', keywords: ['directory', 'members', 'team'], group: 'Navigate' },
   { id: 'go-calendar', label: 'Go to Calendar', keywords: ['events', 'schedule', 'meetings'], group: 'Navigate' },

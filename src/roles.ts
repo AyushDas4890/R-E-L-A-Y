@@ -43,10 +43,10 @@ export function builtInRoles(): RoleDef[] {
   ];
 }
 
-// Roles saved before a permission existed don't list it. Everyone but guests gets it once; after that the saved
-// list counts, so an owner who takes it away keeps it away.
+// Roles saved before a permission existed don't list it. The built-in roles but Guest get it once, and so do
+// custom roles that can already create channels; after that the saved list counts, so taking it away lasts.
 export const withNewPermission = (roles: RoleDef[], perm: Permission): RoleDef[] =>
-  roles.map((r) => (r.id === 'guest' || r.permissions.includes(perm) ? r : { ...r, permissions: [...r.permissions, perm] }));
+  roles.map((r) => (r.id === 'guest' || (!r.builtIn && !r.permissions.includes('manageChannels')) || r.permissions.includes(perm) ? r : { ...r, permissions: [...r.permissions, perm] }));
 
 const COLOR = /^#[0-9a-f]{6}$/i;
 export const cleanPermissions = (list: unknown): Permission[] => (Array.isArray(list) ? [...new Set(list.filter((p): p is Permission => typeof p === 'string' && KNOWN.has(p)))] : []);

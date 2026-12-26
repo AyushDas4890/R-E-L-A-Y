@@ -1,3 +1,4 @@
+import { follows, unreadReplies } from '../threads.ts';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useRelayCtx } from '../ctx.ts';
 import { channelLabel, renderCanvas } from '../format.tsx';
@@ -44,6 +45,15 @@ const hasPointer = () => window.matchMedia('(hover: hover)').matches;
 export function ThreadPanel({ parentId, onClose }: { parentId: string; onClose: () => void }) {
   const { snap, send } = useRelayCtx();
   const parent = snap.messages.find((m) => m.id === parentId);
+  const replies = snap.messages.filter((m) => m.threadId === parentId);
+  const unread = unreadReplies(replies, snap.me, parentId, snap.prefs?.threads, snap.threadsSince ?? 0);
+  // Looking at a thread reads it; only while the tab is in front.
+  useEffect(() => {
+    const read = () => { if (unread > 0 && document.visibilityState === 'visible') send({ t: 'threadRead', id: parentId }); };
+    read();
+    document.addEventListener('visibilitychange', read);
+    return () => document.removeEventListener('visibilitychange', read);
+  }, [unread > 0, replies.length, parentId, send]);
   if (!parent) {
     return (
       <Panel title="Thread" onClose={onClose}>
@@ -55,24 +65,27 @@ export function ThreadPanel({ parentId, onClose }: { parentId: string; onClose: 
       </Panel>
     );
   }
-  const replies = snap.messages.filter((m) => m.threadId === parentId);
+  const following = follows(parent, replies, snap.me, snap.prefs?.threads, snap.groups);
   return (
     <Panel
       title="Thread"
       sub={whereOf(snap, parent.channelId)}
       onClose={onClose}
-      actions={replies.length > 0 && (
-        <button className="ghost-btn" title="Post a summary in this thread" onClick={() => send({ t: 'send', channelId: parent.channelId, text: '/summarize', threadId: parentId })}>
-          <Icon n="sparkles" /> Summarize
+      actions={<>
+        <button className="ghost-btn" aria-pressed={following} title={following ? 'Stop hearing about new replies' : 'Hear about new replies'} onClick={() => send({ t: 'threadFollow', id: parentId, on: !following })}>
+          <Icon n={following ? 'bell' : 'bellOff'} /> {following ? 'Following' : 'Follow'}
         </button>
-      )}
+        {replies.length > 0 && <button className="icon-btn" aria-label="Summarize" title="Post a summary in this thread" onClick={() => send({ t: 'send', channelId: parent.channelId, text: '/summarize', threadId: parentId })}>
+          <Icon n="sparkles" />
+        </button>}
+      </>}
     >
       <div className="panel-scroll thread-scroll">
         <MessageRow m={parent} compact={false} inThread />
         <div className="day-divider thread-count"><span>{replies.length === 0 ? 'No replies yet' : `${replies.length} ${replies.length === 1 ? 'reply' : 'replies'}`}</span></div>
         <MessageList messages={replies} inThread sameDayAs={parent.ts} />
       </div>
-      <Composer key={parentId} channelId={parent.channelId} threadId={parentId} placeholder="Reply in thread" autoFocus={hasPointer()} />
+      {snap.channels[parent.channelId]?.archived ? <p className="muted pad">This channel is archived, so the thread is closed.</p> : <Composer key={parentId} channelId={parent.channelId} threadId={parentId} placeholder="Reply in thread" autoFocus={hasPointer()} />}
     </Panel>
   );
 }

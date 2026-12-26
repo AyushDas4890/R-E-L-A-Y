@@ -5,17 +5,20 @@ import { BottomSheet } from '@astryxdesign/core/BottomSheet';
 import type { Message } from '../types.ts';
 import { useRelayCtx } from '../ctx.ts';
 import { buildRows, type Row } from '../messageRows.ts';
-import { dayLabel, EMOJI, fileSize, RichText, safeUrl, timeLabel } from '../format.tsx';
+import { dayLabel, Emoji, EMOJI, fileSize, RichText, safeUrl, timeLabel } from '../format.tsx';
 import { useDismiss } from '../dismiss.ts';
 import { decodeMentions, encodeMentions } from '../mentions.ts';
 import { pictures } from '../pictures.ts';
-import { isAdmin, plainText } from '../premium.ts';
+import { gistOf, isAdmin } from '../premium.ts';
 import { Avatar } from './Avatar.tsx';
 import { Icon } from './Icon.tsx';
 import { confirmDialog, promptDialog, toast } from '../dialogs.ts';
 import { canStillEdit, editClosesAt, editedTitle } from '../editWindow.ts';
 import { actorFromSnapshot } from '../pipelineView.ts';
-import { AddToPipeline, RecordDecision } from '../views.tsx';
+import { AddToPipeline, EmojiPicker, ForwardDialog, RecordDecision } from '../views.tsx';
+import { ForwardedMessage, LinkedMessage, PollCard } from './MessageExtras.tsx';
+import { linkedMessage, messageLink } from '../messageLink.ts';
+import '../chat.css';
 
 // Re-renders once when the editing window of the viewer's own message closes, so Edit disappears on time.
 function useEditWindow(m: Message, mine: boolean): boolean {
@@ -66,17 +69,28 @@ const fullTime = (ts: number) => new Date(ts).toLocaleString(undefined, { dateSt
 const lastReply = (ts: number) => (new Date(ts).toDateString() === new Date().toDateString() ? timeLabel(ts) : new Date(ts).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
 
 export function MessageRow({ m, compact, inThread }: { m: Message; compact: boolean; inThread?: boolean }) {
-  const { snap, send, openThread, openPipelineItem, openDecision } = useRelayCtx();
+  const { snap, send, openThread, openPipelineItem, openDecision, openMessage, markUnread } = useRelayCtx();
   const [editing, setEditing] = useState(false);
   // Mentions read as names while editing and are saved as ids again.
   const [draft, setDraft] = useState<ReturnType<typeof decodeMentions>>({ text: '', mentions: [] });
   const [picker, setPicker] = useState(false);
   const pickerRef = useRef<HTMLDivElement>(null);
   useDismiss(pickerRef, picker, () => setPicker(false));
+  // Menus of the toolbar open towards the side with room: below, unless the list ends too soon and there is more above.
+  const [up, setUp] = useState(false);
+  const side = (e: MouseEvent, height: number) => {
+    const bar = e.currentTarget.getBoundingClientRect();
+    const list = e.currentTarget.closest('.message-list, .panel-scroll')?.getBoundingClientRect() ?? { top: 0, bottom: window.innerHeight };
+    setUp(list.bottom - bar.bottom < height && bar.top - list.top > list.bottom - bar.bottom);
+  };
+  const [more, setMore] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
+  useDismiss(moreRef, more, () => setMore(false));
   const [sheet, setSheet] = useState(false);
   const press = useLongPress(() => setSheet(true));
   const [adding, setAdding] = useState(false);
   const [deciding, setDeciding] = useState(false);
+  const [forwarding, setForwarding] = useState(false);
   const user = snap.users[m.userId];
   const mine = m.userId === snap.me;
   const canModerate = isAdmin(snap.users[snap.me]);
@@ -89,6 +103,9 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
   const repliers = [...new Set(replies.map((x) => x.userId))].slice(0, 3);
   const saved = snap.saved.includes(m.id);
   const editOpen = useEditWindow(m, mine);
+  const archived = !!snap.channels[m.channelId]?.archived;
+  const linked = linkedMessage(m.text, window.location.origin);
+  const answered = m.inChannel && !inThread ? snap.messages.find((x) => x.id === m.threadId) : undefined;
 
   if (m.system) {
     return (
@@ -118,15 +135,33 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
       toast(`Couldn't copy the message: ${(err as Error).message}`, 'error');
     }
   };
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(messageLink(window.location.origin, snap.workspace.id, m.id));
+      toast('Link copied. Only people who can see this message can open it.');
+    } catch (err) {
+      toast(`Couldn't copy the link: ${(err as Error).message}`, 'error');
+    }
+  };
+  // A link to a message in this text goes there without leaving the page.
+  const followLink = (e: MouseEvent) => {
+    const id = (e.target as Element).closest<HTMLElement>('a[data-message]')?.dataset.message;
+    if (!id || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    e.preventDefault();
+    openMessage(id);
+  };
   // One list for the toolbar and the touch sheet, so neither can miss an action the other has.
   const actions: { id: string; label: string; icon: Parameters<typeof Icon>[0]['n']; fill?: boolean; danger?: boolean; touchOnly?: boolean; run: () => void }[] = [
-    ...(inThread ? [] : [{ id: 'reply', label: 'Reply in thread', icon: 'message' as const, run: () => openThread(m.id) }]),
+    ...(inThread || archived ? [] : [{ id: 'reply', label: 'Reply in thread', icon: 'reply' as const, run: () => openThread(m.inChannel ? m.threadId! : m.id) }]),
+    ...(m.poll || m.forwarded?.gone ? [] : [{ id: 'forward', label: 'Forward', icon: 'forward' as const, run: () => setForwarding(true) }]),
+    { id: 'link', label: 'Copy link', icon: 'link', touchOnly: true, run: () => void copyLink() },
+    ...(mine ? [] : [{ id: 'unread', label: 'Mark as unread', icon: 'unread' as const, touchOnly: true, run: () => markUnread(m) }]),
     ...(m.text ? [{ id: 'copy', label: 'Copy text', icon: 'copy' as const, touchOnly: true, run: () => void copyText() }] : []),
-    { id: 'pin', label: m.pinned ? 'Unpin' : 'Pin', icon: 'pin', run: () => send({ t: 'pin', id: m.id }) },
+    ...(archived ? [] : [{ id: 'pin', label: m.pinned ? 'Unpin' : 'Pin', icon: 'pin' as const, run: () => send({ t: 'pin', id: m.id }) }]),
     { id: 'save', label: saved ? 'Unsave' : 'Save for later', icon: 'star', fill: saved, run: () => send({ t: 'save', id: m.id }) },
     ...(!m.pipelineItem && startable().length > 0 ? [{ id: 'pipeline', label: 'Add to a pipeline', icon: 'route' as const, run: () => setAdding(true) }] : []),
     ...(!m.decision && !m.pipelineItem ? [{ id: 'decision', label: 'Record decision', icon: 'gavel' as const, run: () => setDeciding(true) }] : []),
-    ...(mine && editOpen ? [{ id: 'edit', label: 'Edit', icon: 'pencil' as const, run: edit }] : []),
+    ...(mine && editOpen && !m.poll && !archived ? [{ id: 'edit', label: 'Edit', icon: 'pencil' as const, run: edit }] : []),
     ...(!mine
       ? [{
           id: 'flag', label: 'Flag for admin review', icon: 'flag' as const,
@@ -159,6 +194,7 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
             {m.pinned && <span className="badge"><Icon n="pin" size={12} /> Pinned</span>}
           </div>
         )}
+        {m.inChannel && !inThread && <div className="msg-context"><Icon n="reply" size={11} /> <button type="button" onClick={() => openThread(m.threadId!)}>Replied to {answered ? gistOf(answered, snap.users).slice(0, 80) || 'a file' : 'a thread'}</button></div>}
         {editing ? (
           <div className="edit-box">
             <textarea autoFocus value={draft.text} onFocus={(e) => e.currentTarget.setSelectionRange(draft.text.length, draft.text.length)} onChange={(e) => setDraft({ ...draft, text: e.target.value })} onKeyDown={editKeys} aria-label="Edit message" />
@@ -171,12 +207,15 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
             </div>
           </div>
         ) : (m.text || m.edited) && (
-          <div className="text">
+          <div className="text" onClick={followLink}>
             <RichText text={m.text} users={snap.users} groups={snap.groups} copy />
             {/* Next to the text rather than in the name row, so grouped (compact) rows show it too. */}
             {m.edited && <span className="edited" title={editedTitle(m, fullTime)}>(edited)</span>}
           </div>
         )}
+        {m.forwarded && <ForwardedMessage f={m.forwarded} />}
+        {m.poll && <PollCard m={m} />}
+        {linked && linked !== m.id && <LinkedMessage id={linked} />}
         {m.files?.map((f, i) => {
           const src = safeUrl(f.url ?? f.dataUrl);
           return f.type.startsWith('image/') ? (
@@ -226,7 +265,7 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
                 title={ids.map((id) => snap.users[id]?.name).join(', ')}
                 onClick={() => react(emoji)}
               >
-                {emoji} {ids.length}
+                <Emoji value={emoji} /> {ids.length}
               </button>
             ))}
           </div>
@@ -242,13 +281,17 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
         )}
       </div>
       {!editing && <div className="actions">
-        <button title="React" aria-label="React" aria-expanded={picker} onClick={() => setPicker(!picker)}><Icon n="smile" /></button>
+        {!archived && <button title="React" aria-label="React" aria-expanded={picker} onClick={(e) => { side(e, 390); setPicker(!picker); }}><Icon n="smile" /></button>}
         {actions.filter((a) => !a.touchOnly).map((a) => <button key={a.id} title={a.label} aria-label={a.label} onClick={a.run}><Icon n={a.icon} fill={a.fill} /></button>)}
+        <button title="More actions" aria-label="More actions" aria-haspopup="menu" aria-expanded={more} onClick={(e) => { side(e, 110); setMore(!more); }}><Icon n="more" /></button>
+        {more && (
+          <div className={`popover msg-more-pop ${up ? 'up' : ''}`} role="menu" ref={moreRef}>
+            {actions.filter((a) => a.touchOnly).map((a) => <button key={a.id} role="menuitem" onClick={() => { setMore(false); a.run(); }}><Icon n={a.icon} /> {a.label}</button>)}
+          </div>
+        )}
         {picker && (
-          <div className="popover emoji-pop" role="group" aria-label="Reactions" ref={pickerRef}>
-            {EMOJI.map((e) => (
-              <button key={e} onClick={() => { react(e); setPicker(false); }}>{e}</button>
-            ))}
+          <div className={`popover emoji-full-pop ${up ? 'up' : ''}`} role="group" aria-label="Reactions" ref={pickerRef}>
+            <EmojiPicker onPick={(e) => { react(e); setPicker(false); }} />
           </div>
         )}
       </div>}
@@ -257,12 +300,13 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
       {sheet && (
         <MessageSheet
           who={user?.name ?? 'Unknown'}
-          text={plainText(m.text, snap.users)}
+          text={gistOf(m, snap.users)}
           actions={actions}
-          onReact={react}
+          onReact={archived ? undefined : react}
           onClose={() => setSheet(false)}
         />
       )}
+      {forwarding && <ForwardDialog message={m} onClose={() => setForwarding(false)} />}
       {adding && <AddToPipeline message={m} pipelines={startable()} onClose={() => setAdding(false)} />}
       {deciding && <RecordDecision message={m} onClose={() => setDeciding(false)} />}
     </div>
@@ -275,9 +319,10 @@ function MessageSheet({ who, text, actions, onReact, onClose }: {
   who: string;
   text: string;
   actions: { id: string; label: string; icon: Parameters<typeof Icon>[0]['n']; fill?: boolean; danger?: boolean; run: () => void }[];
-  onReact: (emoji: string) => void;
+  onReact?: (emoji: string) => void;
   onClose: () => void;
 }) {
+  const [all, setAll] = useState(false);
   const pressed = useRef(false);
   const pick = (run: () => void) => () => { onClose(); run(); };
   return (
@@ -290,10 +335,13 @@ function MessageSheet({ who, text, actions, onReact, onClose }: {
       <BottomSheet isOpen onOpenChange={(open) => { if (!open) onClose(); }} label="Message actions" height="hug" padding={0}>
         <div className="msg-sheet">
           <p className="msg-sheet-of"><b>{who}</b> {text || 'Shared a file'}</p>
-          <div className="msg-sheet-emoji" role="group" aria-label="React">
-            {EMOJI.map((e) => <button key={e} aria-label={`React with ${e}`} onClick={pick(() => onReact(e))}>{e}</button>)}
-          </div>
-          <div className="msg-sheet-list">
+          {onReact && (all ? <EmojiPicker onPick={(e) => pick(() => onReact(e))()} /> : (
+            <div className="msg-sheet-emoji" role="group" aria-label="React">
+              {EMOJI.slice(0, 11).map((e) => <button key={e} aria-label={`React with ${e}`} onClick={pick(() => onReact(e))}>{e}</button>)}
+              <button aria-label="More emoji" onClick={() => setAll(true)}><Icon n="plus" size={18} /></button>
+            </div>
+          ))}
+          <div className="msg-sheet-list" hidden={all}>
             {actions.map((a) => <button key={a.id} className={a.danger ? 'danger' : ''} onClick={pick(a.run)}><Icon n={a.icon} size={18} fill={a.fill} /> {a.label}</button>)}
           </div>
         </div>
@@ -302,9 +350,11 @@ function MessageSheet({ who, text, actions, onReact, onClose }: {
   );
 }
 
-export function MessageList({ messages, inThread, onOlder, lastReadAtOpen, newestAtOpen, onReadingBack, sameDayAs }: {
+export function MessageList({ messages, inThread, jumpTo, onOlder, lastReadAtOpen, newestAtOpen, onReadingBack, sameDayAs }: {
   messages: Message[];
   inThread?: boolean;
+  // A message to bring into view and point at; a new object each time someone asks.
+  jumpTo?: { id: string } | null;
   onOlder?: () => void;
   // Told when the reader starts scrolling back through older messages (true) and when they're at the newest again.
   onReadingBack?: (back: boolean) => void;
@@ -321,7 +371,7 @@ export function MessageList({ messages, inThread, onOlder, lastReadAtOpen, newes
   );
   // A thread is short and scrolls with its panel, so it is drawn whole.
   if (inThread) return <ThreadList rows={rows[0]?.kind === 'day' && sameDayAs !== undefined && dayLabel(rows[0].ts) === dayLabel(sameDayAs) ? rows.slice(1) : rows} last={messages[messages.length - 1]?.id} />;
-  return <VirtualList rows={rows} messages={messages} onOlder={onOlder} onReadingBack={onReadingBack} />;
+  return <VirtualList rows={rows} messages={messages} onOlder={onOlder} onReadingBack={onReadingBack} jumpTo={jumpTo} />;
 }
 
 // Opens at the newest reply and brings each new reply into view, popping it in.
@@ -357,7 +407,7 @@ function RowView({ row, inThread }: { row: Row; inThread?: boolean }) {
 const NEAR_BOTTOM = 120;
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-function VirtualList({ rows, messages, onOlder, onReadingBack }: { rows: Row[]; messages: Message[]; onOlder?: () => void; onReadingBack?: (back: boolean) => void }) {
+function VirtualList({ rows, messages, onOlder, onReadingBack, jumpTo }: { rows: Row[]; messages: Message[]; onOlder?: () => void; onReadingBack?: (back: boolean) => void; jumpTo?: { id: string } | null }) {
   const { snap } = useRelayCtx();
   const listRef = useRef<HTMLDivElement>(null);
   // Our own scroll-to-end passes through the top of the list; only the reader's scrolling should load more.
@@ -421,6 +471,24 @@ function VirtualList({ rows, messages, onOlder, onReadingBack }: { rows: Row[]; 
     // Skipped while the pane is collapsed (mid-animation, hidden), or it would pull in everything.
     if (onOlder && el.clientHeight > 100 && el.scrollHeight <= el.clientHeight) onOlder();
   });
+
+  // Runs after the layout pass above, which starts a channel at its newest message. Rows are measured as they come
+  // into view, so the first jump lands near and the next ones on it.
+  useEffect(() => {
+    if (!jumpTo) return;
+    const at = rows.findIndex((r) => r.key === jumpTo.id);
+    if (at < 0) return;
+    nearBottom.current = false;
+    const go = () => { autoScrollUntil.current = Date.now() + 1000; v.scrollToIndex(at, { align: 'center' }); };
+    const timers = [0, 60, 200].map((ms) => window.setTimeout(go, ms));
+    const mark = window.setTimeout(() => {
+      const el = listRef.current?.querySelector(`[data-index="${at}"] > .msg`);
+      el?.classList.add('jumped');
+      window.setTimeout(() => el?.classList.remove('jumped'), 2600);
+      setJump((j) => j || 'back');
+    }, 260);
+    return () => { timers.forEach(window.clearTimeout); window.clearTimeout(mark); };
+  }, [jumpTo]);
 
   // The composer growing (a longer draft, attached files) takes room from the list; at the newest message, stay there.
   useEffect(() => {

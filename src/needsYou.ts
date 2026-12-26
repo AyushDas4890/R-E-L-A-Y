@@ -4,7 +4,7 @@
 import type { Decision } from './decisions.ts';
 import { stageOf, waitingFor, type Actor, type PipelineState } from './pipelines.ts';
 import { dayText } from './pipelineView.ts';
-import { mentionsUser } from './premium.ts';
+import { isFor } from './callouts.ts';
 import type { Channel, InboxItem, Message, UserGroup } from './types.ts';
 
 export type NeedKind = 'handoff' | 'overdue' | 'blocked' | 'dueToday' | 'ready' | 'mention' | 'dm' | 'page';
@@ -66,7 +66,7 @@ export function needsYou(x: NeedsInput): Need[] {
   for (const m of x.messages) {
     const ch = Object.hasOwn(x.channels, m.channelId) ? x.channels[m.channelId] : undefined;
     if (!ch || m.userId === x.me || m.system || m.pipelineItem || m.decision || m.ts <= (x.lastRead[ch.id] ?? 0)) continue;
-    const kind = ch.kind === 'dm' ? 'dm' : mentionsUser(m.text, x.me, x.groups) ? 'mention' : null;
+    const kind = ch.kind === 'dm' ? 'dm' : isFor(m, ch, x.me, x.groups) ? 'mention' : null;
     if (!kind) continue;
     const prev = unread.get(ch.id);
     unread.set(ch.id, { kind, count: (prev?.count ?? 0) + 1, last: m });
@@ -75,7 +75,7 @@ export function needsYou(x: NeedsInput): Need[] {
     const ch = x.channels[channelId];
     const from = x.nameOf(u.last.userId);
     const title = u.kind === 'dm' ? `${from} messaged you` : `${from} mentioned you in #${ch.name}`;
-    const detail = `${u.count > 1 ? `${u.count} unread · ` : ''}${u.last.text.replace(/<@([\w-]+)>/g, (_m, id: string) => `@${x.nameOf(id)}`).replace(/<!g:[\w-]+>/g, '@group').slice(0, 140)}`;
+    const detail = `${u.count > 1 ? `${u.count} unread · ` : ''}${u.last.text.replace(/<@([\w-]+)>/g, (_m, id: string) => `@${x.nameOf(id)}`).replace(/<!g:[\w-]+>/g, '@group').replace(/<!(channel|here)>/g, '@$1').slice(0, 140)}`;
     out.push({ key: `${u.kind}-${channelId}`, kind: u.kind, title, detail, at: u.last.ts, by: u.last.userId, target: { kind: 'channel', id: channelId, threadId: u.last.threadId } });
   }
   for (const i of x.inbox) {

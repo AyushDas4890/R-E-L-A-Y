@@ -1,0 +1,77 @@
+/* Threads, polls, forwards, linked messages, the emoji picker and archived channels. */
+.emoji-img { display: inline-block; width: 1.35em; height: 1.35em; object-fit: contain; vertical-align: -.28em; }
+.popover.emoji-full-pop { display: block; width: min(336px, calc(100vw - 24px)); padding: 10px; }
+.actions .popover.up { top: auto; bottom: 100%; margin: 0 0 6px; }
+.msg-more-pop { flex-direction: column; min-width: 190px; }
+.msg-more-pop button { display: flex; align-items: center; gap: 8px; width: 100%; justify-content: flex-start; white-space: nowrap; }
+.emoji-full { display: grid; gap: 8px; }
+.emoji-full input[type='search'] { padding: 7px 10px; }
+.emoji-scroll { max-height: min(280px, 45vh); overflow-y: auto; overscroll-behavior: contain; }
+.emoji-scroll h4 { margin: 8px 2px 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.emoji-scroll section:first-child h4 { margin-top: 0; }
+.emoji-grid { display: grid; grid-template-columns: repeat(8, 1fr); }
+.popover .emoji-cell { display: grid; place-items: center; aspect-ratio: 1; padding: 0; font-size: 20px; line-height: 1; }
+.popover .emoji-cell .emoji-img { width: 22px; height: 22px; }
+.popover .emoji-full .ghost-btn, .popover .emoji-full .send-btn { width: auto; height: auto; min-height: 32px; padding: 6px 12px; white-space: nowrap; }
+.emoji-add { justify-self: start; }
+.msg-sheet .emoji-cell { display: grid; place-items: center; min-height: 40px; font-size: 24px; }
+.emoji-form label { display: grid; gap: 4px; font-size: 13px; }
+.emoji-form p { margin: 0; }
+.emoji-drop { grid-auto-flow: column; justify-content: start; align-items: center; gap: 10px; padding: 12px; border: 1px dashed var(--line); border-radius: 10px; cursor: pointer; }
+.emoji-drop:focus-within { outline: 2px solid var(--accent); }
+.emoji-drop img { width: 32px; height: 32px; object-fit: contain; }
+.emoji-mine { display: flex; flex-wrap: wrap; gap: 4px; max-height: 120px; overflow-y: auto; }
+.form-problem { color: var(--danger); font-size: 13px; }
+
+.msg-quote { display: grid; gap: 4px; max-width: 620px; margin-top: 6px; padding: 8px 12px; border-left: 3px solid var(--line); border-radius: 2px 8px 8px 2px; background: var(--hover); }
+.msg-quote.gone { color: var(--muted); font-style: italic; }
+.msg-quote-by { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.msg-quote-by span:last-child { color: var(--muted); }
+.msg-quote-text { overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 12; overflow: hidden; }
+.msg-quote-open { justify-self: start; font-size: 12px; color: var(--muted); text-decoration: underline; text-underline-offset: 2px; }
+.msg-quote-open:hover { color: var(--text); }
+.msg-context { display: flex; align-items: center; gap: 4px; max-width: 100%; font-size: 12px; color: var(--muted); }
+.msg-context button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: underline; text-underline-offset: 2px; }
+.vrow .msg.jumped { animation: msg-jumped 2.4s ease-out; }
+@keyframes msg-jumped { 0%, 45% { background: color-mix(in srgb, var(--signal) 26%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .vrow .msg.jumped { animation: none; background: color-mix(in srgb, var(--signal) 22%, transparent); } }
+
+.poll { max-width: 480px; margin-top: 4px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); }
+.poll h4 { margin: 0 0 10px; font-size: 15px; overflow-wrap: anywhere; }
+.poll-options { display: grid; gap: 6px; }
+.poll-option { position: relative; display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 6px 12px; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); text-align: left; }
+.poll-option:not(:disabled):hover { border-color: var(--muted); }
+.poll-option:disabled { opacity: 1; cursor: default; }
+.poll-option.mine { border-color: var(--accent); }
+.poll-bar { position: absolute; inset: 0; background: color-mix(in srgb, var(--accent) 14%, transparent); transform-origin: left; transition: transform .3s ease-out; }
+.poll-option > span:not(.poll-bar) { position: relative; }
+.poll-check { display: grid; place-items: center; flex: none; width: 18px; height: 18px; border: 1.5px solid var(--muted); border-radius: 5px; }
+.poll-option.mine .poll-check { border-color: var(--accent); }
+.poll-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.poll-count { font-variant-numeric: tabular-nums; font-weight: 600; }
+.poll-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+.poll-form { display: grid; gap: 6px; margin: 0 0 12px; padding: 0; border: 0; }
+.poll-form ~ .ask-actions { margin-top: 14px; }
+.poll-form legend { margin-bottom: 6px; padding: 0; }
+.poll-form > div { display: flex; gap: 6px; align-items: center; }
+.poll-form > .ghost-btn { justify-self: start; }
+
+.forward-of { margin: 0 0 14px; padding: 8px 12px; border-left: 3px solid var(--line); overflow-wrap: anywhere; }
+.forward-list { display: grid; max-height: 220px; margin: 6px 0 14px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
+.modal .forward-list label { display: flex; align-items: center; gap: 8px; margin: 0; padding: 9px 12px; cursor: pointer; }
+.modal .forward-list label:hover, .modal .forward-list label.on { background: var(--hover); }
+.forward-list input { width: auto; }
+.forward-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.forward-list p { padding: 4px 12px; }
+
+.thread-row { display: grid; gap: 2px; }
+.thread-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-row-end { display: grid; justify-items: end; gap: 4px; }
+.also-channel { display: flex; align-items: center; gap: 8px; padding: 0 4px 6px; font-size: 13px; color: var(--muted); }
+.also-channel input { width: auto; }
+.call-out-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.call-out-ask span { flex: 1; min-width: 180px; }
+.side-filter { display: flex; padding: 2px 0 6px; }
+.side-filter button { min-height: 28px; padding: 2px 10px; border-radius: 99px; font-size: 12px; color: var(--side-muted); }
+.side-filter button:hover, .side-filter button[aria-pressed='true'] { background: var(--side-hover); color: var(--side-text); }
+@media (pointer: coarse) { .side-filter button { min-height: 40px; } .msg-quote-open { min-height: 32px; } }
