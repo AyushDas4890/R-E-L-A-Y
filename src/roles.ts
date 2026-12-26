@@ -11,6 +11,7 @@ export const PERMISSIONS = [
   { key: 'deleteMessages', label: "Delete others' messages", hint: 'Remove any message' },
   { key: 'managePipelines', label: 'Manage pipelines', hint: 'Create and change pipelines and their stages' },
   { key: 'moderateHuddles', label: 'Moderate huddles', hint: 'Mute or disconnect people in a huddle' },
+  { key: 'mentionAll', label: 'Call everyone', hint: 'Use @channel and @here' },
   { key: 'uploadFiles', label: 'Upload files', hint: 'Attach files to messages and pages' },
   { key: 'viewAnalytics', label: 'View analytics', hint: 'Workspace analytics' },
   { key: 'dmMembers', label: 'DM members', hint: 'Direct messages with connections' },
@@ -37,10 +38,15 @@ export function builtInRoles(): RoleDef[] {
   return [
     { id: 'owner', name: 'Owner', color: '#e0577d', permissions: [...ALL], builtIn: true },
     { id: 'admin', name: 'Admin', color: '#7c5cff', permissions: ALL.filter((p) => p !== 'manageRoles'), builtIn: true },
-    { id: 'member', name: 'Member', color: '#3b9cff', permissions: ['manageChannels', 'uploadFiles', 'dmMembers'], builtIn: true },
+    { id: 'member', name: 'Member', color: '#3b9cff', permissions: ['manageChannels', 'mentionAll', 'uploadFiles', 'dmMembers'], builtIn: true },
     { id: 'guest', name: 'Guest', color: '#8a8f98', permissions: ['uploadFiles', 'dmMembers'], builtIn: true },
   ];
 }
+
+// Roles saved before a permission existed don't list it. Everyone but guests gets it once; after that the saved
+// list counts, so an owner who takes it away keeps it away.
+export const withNewPermission = (roles: RoleDef[], perm: Permission): RoleDef[] =>
+  roles.map((r) => (r.id === 'guest' || r.permissions.includes(perm) ? r : { ...r, permissions: [...r.permissions, perm] }));
 
 const COLOR = /^#[0-9a-f]{6}$/i;
 export const cleanPermissions = (list: unknown): Permission[] => (Array.isArray(list) ? [...new Set(list.filter((p): p is Permission => typeof p === 'string' && KNOWN.has(p)))] : []);
