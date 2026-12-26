@@ -258,6 +258,7 @@ Relay needs a long-running server for WebSockets, so the server runs on a WebSoc
 
 1. **Server:** on Render, create a Blueprint from this repo (`render.yaml`). It builds, starts `npm start`, health-checks `/healthz` and runs with `NODE_ENV=production`. Any Node host works: build with `npm run build`, run `npm start`, and set `PORT` (and `DATA_DIR` if you store state on disk).
 2. **UI:** in Vercel, import the repo (framework Vite, `vercel.json` is included) and set `VITE_WS_URL=wss://<your-server-host>/ws`. Redeploy after changing it, since it is baked in at build time.
+   On Cloudflare Pages instead: build with `npm run build` and deploy `dist` from this folder, so `functions/` goes with it. It passes sign-in, published pages, forms and calendar links to the server (`RELAY_SERVER_URL`, default the Render address). `dist/_headers` is made from `vercel.json`. Then set `RELAY_APP_URL` on the server to the new address, or sign-in is refused with "Invalid origin".
 3. **Persistence:** follow [docs/supabase-setup.md](docs/supabase-setup.md) for the Supabase project, state table and storage bucket. Supabase holds data and files only.
 4. **Sign-in:** set `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL`, an email provider, and the client ids and secrets of the providers you want. Register `https://<app>/api/auth/callback/{google,github,microsoft}` with each provider. With the UI on Vercel, `/api/auth/*` must reach the server through a rewrite (see [docs/specs/2026-12-better-auth.md](docs/specs/2026-12-better-auth.md), section 2).
 
