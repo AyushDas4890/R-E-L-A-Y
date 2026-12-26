@@ -272,6 +272,7 @@ Server environment variables:
 | `GOOGLE_CLIENT_ID`/`_SECRET`, `GITHUB_CLIENT_ID`/`_SECRET`, `MICROSOFT_CLIENT_ID`/`_SECRET`/`_TENANT_ID` | Provider sign-in. Each provider is offered only when its id and secret are set. |
 | `RELAY_OWNER_EMAIL` | The person with this email becomes owner on first sign-in. Without it, the first person to sign in becomes owner. |
 | `RELAY_APP_URL` | The UI's public address, used in notification emails. |
+| `RELAY_EMAIL_SIGN_IN` | `1` allows signing up and in with an email and password in production, where it is off by default. Also set `EMAIL_SIGN_IN` in `src/auth.ts` so the page shows the forms. |
 | `RELAY_EMAIL_PROVIDER`, `RESEND_API_KEY`, `RELAY_EMAIL_FROM` | Email for sign-in links and notifications, see [docs/email-notifications.md](docs/email-notifications.md). |
 | `RELAY_PUBLIC_URL` | The server's own public address, such as `https://relay.example.com`, for links to uploads and pictures. Render sets its own (`RENDER_EXTERNAL_URL`), so there you only need this with a custom domain. Without either, uploads stay under their storage address and the bucket has to stay public. |
 | `PORT`, `DATA_DIR` | Listen port (default 8787) and where file state is stored. |
@@ -290,5 +291,5 @@ Screenshots: the home and sign-in pages are from the live site; the workspace vi
 ## Public site
 
 The landing page, feature pages and help center live in their own repo,
-[RELAY-Landing-page](https://github.com/AyushDas4890/RELAY-Landing-page), deployed at https://relay-landing-page-five.vercel.app.
+[RELAY-Landing-page](https://github.com/AyushDas4890/RELAY-Landing-page), deployed at https://relayhq.pages.dev.
 This app keeps only sign-in and `/reset`; their nav links point at the public site (override with `VITE_LANDING_URL`).

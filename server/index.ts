@@ -55,7 +55,7 @@ import { createClient } from '@supabase/supabase-js';
 import { legacyIds, type Identity } from './auth.ts';
 import { createAuthStore, emptyAuthDoc, type AuthDoc } from './authStore.ts';
 import { CLIENT_IP_HEADER, createRelayAuth } from './betterAuth.ts';
-import { generateCode, validateInvite, decideRole } from './invites.ts';
+import { generateCode, inviteLabel, validateInvite, decideRole } from './invites.ts';
 import { decideSignup, normalizeDomains, type SignupVerdict } from './signup.ts';
 import { cleanUpload, createFiles } from './files.ts';
 import { createPipelines } from './pipelineRuntime.ts';
@@ -505,20 +505,23 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     return mayDM(people, userId, other, { bot: BOT_ID, canDM: allowed(userId, 'dmMembers'), barred: barred(userId, other, db.groups, db.settings.barriers) });
   }
 
-  function adminData(): AdminData {
+  // Each part goes only to who looks after it, like the console's tabs (src/adminTabs.ts): a report quotes a
+  // message that may be from a private channel, and an invite code is a way in.
+  function adminData(userId: string): AdminData {
+    const manages = allowed(userId, 'manageWorkspace');
     return {
-      flags: db.flags,
-      audit: db.audit.slice(-200),
-      legalHolds: db.legalHolds,
-      preservedCount: db.preserved.length,
-      invites: db.invites,
+      flags: manages ? db.flags : [],
+      audit: manages || allowed(userId, 'manageRoles') ? db.audit.slice(-200) : [],
+      legalHolds: manages ? db.legalHolds : [],
+      preservedCount: manages ? db.preserved.length : 0,
+      invites: allowed(userId, 'inviteMembers') ? db.invites : [],
       removed: db.removed,
       ownerEmailSet: !!process.env.RELAY_OWNER_EMAIL,
     };
   }
 
   function broadcastAdmin(): void {
-    broadcast({ t: 'admin', admin: adminData() }, seesAdmin);
+    for (const [ws, uid] of clients) if (seesAdmin(uid)) send(ws, { t: 'admin', admin: adminData(uid) });
   }
 
   function audit(actor: string, action: string, detail: string): void {
@@ -635,7 +638,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       settings: db.settings,
       termsAccepted: db.termsAccepted[userId] ?? 0,
       prefs: prefsFor(userId),
-      admin: seesAdmin(userId) ? adminData() : undefined,
+      admin: seesAdmin(userId) ? adminData(userId) : undefined,
       pages: pages.nodesFor(userId),
       pageFavorites: pages.favoritesFor(userId),
       teamspaces: pages.teamspacesFor(userId),
@@ -645,6 +648,14 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       pipelines: pipelines.stateFor(userId),
       decisions: decisions.stateFor(userId),
     };
+  }
+
+  // What Relay Bot may quote in a channel when this person asks: only what everyone who can read the answer can
+  // already open. Otherwise asking in #general would copy a private channel into it.
+  function quotable(ch: Channel, userId: string): Message[] {
+    const readers = [userId, ...Object.values(db.users).filter((u) => !u.bot && !u.inactive && canSee(ch, u.id)).map((u) => u.id)];
+    const open = new Set(Object.values(db.channels).filter((from) => readers.every((uid) => canSee(from, uid))).map((from) => from.id));
+    return db.messages.filter((m) => open.has(m.channelId));
   }
 
   function postMessage(
@@ -1110,8 +1121,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
             const visible = db.messages.filter((m) => db.channels[m.channelId] && canSee(db.channels[m.channelId], userId));
             postMessage(dm.id, BOT_ID, dailyRecap(visible, db.channels, db.users, Date.now() - 86_400_000, BOT_ID));
           } else if (slash.kind === 'explain') {
-            const visible = db.messages.filter((m) => db.channels[m.channelId] && canSee(db.channels[m.channelId], userId));
-            postMessage(ch.id, BOT_ID, explainTerm(slash.term, visible, db.users), { system: true, threadId: threadId });
+            postMessage(ch.id, BOT_ID, explainTerm(slash.term, quotable(ch, userId), db.users), { system: true, threadId: threadId });
           } else if (slash.kind === 'usage') {
             postMessage(ev.channelId, BOT_ID, slash.text, { system: true, threadId: threadId });
           } else {
@@ -1133,7 +1143,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         if (posted) void addPreview(posted);
         // Talking to Relay Bot (its DM, or an @mention) gets an answer.
         if (posted && (ch.id === dmId(userId, BOT_ID) || ev.text.includes(`<@${BOT_ID}>`))) {
-          const visible = db.messages.filter((m) => m.userId !== BOT_ID && db.channels[m.channelId] && canSee(db.channels[m.channelId], userId));
+          const visible = quotable(ch, userId).filter((m) => m.userId !== BOT_ID && m.id !== posted.id);
           postMessage(ch.id, BOT_ID, botReply(ev.text, visible, db.users, BOT_ID), { threadId: threadId ?? (ch.kind === 'dm' ? undefined : posted.id) });
         }
         return;
@@ -1164,7 +1174,9 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       case 'delete': {
         const idx = db.messages.findIndex((x) => x.id === ev.id);
         const m = db.messages[idx];
-        if (!m || (m.userId !== userId && !allowed(userId, 'deleteMessages'))) return;
+        if (!m) return;
+        const from = db.channels[m.channelId];
+        if (m.userId !== userId && !(allowed(userId, 'deleteMessages') && from && canSee(from, userId))) return;
         for (const x of db.messages) if (x.id === ev.id || x.threadId === ev.id) preserve(x);
         db.messages = db.messages.filter((x) => x.id !== ev.id && x.threadId !== ev.id);
         if (m.userId !== userId) audit(userId, 'message.delete', `Removed a message by ${db.users[m.userId]?.name ?? m.userId}`);
@@ -1668,7 +1680,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         if (!allowed(userId, 'inviteMembers')) return;
         const inv = { code: generateCode(), createdBy: userId, createdAt: Date.now(), expiresAt: Date.now() + INVITE_MS, revoked: false };
         db.invites.push(inv);
-        audit(userId, 'invite.create', inv.code);
+        audit(userId, 'invite.create', inviteLabel(inv.code));
         persist();
         return;
       }
@@ -1677,7 +1689,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         const inv = db.invites.find((i) => i.code === ev.code);
         if (!inv) return;
         inv.revoked = true;
-        audit(userId, 'invite.revoke', ev.code);
+        audit(userId, 'invite.revoke', inviteLabel(inv.code));
         persist();
         return;
       }
@@ -2276,7 +2288,7 @@ const server = http.createServer((req, res) => {
   // Which ways to sign in the page should offer: providers are on only when their keys are set.
   if (url.pathname === '/api/sign-in-options' && req.method === 'GET') {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-    res.end(JSON.stringify({ providers: relayAuth.providers, email: true, emailWorking: relayAuth.emailWorking() }));
+    res.end(JSON.stringify({ providers: relayAuth.providers, email: relayAuth.emailOn, emailWorking: relayAuth.emailWorking() }));
     return;
   }
   if (url.pathname.startsWith('/api/auth/') || url.pathname === '/api/auth') {
