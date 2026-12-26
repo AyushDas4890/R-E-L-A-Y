@@ -79,6 +79,9 @@ export function testUserId(env: NodeJS.ProcessEnv, email: string): string | null
   return m ? m[1] : null;
 }
 
+// Signing in with an email and password: off in production unless RELAY_EMAIL_SIGN_IN=1, on elsewhere unless it is 0.
+export const emailSignInOn = (env: NodeJS.ProcessEnv): boolean => (env.NODE_ENV === 'production' ? env.RELAY_EMAIL_SIGN_IN === '1' : env.RELAY_EMAIL_SIGN_IN !== '0');
+
 export function createRelayAuth({ env, store, mail, legacy, reserved }: RelayAuthOptions) {
   const production = env.NODE_ENV === 'production';
   const secret = env.BETTER_AUTH_SECRET?.trim() || (production ? '' : store.secret);
@@ -108,7 +111,12 @@ export function createRelayAuth({ env, store, mail, legacy, reserved }: RelayAut
   // A caller who reaches the server directly can make up their address, so password guesses are also counted per
   // account: generous for a person, small for someone trying passwords.
   const perAccount = createLimiter(20, 15 * 60_000);
-  const COUNTED = new Set(['/sign-in/email', '/request-password-reset']);
+  // Every call to these sends an email, so without a small limit anyone could flood someone else's inbox.
+  const perInbox = createLimiter(5, 60 * 60_000);
+  const MAILS = new Set(['/sign-up/email', '/request-password-reset', '/send-verification-email']);
+  // Hiding the forms (EMAIL_SIGN_IN in src/auth.ts) is not enough: these addresses can be called without the page.
+  const EMAIL_ROUTES = new Set([...MAILS, '/sign-in/email', '/reset-password']);
+  const emailOn = emailSignInOn(env);
 
   const auth = betterAuth({
     appName: 'Relay',
@@ -138,7 +146,7 @@ export function createRelayAuth({ env, store, mail, legacy, reserved }: RelayAut
     // is trusted blindly (Microsoft can return unverified ones). It may join an account whose email was never
     // confirmed (otherwise a failed confirmation email locks that person out of GitHub too); the account.create
     // hook below first drops that account's unproven password.
-    account: { accountLinking: { requireLocalEmailVerified: false } },
+    account: { accountLinking: { requireLocalEmailVerified: false }, encryptOAuthTokens: true },
     databaseHooks: {
       account: {
         create: {
@@ -162,9 +170,10 @@ export function createRelayAuth({ env, store, mail, legacy, reserved }: RelayAut
     advanced: { ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] } },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
-        if (!COUNTED.has(ctx.path)) return;
+        if (!emailOn && EMAIL_ROUTES.has(ctx.path)) throw new APIError('FORBIDDEN', { code: 'EMAIL_SIGN_IN_OFF', message: 'Signing in with an email is off. Use one of the buttons on the sign-in page.' });
+        if (!EMAIL_ROUTES.has(ctx.path)) return;
         const email = typeof ctx.body?.email === 'string' ? emailKey(ctx.body.email) : '';
-        if (email && !perAccount(`${ctx.path} ${email}`)) throw new APIError('TOO_MANY_REQUESTS', { message: 'Too many tries for this account. Wait a few minutes and try again.' });
+        if (email && !(MAILS.has(ctx.path) ? perInbox(email) : perAccount(email))) throw new APIError('TOO_MANY_REQUESTS', { message: 'Too many tries for this account. Wait a few minutes and try again.' });
       }),
     },
     plugins: [bearer()],
@@ -190,7 +199,7 @@ export function createRelayAuth({ env, store, mail, legacy, reserved }: RelayAut
     return { identity, until: new Date(found.session.expiresAt).getTime() };
   }
 
-  return { auth, handler, verify, on, providers: Object.keys(providers), mailOn: !!mail, emailWorking: () => !!mail && mailHealth.working() };
+  return { auth, handler, verify, on, providers: Object.keys(providers), mailOn: !!mail, emailOn, emailWorking: () => !!mail && mailHealth.working() };
 }
 
 export type RelayAuth = ReturnType<typeof createRelayAuth>;

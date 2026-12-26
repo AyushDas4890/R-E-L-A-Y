@@ -30,3 +30,6 @@ export function decideRole({ hasOwner, isMember, validInvite, inviteOnly = false
   if (validInvite || !inviteOnly) return 'member';
   return 'reject';
 }
+
+// How the audit log names an invite: enough to tell two apart, not enough to join with.
+export const inviteLabel = (code: string): string => `${code.slice(0, 3)}…`;

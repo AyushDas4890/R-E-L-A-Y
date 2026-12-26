@@ -7,7 +7,7 @@ export type AuthResult = { ok: true; needsVerification?: boolean } | { ok: false
 export type Provider = 'google' | 'github' | 'microsoft';
 
 // Off while Relay has no verified sending domain: confirmation emails don't arrive, so email accounts can't be
-// finished. Only hides the forms; the server still accepts them, and turning this on brings them back.
+// finished. Turning it back on takes RELAY_EMAIL_SIGN_IN=1 on the server too, which refuses these in production.
 export const EMAIL_SIGN_IN: boolean = false;
 
 // Window event that tells useAuthToken the session changed (signed in or out), so it looks again.
