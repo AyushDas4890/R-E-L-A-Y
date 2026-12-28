@@ -1,4 +1,4 @@
-# Nothing is blocked here on purpose. Forms (/form/), and published pages (/p/) whose publisher hasn't let search
-# engines list them, carry a robots meta tag that says no. A crawler blocked from a page never reads that tag.
+# Nothing is blocked here on purpose. The app, forms (/form/), and published pages (/p/) whose publisher hasn't let
+# search engines list them, carry a robots meta tag that says no. A crawler blocked from a page never reads that tag.
 User-agent: *
 Allow: /
