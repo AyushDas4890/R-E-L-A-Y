@@ -2138,6 +2138,7 @@ const mime: Record<string, string> = {
   '.json': 'application/json',
   '.webmanifest': 'application/manifest+json',
   '.png': 'image/png',
+  '.txt': 'text/plain; charset=utf-8',
 };
 
 // Published pages are public. A limit per visitor is only a first line, because behind a proxy one can be
