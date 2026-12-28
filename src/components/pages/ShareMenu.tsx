@@ -126,6 +126,7 @@ export function ShareMenu({ pageId, meta, level, anchor, onClose }: Props) {
                 <>
                   <input readOnly className="share-url" aria-label="Public link" value={publicUrl} onFocus={(e) => e.currentTarget.select()} />
                   <div className="db-row-btns"><button onClick={() => void copy(publicUrl)}>{copied ? 'Copied' : 'Copy public link'}</button><a className="ghost-btn" href={publicUrl} target="_blank" rel="noopener noreferrer">Open</a></div>
+                  <label className="db-switch"><span>Let search engines list this page<small className="share-hint">When this is off, search engines like Google are asked to leave the page out. They can take days or weeks to notice a change.</small></span><input type="checkbox" checked={!!meta.publish.search} onChange={(e) => send({ t: 'pagePublish', id: pageId, on: true, search: e.target.checked })} /></label>
                   <p className="muted db-note">Sub-pages that are also published are linked. Comments, people’s names and the page history are never shown.</p>
                 </>
               )}

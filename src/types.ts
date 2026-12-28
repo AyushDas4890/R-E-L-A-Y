@@ -677,8 +677,8 @@ export interface Page {
   kind?: 'page' | 'database' | 'board';
   // Where a page was made from, e.g. `canvas:<channelId>`, so a migration is not done twice.
   source?: string;
-  // Read-only public link.
-  publish?: { token: string; at: number; duplicate: boolean };
+  // Read-only public link. `search`: search engines may list the page; without it they are told not to.
+  publish?: { token: string; at: number; duplicate: boolean; search?: boolean };
   // A database's form, open to anyone with this link, signed in or not (server/publicForm.ts).
   formLink?: { token: string; at: number };
   verified?: { by: string; until: number };
@@ -814,7 +814,7 @@ export type ClientEvent =
   | { t: 'pageHistory'; id: string; versionId?: string }
   | { t: 'pageRestoreVersion'; id: string; versionId: string }
   | { t: 'pageVerify'; id: string; days: number }
-  | { t: 'pagePublish'; id: string; on: boolean; duplicate?: boolean }
+  | { t: 'pagePublish'; id: string; on: boolean; duplicate?: boolean; search?: boolean }
   | { t: 'teamspace'; op: 'create' | 'update' | 'delete' | 'join' | 'leave' | 'setMember' | 'removeMember'; id?: string; name?: string; icon?: string; description?: string; kind?: Teamspace['kind']; userId?: string; role?: 'owner' | 'member'; roles?: string[] }
   | { t: 'search'; q: string }
   | { t: 'messageSearch'; q: string }

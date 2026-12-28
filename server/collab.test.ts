@@ -498,6 +498,34 @@ test('publish makes a token only a full-access holder can set; unpublish removes
   assert.deepEqual(r.audits.filter((x) => x.startsWith('page.')).slice(-2), ['page.publish', 'page.unpublish']);
 });
 
+test('a published page is listed by search engines only when its publisher says so', async () => {
+  const r = await room();
+  const a = r.join('ann');
+  const b = r.join('bob');
+  await r.say(a, { t: 'pageCreate', parentId: null, shared: true, title: 'Public' });
+  const id = r.last(a, 'pageCreated')!.id;
+  const listed = () => r.index.pages[id].publish?.search;
+  await r.say(a, { t: 'pagePublish', id, on: true });
+  assert.equal(listed(), false);
+  const { token, at } = r.index.pages[id].publish!;
+  await r.say(b, { t: 'pagePublish', id, on: true, search: true });
+  assert.equal(listed(), false, 'full access only');
+  await r.say(a, { t: 'pagePublish', id, on: true, search: 'yes' as unknown as boolean });
+  assert.equal(listed(), false, 'only a real yes counts');
+  await r.say(a, { t: 'pagePublish', id, on: true, search: true });
+  assert.deepEqual(r.index.pages[id].publish, { token, at, duplicate: false, search: true }, 'the link stays the same');
+  // Someone whose tab is from before the choice existed doesn't undo it.
+  await r.say(a, { t: 'pagePublish', id, on: true });
+  assert.equal(listed(), true);
+  await r.say(a, { t: 'pagePublish', id, on: true, search: false });
+  assert.equal(listed(), false);
+  // Taking a page off the web forgets the choice.
+  await r.say(a, { t: 'pagePublish', id, on: true, search: true });
+  await r.say(a, { t: 'pagePublish', id, on: false });
+  await r.say(a, { t: 'pagePublish', id, on: true });
+  assert.equal(listed(), false);
+});
+
 test('the inbox can be read and archived, and shows only the owner’s items', async () => {
   const r = await room();
   const a = r.join('ann');
