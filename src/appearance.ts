@@ -12,10 +12,11 @@ export const BACKGROUNDS: Background[] = [
   { id: 'none', label: 'Plain', kind: 'none' },
 ];
 
-// Notebook is the product's default look and matches the public site. Apple (light, dark, or following the
+// Relay's own look is the default and matches the public site. It is stored as 'notebook', the name of the look it
+// replaced, so that everyone who had that one moves over. Apple (light, dark, or following the
 // system setting) is the alternative.
 export const THEMES = [
-  { id: 'notebook', label: 'Notebook' },
+  { id: 'notebook', label: 'Relay' },
   { id: 'system', label: 'System (Apple light / dark)' },
   { id: 'apple', label: 'Apple' },
   { id: 'apple-dark', label: 'Apple dark' },

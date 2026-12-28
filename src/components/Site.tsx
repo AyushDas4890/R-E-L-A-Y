@@ -75,7 +75,6 @@ export function SiteFrame({ children }: { children: ReactNode }) {
     <Theme theme={themes[defaultThemeSlug]} mode="light">
       <AppShell className="site" height="fill" variant="surface" topNav={<SiteNav />}>
         <VStack className="site-page">
-          <div className="site-aurora" aria-hidden><i /><i /><i /></div>
           {children}
         </VStack>
       </AppShell>

@@ -36,7 +36,7 @@ import './collab.css';
 import './apple-public.css';
 import './apple-app.css';
 import './site.css';
-import './notebook-app.css';
+import './relay-app.css';
 import './sidebar.css';
 
 paintBar();
