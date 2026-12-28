@@ -35,3 +35,9 @@
   .si-light .ap-si-field input { font-size: 16px; }
   .si-light :is(.si-forgot, .si-switch button) { min-height: 40px; }
 }
+/* The headline in the site's display face, and the card as a sheet on the ruled page. */
+.si-light .astryx-heading { font-size: clamp(40px, 5vw, 68px); font-weight: 500; line-height: .96; letter-spacing: -.045em; text-wrap: balance; }
+.si-light .ap-si-card { border: 0; border-radius: 24px; box-shadow: 0 0 0 1px var(--color-border), var(--shadow-high); }
+.si-light .ap-si-card h1 { font: 500 34px/1.1 var(--font-family-heading); letter-spacing: -.035em; }
+.si-light .ap-si-mark { background: none; }
+.si-light :is(.ap-si-field input, .si-dev-name input, .si-provider, .ap-pill.quiet, .si-dev-name button) { border-radius: 12px; }

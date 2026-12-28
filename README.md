@@ -146,7 +146,7 @@ A 3D stage where the scene and the card tilt toward your cursor. Sign in with em
 
 ## 🎨 Make it yours
 
-**Preferences → Appearance** picks a colour theme (Notebook, the default; Apple; Apple dark; or System, which follows your device's light or dark setting), an accent colour, the density, and a workspace background: Plain, or an image you upload (kept in your browser, up to 3 MB).
+**Preferences → Appearance** picks a colour theme (Relay, the default; Apple; Apple dark; or System, which follows your device's light or dark setting), an accent colour, the density, and a workspace background: Plain, or an image you upload (kept in your browser, up to 3 MB).
 
 ---
 

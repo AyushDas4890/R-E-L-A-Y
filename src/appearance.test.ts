@@ -49,9 +49,9 @@ test('anything that is not a current theme is painted as its migrated theme', ()
   assert.equal(resolveTheme('nonsense', false), 'apple-notebook');
 });
 
-test('Notebook comes first, then System, Apple and Apple dark', () => {
+test('Relay comes first, then System, Apple and Apple dark', () => {
   assert.deepEqual(THEMES.map((t) => t.id), ['notebook', 'system', 'apple', 'apple-dark']);
-  assert.equal(THEMES[0].label, 'Notebook');
+  assert.equal(THEMES[0].label, 'Relay');
   assert.equal(THEMES[1].label, 'System (Apple light / dark)');
 });
 

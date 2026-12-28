@@ -19,8 +19,6 @@
   -webkit-font-smoothing: antialiased;
 }
 .ws-picker :is(h1, h2, h3) { font-family: var(--ap-font); }
-.ws-picker .rl-mark path { fill: currentColor; }
-.ws-picker .rl-spark { display: none; }
 
 /* Buttons */
 .ap-pill { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 44px; padding: 0 22px; border-radius: 999px; font: 500 15px/1 var(--ap-font); letter-spacing: -.01em; white-space: nowrap; transition: background-color .2s var(--ap-ease), transform .1s ease-out; }

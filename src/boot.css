@@ -1,101 +1,61 @@
-/* Loading screen: the notebook opening of the public site (PageIntro there). Always paper, in dark mode too,
-   like the opening. --p runs from 0 (closed) to 1 (open); Boot.tsx sets it. */
+/* Loading screen (Boot.tsx): the site's ruled page, always on paper, in a dark theme too. The line across the middle is
+   where the page parts when Relay has loaded. */
 .bt {
-  --p: 0;
-  --ink: #1b1b1b; --hand: 'Patrick Hand', 'Comic Neue', system-ui, sans-serif;
-  --grid: rgba(64, 120, 190, .13);
-  position: fixed; inset: 0; z-index: 50; overflow: hidden; perspective: 1200px; touch-action: none; user-select: none;
-  color: var(--ink); color-scheme: light; cursor: default;
-  background-color: #fbf9f4;
-  background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
-  background-size: 24px 24px; background-position: -1px -1px;
-  opacity: calc((1 - var(--p)) / .22);
+  --ink: #1d1210; --ink-2: #6a574e; --line: #eadfd3; --ease: cubic-bezier(.16, 1, .3, 1); --mid: 58%;
+  --day: linear-gradient(90deg, #ffb880, #ff7c38 26%, #fa5f31 45%, #f14344 62%, #de3762 80%, #d95a8e);
+  position: fixed; inset: 0; z-index: 50; overflow: hidden; color: var(--ink); color-scheme: light; user-select: none; cursor: default;
+  font: 400 17px/1.5 Figtree, system-ui, sans-serif;
 }
-.bt.is-leaving { z-index: 9999; pointer-events: none; }
 .bt p { margin: 0; font-family: inherit; }
+/* Two halves of paper, each with the column's two rules. */
+.bt-half { position: absolute; left: 0; right: 0; background:
+  linear-gradient(var(--line), var(--line)) max(5vw, 24px) 0 / 1px 100% no-repeat, linear-gradient(var(--line), var(--line)) calc(100% - max(5vw, 24px)) 0 / 1px 100% no-repeat, #fffbf6; }
+.bt-half.is-top { top: 0; height: var(--mid); }
+.bt-half.is-bottom { top: var(--mid); bottom: 0; }
 
-/* Torn strips of grid paper. */
-.bt-strip {
-  position: absolute; height: 150px; width: 52vw; background-size: 28px 28px;
-  background-image: linear-gradient(var(--rule) 1px, transparent 1px), linear-gradient(90deg, var(--rule) 1px, transparent 1px);
-  clip-path: polygon(0% 4%, 5% .5%, 10% 1.8%, 15% 2.3%, 20% 2.4%, 25% 1.1%, 30% 4.6%, 35% 2%, 40% 2.7%, 45% 4.2%, 50% .7%, 55% 3.8%, 60% 2.5%, 65% 3.8%, 70% 1.7%, 75% 4.7%, 80% .7%, 85% 1.8%, 90% 4.2%, 95% .6%, 100% 1.4%, 100% 96.6%, 95% 96.3%, 90% 94.5%, 85% 99.1%, 80% 96.4%, 75% 97.4%, 70% 97.1%, 65% 99.6%, 60% 96.4%, 55% 97.4%, 50% 96.7%, 45% 98%, 40% 94.6%, 35% 98.2%, 30% 97.1%, 25% 99.5%, 20% 94.9%, 15% 96.1%, 10% 94.6%, 5% 97.4%, 0% 97.9%);
-}
-.bt-strip-l { --rule: rgba(0, 57, 120, .22); left: -6vw; top: -40px; rotate: -4deg; background-color: #b9d7ff; translate: calc(var(--p) * -120vw) 0; }
-.bt-strip-r { --rule: rgba(75, 57, 0, .2); right: -8vw; bottom: -30px; width: 40vw; rotate: 5deg; background-color: #fae19e; translate: calc(var(--p) * 120vw) 0; }
+.bt-brand { position: absolute; left: 0; right: 0; bottom: calc(100% - var(--mid) + 150px); display: flex; align-items: center; justify-content: center; gap: 22px; }
+.bt-brand .rl-mark { animation: bt-land .7s var(--ease) backwards; }
+.bt-word { overflow: clip; overflow-clip-margin: .1em; font: 500 92px/1 'Familjen Grotesk', Figtree, system-ui, sans-serif; letter-spacing: -.05em; }
+.bt-word > span { display: block; animation: bt-rise .8s .12s var(--ease) backwards; }
 
-/* The notes sit around the centre and leave one after another. */
-.bt-orbit {
-  --t: clamp(0, (var(--p) - var(--from)) / .45, 1);
-  position: absolute; left: 50%; top: 50%; width: 0; height: 0;
-  transform: translate(calc(var(--x) * 1vw + var(--t) * var(--ox) * 1vw), calc(var(--y) * 1vh + var(--t) * var(--oy) * 1vh)) rotate(calc(var(--r) * (1deg + var(--t) * 3deg)));
-}
-.bt-pink { --from: .04; --x: -30; --y: -22; --r: -7; --ox: -70; --oy: -40; --tint: #ffc0d7; }
-.bt-green { --from: .11; --x: 29; --y: -24; --r: 6; --ox: 70; --oy: -45; --tint: #bce0bb; }
-.bt-blue { --from: .18; --x: -27; --y: 23; --r: 5; --ox: -70; --oy: 45; --tint: #b9d7ff; }
-.bt-purple { --from: .25; --x: 31; --y: 21; --r: -5; --ox: 70; --oy: 40; --tint: #f7d5ff; }
-.bt-note {
-  position: absolute; left: -95px; top: -60px; width: 190px; display: flex; flex-direction: column; gap: 8px;
-  padding: 30px 20px 20px; border-radius: 2px; background: var(--tint);
-  box-shadow: 3px 4px 0 rgba(27, 27, 27, .08), 0 1px 0 rgba(27, 27, 27, .06);
-  animation: bt-stick .5s cubic-bezier(.34, 1.4, .64, 1) backwards;
-}
-.bt-note::after {
-  content: ''; position: absolute; top: -12px; left: 50%; width: 96px; height: 26px; margin-left: -48px; transform: rotate(-3deg);
-  background: rgba(185, 215, 255, .85); clip-path: polygon(3% 0, 97% 6%, 100% 100%, 0 94%);
-}
-.bt-note::before, .bt-logo-note::before {
-  content: ''; position: absolute; left: 10px; right: 10px; top: 9px; height: 8px;
-  background: radial-gradient(circle, rgba(255, 255, 255, .95) 2.6px, transparent 3px) 0 0 / 13px 8px repeat-x;
-}
-.bt-kicker { font: 12px ui-monospace, Consolas, monospace; color: #474747; }
-.bt-text { font-family: var(--hand); font-size: 22px; line-height: 1.1; }
+.bt-line { position: absolute; left: 0; right: 0; top: var(--mid); height: 1px; background: var(--line); animation: bt-draw .8s var(--ease) backwards; }
+.bt-line > i { position: absolute; left: 0; top: -1px; width: 100%; height: 3px; background: var(--day); transform-origin: 0 50%; transform: scaleX(var(--at, 0)); transition: transform .5s var(--ease); }
+.bt-walker { --u: 1.15px; position: absolute; left: 0; bottom: 1px; width: 100%; transform: translateX(calc(var(--at, 0) * 100% - 46px)); transition: transform .5s var(--ease); pointer-events: none; }
+.bt-walker button { display: block; padding: 0; border: 0; background: none; cursor: pointer; pointer-events: auto; transform-origin: 50% 100%; }
+/* Without a number to show, the bot paces the middle of the line and turns at each end. */
+.bt-line.is-busy > i { left: 50%; width: min(440px, 64vw); margin-left: calc(min(440px, 64vw) / -2); transform: scaleX(1); }
+.bt-line.is-busy .bt-walker { left: 50%; width: 92px; margin-left: -46px; transform: none; animation: bt-pace 5.2s ease-in-out infinite alternate; }
+.bt .nx-leg { animation: bt-step .34s ease-in-out infinite alternate; } .bt .nx-leg.r { animation-direction: alternate-reverse; }
+.bt .nx-arm { animation: bt-swing .68s ease-in-out infinite alternate; } .bt .nx-arm.r { animation-direction: alternate-reverse; }
+.bt .nx-bot-head { transform: translate(calc(var(--lx, 0) * 2px), calc(var(--ly, 0) * 1.5px)) rotate(calc(var(--lx, 0) * 5deg)); transition: transform .3s var(--ease); }
+.bt .nx-face { transform: translate(calc(var(--lx, 0) * 4px), calc(var(--ly, 0) * 2.5px)); transition: transform .2s var(--ease); }
 
-/* The logo note lifts towards you and tips back like a page being peeled up. */
-.bt-logo {
-  --lift: clamp(0, (var(--p) - .35) / .65, 1);
-  position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none;
-  transform: translateY(calc(var(--lift) * -30vh)) scale(calc(1 + var(--p) * .45 + var(--lift) * 1.75)) rotateX(calc(var(--lift) * 58deg)) rotate(calc(-3deg + var(--p) * 7deg));
-  opacity: calc((.95 - var(--p)) / .25);
-}
-.bt-logo-note {
-  position: relative; display: grid; justify-items: center; gap: 10px; width: 300px; padding: 44px 24px 30px; text-align: center;
-  background: #fae19e; border-radius: 3px; box-shadow: 4px 6px 0 rgba(27, 27, 27, .1), 0 1px 0 rgba(27, 27, 27, .06);
-  animation: bt-stick .5s cubic-bezier(.34, 1.4, .64, 1) backwards;
-}
-.bt .rl-mark path { fill: var(--ink); }
-.bt .rl-spark { display: none; }
-.bt-pin { position: absolute; top: -18px; left: 50%; margin-left: -14px; }
-.bt-word { font-family: var(--hand); font-size: 64px; line-height: .9; }
-.bt-status { min-height: 1.3em; font-family: var(--hand); font-size: 20px; line-height: 1.2; color: #3a3a3a; }
+.bt-foot { position: absolute; left: 0; right: 0; top: var(--mid); bottom: 0; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 34px 32px 24px; text-align: center; }
+.bt-status { font-size: 19px; font-weight: 500; }
+.bt-hint { max-width: 420px; font-size: 16px; line-height: 1.45; color: var(--ink-2); text-wrap: balance; }
+.bt .bt-by { margin-top: auto; font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 
-.bt-foot {
-  position: absolute; left: 0; right: 0; bottom: 18px; display: grid; justify-items: center; gap: 6px; padding: 0 20px; text-align: center;
-  font-family: var(--hand); font-size: 20px; opacity: calc(1 - var(--p) / .3);
-}
-.bt-warm { font-size: 20px; }
-.bt-warm b { display: inline-block; font-weight: 400; padding: 0 6px; border-radius: 2px 6px 3px 8px; background: #ffc0d7; animation: bt-word .4s cubic-bezier(.16, 1, .3, 1); }
-.bt-hint { max-width: 400px; padding: 6px 14px; font-size: 17px; line-height: 1.25; background: rgba(250, 225, 158, .9); border-radius: 2px; }
-.bt-line { width: 200px; height: 8px; overflow: visible; fill: none; stroke: var(--ink); stroke-width: 2.4; stroke-linecap: round; }
-.bt-line-track { opacity: .15; }
-.bt-line-ink { stroke-dasharray: 100 200; transition: stroke-dashoffset .4s ease; }
-.bt-line.is-busy .bt-line-ink { animation: bt-draw 1.8s cubic-bezier(.65, 0, .35, 1) infinite; }
-.bt-by { font-size: 15px; color: #5a5a5a; }
+/* Loaded: the page parts along the line. */
+.bt.is-leaving { z-index: 9999; pointer-events: none; }
+.bt.is-leaving * { animation-play-state: paused; }
+.bt.is-leaving :is(.bt-brand, .bt-foot, .bt-line) { animation: bt-out .22s ease-out forwards; }
+.bt.is-leaving .bt-half.is-top { animation: bt-up .72s .12s cubic-bezier(.7, 0, .2, 1) forwards; }
+.bt.is-leaving .bt-half.is-bottom { animation: bt-down .72s .12s cubic-bezier(.7, 0, .2, 1) forwards; }
 
-@keyframes bt-stick { from { opacity: 0; transform: translateY(-16px) scale(1.15); } }
-@keyframes bt-word { from { opacity: 0; transform: translateY(40%); } }
-@keyframes bt-draw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: -100; } }
+@keyframes bt-land { from { opacity: 0; transform: translateY(-40px) rotate(-14deg); } }
+@keyframes bt-rise { from { transform: translateY(105%); } }
+@keyframes bt-draw { from { clip-path: inset(-200px 100% -200px 0); } to { clip-path: inset(-200px 0 -200px 0); } }
+@keyframes bt-pace { from { transform: translateX(calc(min(440px, 64vw) / -2 + 46px)); } to { transform: translateX(calc(min(440px, 64vw) / 2 - 46px)); } }
+@keyframes bt-step { from { transform: rotate(-16deg); } to { transform: rotate(16deg); } }
+@keyframes bt-swing { from { transform: rotate(-12deg); } to { transform: rotate(12deg); } }
+@keyframes bt-out { to { opacity: 0; } }
+@keyframes bt-up { to { transform: translateY(-101%); } }
+@keyframes bt-down { to { transform: translateY(101%); } }
 
 @media (max-width: 720px) {
-  .bt-note { width: 150px; left: -75px; padding: 26px 14px 14px; }
-  .bt-text { font-size: 18px; }
-  .bt-logo-note { width: 240px; padding: 40px 20px 26px; }
-  .bt-word { font-size: 52px; }
-  .bt-logo-note { margin-bottom: 18vh; }
-  .bt-strip { height: 100px; width: 80vw; }
-  .bt-pink, .bt-green { --y: -38; }
-  .bt-blue, .bt-purple { --y: 14; }
+  .bt-brand { gap: 16px; bottom: calc(100% - var(--mid) + 140px); } .bt-brand .rl-mark { width: 64px; height: 64px; } .bt-word { font-size: 68px; }
 }
+@media (max-height: 560px) { .bt { --mid: 66%; } .bt-brand { bottom: calc(100% - var(--mid) + 124px); } .bt-brand .rl-mark { width: 52px; height: 52px; } .bt-word { font-size: 54px; } .bt-foot { padding-top: 16px; gap: 4px; } }
 @media (prefers-reduced-motion: reduce) {
-  .bt-note, .bt-logo-note, .bt-warm b { animation: none; }
-  .bt-line.is-busy .bt-line-ink { animation: none; stroke-dashoffset: 50; }
+  .bt :is(.rl-mark, .bt-word > span, .bt-line, .bt-walker, .nx-leg, .nx-arm) { animation: none !important; }
 }

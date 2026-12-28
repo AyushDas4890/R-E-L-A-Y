@@ -260,7 +260,7 @@ kbd { font: 11px var(--font); border: 1px solid var(--line); border-radius: 5px;
 .panel-state { margin-right: 4px; font-size: 12px; color: var(--muted); }
 .panel h4 { margin: 20px 0 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .panel h4 span { margin-left: 2px; font-weight: 400; font-variant-numeric: tabular-nums; }
-.panel .empty { padding: 48px 24px; }
+.panel .empty:not(.task-field) { padding: 48px 24px; }
 .panel .empty h3 { display: block; font-size: 17px; }
 .panel .empty p { max-width: 30ch; margin: 6px auto 0; font-size: 14px; }
 .panel .empty .send-btn { justify-self: center; margin: 16px auto 0; }
@@ -465,7 +465,7 @@ button.task-title:disabled { opacity: 1; cursor: default; }
 .list-item.done .task-title { text-decoration: line-through; color: var(--muted); }
 textarea.task-rename { display: block; padding: 1px 3px; font-size: 15px; line-height: 1.4; border-radius: 4px; resize: none; field-sizing: content; outline: none; }
 .task-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; }
-.task-field { position: relative; display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-height: 26px; padding: 0 6px 0 4px; border-radius: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.task-field { position: relative; flex: none; display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-height: 26px; padding: 0 6px 0 4px; border-radius: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; }
 .task-field:hover { background: var(--hover); color: var(--text); }
 .task-field:focus-within { outline: 2px solid var(--accent); }
 .task-field.late { color: color-mix(in srgb, var(--danger) 78%, var(--text)); font-weight: 600; }
