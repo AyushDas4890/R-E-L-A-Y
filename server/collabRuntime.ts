@@ -443,7 +443,9 @@ export function createCollabRuntime(core: Core): Handler {
         const page = core.need(ws, userId, ev.id, 'full');
         if (!page) return true;
         if (ev.on === true) {
-          page.publish = { token: page.publish?.token ?? `${core.deps.workspaceId}.${randomBytes(18).toString('base64url')}`, at: page.publish?.at ?? core.now(), duplicate: ev.duplicate === true };
+          // A message that doesn't say leaves the choice about search engines as it was; at first it is no.
+          const search = ev.search === undefined ? page.publish?.search === true : ev.search === true;
+          page.publish = { token: page.publish?.token ?? `${core.deps.workspaceId}.${randomBytes(18).toString('base64url')}`, at: page.publish?.at ?? core.now(), duplicate: ev.duplicate === true, search };
         } else delete page.publish;
         core.edited(page, userId);
         core.touchIndex();

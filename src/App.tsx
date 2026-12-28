@@ -315,9 +315,10 @@ export default function App() {
 
   const title = snap ? placeName(snap, place) : '';
   const totalUnread = Object.entries(unread).reduce((n, [cid, u]) => n + (levels.levelOf(cid) === 'mute' ? 0 : u.mentions || 0), 0);
+  // Signed out, the tab keeps the title from index.html, which is also what search engines show.
   useEffect(() => {
-    document.title = snap ? `${totalUnread ? `(${totalUnread}) ` : ''}${title} · ${snap.workspace.name} · Relay` : 'Relay';
-  }, [totalUnread, title, snap?.workspace.name]);
+    document.title = snap ? `${totalUnread ? `(${totalUnread}) ` : ''}${title} · ${snap.workspace.name} · Relay` : session ? 'Relay' : 'Sign in to Relay';
+  }, [totalUnread, title, snap?.workspace.name, !!session]);
 
   const channelMessages = useMemo(
     () => (snap ? snap.messages.filter((m) => m.channelId === active && !m.threadId) : []),

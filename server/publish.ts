@@ -115,7 +115,8 @@ const STYLE = `body{margin:0;background:#fff;color:#1f1f1e;font:16px/1.6 system-
 
 export function renderPublished(page: Page, body: { blocks: Block[]; db?: DbData }, o: PublishOptions): string {
   const title = page.title || 'Untitled';
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)} · ${esc(o.siteName)}</title><style>${STYLE}</style></head><body><main>${page.icon ? `<div class="icon">${esc(page.icon)}</div>` : ''}<h1>${esc(title)}</h1>${body.db ? database(body.db) : ''}${blocks(body.blocks, o)}<footer>Published from ${esc(o.siteName)}</footer></main></body></html>`;
+  const robots = page.publish?.search === true ? '' : '<meta name="robots" content="noindex">';
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${robots}<title>${esc(title)} · ${esc(o.siteName)}</title><style>${STYLE}</style></head><body><main>${page.icon ? `<div class="icon">${esc(page.icon)}</div>` : ''}<h1>${esc(title)}</h1>${body.db ? database(body.db) : ''}${blocks(body.blocks, o)}<footer>Published from ${esc(o.siteName)}</footer></main></body></html>`;
 }
 
 export const NOT_FOUND_HTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Page not found</title><style>${STYLE}</style></head><body><main><h1>Page not found</h1><p>This page isn’t published, or the link is wrong.</p></main></body></html>`;

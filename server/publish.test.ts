@@ -47,6 +47,16 @@ test('user mentions are hidden and unpublished sub-pages are not linked', () => 
   assert.ok(!html.includes('unknown'));
 });
 
+test('search engines are told to leave a page out unless its publisher lets them list it', () => {
+  const html = (publish?: Page['publish']) => renderPublished({ ...page('Doc'), publish }, { blocks: [] }, opts);
+  const noindex = '<meta name="robots" content="noindex">';
+  const link = { token: 'ws.t', at: 0, duplicate: false };
+  assert.ok(html().includes(noindex));
+  assert.ok(html(link).includes(noindex), 'published before the choice existed');
+  assert.ok(html({ ...link, search: false }).includes(noindex));
+  assert.ok(!html({ ...link, search: true }).includes('name="robots"'));
+});
+
 test('lists, todos and toggles render; the response forbids script and framing', () => {
   const html = renderPublished(page('Doc'), {
     blocks: [b('bullet', [{ t: 'one' }]), b('bullet', [{ t: 'two' }]), b('todo', [{ t: 'done' }], { checked: true }), b('toggle', [{ t: 'more' }], { children: [b('text', [{ t: 'inside' }])] })],
