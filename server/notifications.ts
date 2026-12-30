@@ -1,7 +1,8 @@
 // Pure helpers for emailing people who are away: who qualifies, batching, and the email text.
 // No I/O so they can be unit-tested in isolation.
 import type { Channel, Message, User, UserGroup, UserPrefs } from '../src/types.ts';
-import { mentionsUser, plainText } from '../src/premium.ts';
+import { callOutIn, isFor } from '../src/callouts.ts';
+import { gistOf } from '../src/premium.ts';
 
 export interface Pending {
   channelId: string;
@@ -19,12 +20,12 @@ const MAX_PENDING = 50;
 // who can see the channel, so a mention can never carry a private message to an outsider.
 export function recipients(m: Message, ch: Channel, users: Record<string, User>, groups: UserGroup[], canSee: (ch: Channel, userId: string) => boolean): string[] {
   if (m.system) return [];
-  const mentions = m.text.includes('<@') || m.text.includes('<!g:');
+  const mentions = m.text.includes('<@') || m.text.includes('<!g:') || !!callOutIn(m.text);
   if (ch.kind !== 'dm' && !mentions) return [];
   const pool = ch.kind === 'dm' ? ch.members : Object.keys(users);
   return pool.filter((id) => {
     const u = users[id];
-    return !!u && id !== m.userId && !u.bot && !u.inactive && canSee(ch, id) && (ch.kind === 'dm' || mentionsUser(m.text, id, groups));
+    return !!u && id !== m.userId && !u.bot && !u.inactive && canSee(ch, id) && (ch.kind === 'dm' || isFor(m, ch, id, groups));
   });
 }
 
@@ -73,7 +74,7 @@ export function digestLine(m: Message, ch: Channel, users: Record<string, User>)
     from: oneLine(users[m.userId]?.name ?? 'Someone'),
     channelName: oneLine(ch.name),
     dm: ch.kind === 'dm',
-    text: plainText(m.text, users).slice(0, 160),
+    text: gistOf(m, users).slice(0, 160),
     hasFile: !!m.files?.length,
   };
 }

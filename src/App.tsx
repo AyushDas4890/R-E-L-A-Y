@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { resendPush } from './pushClient.ts';
 import { Ctx } from './ctx.ts';
 import { channelLabel } from './format.tsx';
@@ -22,6 +22,7 @@ import {
   DecisionsView,
   DetailsPanel,
   DirectoryView,
+  DraftsView,
   DmsView,
   HomeScreen,
   HomeView,
@@ -40,7 +41,6 @@ import {
   PlanModal,
   RailSpaces,
   SavedView,
-  ScheduledModal,
   SchedulePicker,
   SearchPalette,
   ShortcutsModal,
@@ -52,6 +52,7 @@ import {
   TeamspaceModal,
   TermsGate,
   ThreadPanel,
+  ThreadsView,
   UserSettings,
   WhiteboardView,
   WorkflowsView,
@@ -59,7 +60,9 @@ import {
 } from './views.tsx';
 import { seesAdminTab, type AdminTab } from './adminTabs.ts';
 import { canPost, isAdmin } from './premium.ts';
-import { keepWorkspaceLink } from './session.ts';
+import { setEmojiUrls } from './customEmoji.ts';
+import { threadsOf } from './threads.ts';
+import { keepWorkspaceLink, takeMessageLink } from './session.ts';
 import { INTERNAL } from './dnd.ts';
 import { dndPresets, useChannelLevels, useDnd, useMessageAlerts, usePrefsMigration, type ChannelLevel } from './notify.ts';
 import { clampSide, SIDE_DEFAULT, SIDE_MAX, SIDE_MIN, useAppearance } from './appearance.ts';
@@ -71,13 +74,14 @@ import { confirmDialog, promptDialog, toast } from './dialogs.ts';
 import { personAction } from './connect.ts';
 import type { Permission } from './roles.ts';
 import { companyRows, pageLabel, personLabel, PLACE_NAME, type CompanyRow } from './sidebar.ts';
+import { draftPlaces, onDrafts } from './unsent.ts';
 import { trapTab } from './trapTab.ts';
-import type { Snapshot } from './types.ts';
+import type { Message, Snapshot } from './types.ts';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 
-type Modal = null | 'spaces' | 'search' | 'new' | 'profile' | 'plan' | 'scheduled' | 'admin' | 'invite' | 'shortcuts' | { schedule: string; done: () => void };
+type Modal = null | 'spaces' | 'search' | 'new' | 'profile' | 'plan' | 'admin' | 'invite' | 'shortcuts' | { schedule: string; done: () => void };
 type Panel = null | { kind: 'thread'; id: string } | { kind: 'canvas' } | { kind: 'list' } | { kind: 'details' };
-type View = 'channel' | 'activity' | 'dms' | 'saved' | 'directory' | 'huddles' | 'page' | 'home' | 'calendar' | 'library' | 'workflows' | 'pipelines' | 'decisions' | 'tasks';
+type View = 'channel' | 'activity' | 'threads' | 'dms' | 'saved' | 'drafts' | 'directory' | 'huddles' | 'page' | 'home' | 'calendar' | 'library' | 'workflows' | 'pipelines' | 'decisions' | 'tasks';
 type Menu = null | 'workspace' | 'switcher' | 'dnd' | 'bell' | 'channel' | 'addChannel';
 interface Place { view: View; channel: string; page?: string }
 
@@ -127,7 +131,9 @@ export default function App() {
     setPanel(null);
     setMenu(null);
   };
-  const { lastRead, markRead } = useLastRead(snap, send);
+  const { lastRead, markRead, forget: forgetRead } = useLastRead(snap, send);
+  // Before anything draws a message.
+  useMemo(() => setEmojiUrls(snap?.emoji ?? []), [snap?.emoji]);
   const loadOlder = useOlderHistory(snap, send, connected);
   const unread = useUnread(snap, lastRead);
   // Navigation history, so the top bar's back and forward buttons work like a browser.
@@ -272,6 +278,31 @@ export default function App() {
   // Push notifications that are on in this browser are on in every workspace it opens.
   useEffect(() => { if (snap) void resendPush(send); }, [snap?.workspace.id]);
 
+  // Going to one message: the server says where it is and sends what is missing, then the list scrolls to it.
+  const [jump, setJump] = useState<{ id: string } | null>(null);
+  const jumping = useRef('');
+  const openMessage = (id: string) => { jumping.current = id; send({ t: 'openMessage', id }); };
+  useEffect(() => listen((ev) => {
+    if (ev.t !== 'messageAt' || jumping.current !== ev.id) return;
+    jumping.current = '';
+    openChannelRef.current(ev.channelId);
+    // A reply that was also sent to the channel is in the list itself.
+    const inThread = ev.messages.some((m) => m.id === ev.id && m.inChannel) ? undefined : ev.threadId;
+    if (inThread) setPanel({ kind: 'thread', id: inThread });
+    setJump({ id: inThread ?? ev.id });
+    // Once is enough: coming back to this view later must not scroll there again.
+    setTimeout(() => setJump(null), 1500);
+  }), [listen]);
+  // ?m=<id> links do the same once the workspace has loaded, also after a trip to a sign-in page (src/session.ts).
+  useEffect(() => {
+    const id = snap && takeMessageLink(sessionStorage);
+    if (id) setTimeout(() => openMessage(id), 0);
+  }, [snap?.workspace.id]);
+  // A channel someone marked as unread stays that way until they leave it and come back.
+  const keptUnread = useRef('');
+  // The sidebar can show only what is unread.
+  const [onlyUnread, setOnlyUnread] = useState(false);
+
   // ?channel=<id> links (a push notification) open that conversation once the workspace has loaded.
   const channelLink = useRef(params.get('channel'));
   useEffect(() => {
@@ -306,11 +337,12 @@ export default function App() {
   useLayoutEffect(() => {
     let newest = 0;
     for (const m of snap?.messages ?? []) if (m.channelId === active && !m.threadId && m.ts > newest) newest = m.ts;
+    keptUnread.current = '';
     setUnreadAtOpen({ lastRead: lastRead[active] ?? 0, newest });
     setReadingBack(false);
   }, [active, view, snap?.workspace.id]);
   useEffect(() => {
-    if (snap && view === 'channel' && snap.channels[active]) markRead(active);
+    if (snap && view === 'channel' && snap.channels[active] && keptUnread.current !== active) markRead(active);
   }, [active, view, snap?.messages.length, snap?.workspace.id]);
 
   const title = snap ? placeName(snap, place) : '';
@@ -321,9 +353,18 @@ export default function App() {
   }, [totalUnread, title, snap?.workspace.name, !!session]);
 
   const channelMessages = useMemo(
-    () => (snap ? snap.messages.filter((m) => m.channelId === active && !m.threadId) : []),
+    () => (snap ? snap.messages.filter((m) => m.channelId === active && (!m.threadId || m.inChannel)) : []),
     [snap, active],
   );
+
+  const threadsNew = useMemo(
+    () => (snap ? threadsOf(snap.messages, snap.me, snap.prefs?.threads, snap.groups, snap.threadsSince ?? 0).filter((t) => t.unread > 0 && !snap.channels[t.parent.channelId]?.archived).length : 0),
+    [snap?.messages, snap?.prefs, snap?.groups, snap?.channels],
+  );
+
+  // Conversations with something unsent. Not the ones being written in, or the sidebar would jump with every message.
+  const unsent = useSyncExternalStore(onDrafts, () => draftPlaces(snap?.workspace.id ?? ''));
+  const waiting = useMemo(() => unsent.split(' ').filter((p) => p && !(view === 'channel' && p === `${active}/`) && !(panel?.kind === 'thread' && p.endsWith(`/${panel.id}`))), [unsent, view, active, panel]);
 
   // Workspace entrance: chrome slides in once, then each channel switch staggers its messages in.
   const inWorkspace = !!snap && !!session && !authError;
@@ -398,14 +439,15 @@ export default function App() {
 
   const me = snap.users[snap.me];
   const channels = Object.values(snap.channels);
-  const joined = channels.filter((c) => c.kind !== 'dm' && c.members.includes(snap.me));
-  const browse = channels.filter((c) => c.kind === 'public' && !c.members.includes(snap.me));
+  const archivedChannels = channels.filter((c) => c.archived);
+  const joined = channels.filter((c) => c.kind !== 'dm' && !c.archived && c.members.includes(snap.me));
+  const browse = channels.filter((c) => c.kind === 'public' && !c.archived && !c.members.includes(snap.me));
   const dms = channels.filter((c) => c.kind === 'dm');
   const people = Object.values(snap.users).filter((u) => u.id !== snap.me && !u.bot && !u.inactive);
   const ch = snap.channels[active] ?? snap.channels.general ?? channels[0];
   const typingNow = Object.keys(typing[ch?.id] ?? {}).map((id) => snap.users[id]?.name).filter(Boolean);
   const isMember = ch?.members.includes(snap.me);
-  const starred = snap.starred.map((id) => snap.channels[id]).filter(Boolean);
+  const starred = snap.starred.map((id) => snap.channels[id]).filter((c) => c && !c.archived);
   const starredIds = new Set(snap.starred);
   const level = ch ? levels.levelOf(ch.id) : 'mentions';
 
@@ -451,9 +493,9 @@ export default function App() {
     onDrop: (e: DragEvent) => { if (!dragCh) return; e.preventDefault(); e.stopPropagation(); moveChannel(dragCh, target); setDragCh(null); setDropKey(null); },
   });
   // Favorites start folded while there are none, so an empty section costs one line.
-  const closed = (key: string) => collapsed[key] ?? (key === 'starred' && starred.length === 0);
+  const closed = (key: string) => collapsed[key] ?? (key === 'archived' || (key === 'starred' && starred.length === 0));
   // A folded section still shows what needs you: unread channels, and the open one.
-  const inSection = (key: string, list: typeof channels) => (closed(key) ? list.filter((c) => (unread[c.id] && levels.levelOf(c.id) !== 'mute') || (view === 'channel' && c.id === ch?.id)) : list);
+  const inSection = (key: string, list: typeof channels) => (closed(key) || onlyUnread ? list.filter((c) => (unread[c.id] && levels.levelOf(c.id) !== 'mute') || (view === 'channel' && c.id === ch?.id)) : list);
   const section = (key: string, label: string, actions?: ReactNode) => {
     const isClosed = closed(key);
     return (
@@ -475,12 +517,22 @@ export default function App() {
     );
   };
   const openThread = (id: string | null) => setPanel(id ? { kind: 'thread', id } : null);
+  // The panel says "not here" until the thread is in. What this tab has may lack its older replies.
+  const loadThread = (id: string) => { if (!snap.messages.some((m) => m.id === id && !m.threadId) || snap.history[snap.messages.find((m) => m.id === id)!.channelId]) send({ t: 'openThread', id }); openThread(id); };
+  const markUnread = (m: Message) => {
+    send({ t: 'markUnread', id: m.id });
+    if (m.threadId && !m.inChannel) return setPanel(null);
+    keptUnread.current = m.channelId;
+    forgetRead(m.channelId);
+    if (m.channelId === active) setUnreadAtOpen({ lastRead: m.ts - 1, newest: Infinity });
+    toast('Marked as unread from here.');
+  };
   const togglePanel = (kind: 'canvas' | 'list' | 'details') => setPanel(panel?.kind === kind ? null : { kind });
 
   const openPipelineItem = (id: string) => { setPipelineItem(id); showView('pipelines'); };
   openPipelineItemRef.current = openPipelineItem;
   const openDecision = (id: string) => { setDecisionShown(id); showView('decisions'); };
-  const ctx = { snap, send, typing, openThread, openChannel, openPipelineItem, openDecision, messagePerson: (userId: string) => void dmWith(userId), analytics, calls, listen, online, epoch, connections };
+  const ctx = { snap, send, typing, openThread, openChannel, openPipelineItem, openDecision, openMessage, loadThread, markUnread, messagePerson: (userId: string) => void dmWith(userId), analytics, calls, listen, online, epoch, connections };
   const admin = isAdmin(me);
   // What this person's role allows here. The server checks every one; this only hides what it would refuse.
   const may = (p: Permission) => snap.myPermissions.includes(p);
@@ -523,7 +575,7 @@ export default function App() {
 
   // Runs a command picked in the palette (ids from src/commands.ts). The palette has closed itself first.
   const runCommand = (id: string) => {
-    const views: Record<string, View> = { 'go-home': 'channel', 'go-dms': 'dms', 'go-activity': 'activity', 'go-saved': 'saved', 'go-people': 'directory', 'go-calendar': 'calendar', 'go-pages': 'home', 'go-tasks': 'tasks', 'go-huddles': 'huddles', 'go-workflows': 'workflows', 'go-pipelines': 'pipelines', 'go-decisions': 'decisions', 'go-library': 'library', 'new-dm': 'dms' };
+    const views: Record<string, View> = { 'go-home': 'channel', 'go-dms': 'dms', 'go-activity': 'activity', 'go-threads': 'threads', 'go-saved': 'saved', 'go-drafts': 'drafts', 'go-people': 'directory', 'go-calendar': 'calendar', 'go-pages': 'home', 'go-tasks': 'tasks', 'go-huddles': 'huddles', 'go-workflows': 'workflows', 'go-pipelines': 'pipelines', 'go-decisions': 'decisions', 'go-library': 'library', 'new-dm': 'dms' };
     if (views[id]) return showView(views[id]);
     switch (id) {
       case 'new-channel': return setModal('new');
@@ -560,6 +612,7 @@ export default function App() {
         <span className="hash">{c.kind === 'dm' ? <Avatar user={snap.users[other]} size={18} online={snap.online.includes(other)} /> : c.kind === 'private' ? <Icon n="lock" size={14} /> : <Icon n="hash" size={14} />}</span>
         <span className="label">{label}</span>
         {snap.huddles.some((h) => h.channelId === c.id) && <span title="Huddle live"><Icon n="headphones" size={14} /></span>}
+        {waiting.some((p) => p.startsWith(`${c.id}/`)) && <span className="side-muted" title="Unsent draft"><Icon n="pencil" size={13} /></span>}
         {muted && <span className="side-muted" title="Muted"><Icon n="bellOff" size={14} /></span>}
         {/* A number is something for you (a mention, or any direct message); a dot is just new. */}
         {u && (u.mentions > 0 || c.kind === 'dm') ? <span className="count" aria-label={`${u.mentions || u.count} unread`}>{u.mentions || u.count}</span> : u ? <span className="pip" role="img" aria-label="Unread" /> : null}
@@ -605,13 +658,15 @@ export default function App() {
   const company = companyRows({
     admin: may('viewAnalytics'),
     updates: totalUnread + snap.inbox.filter((i) => !i.read).length,
+    threads: threadsNew,
+    drafts: waiting.length,
     directMessages: dmUnread,
     liveHuddles: snap.huddles.length,
     flagged: snap.admin?.flags.length ?? 0,
     handoffs: snap.pipelines.waiting,
     decisionsDue: (snap.decisions ?? []).filter((d) => d.status === 'open' && d.owner === snap.me && !!d.due && d.due <= new Date().toISOString().slice(0, 10)).length,
   });
-  const activeRow: CompanyRow | null = (['home', 'tasks', 'activity', 'dms', 'directory', 'huddles', 'saved', 'calendar', 'workflows', 'pipelines', 'decisions'] as const).find((v) => v === view) ?? null;
+  const activeRow: CompanyRow | null = (['home', 'tasks', 'activity', 'threads', 'dms', 'directory', 'huddles', 'saved', 'drafts', 'calendar', 'workflows', 'pipelines', 'decisions'] as const).find((v) => v === view) ?? null;
   const pickRow = (id: CompanyRow) => (id === 'analytics' ? openAdmin() : showView(id));
   const createWorkspace = async () => {
     setMenu(null);
@@ -634,7 +689,7 @@ export default function App() {
       <hr />
       <button role="menuitem" onClick={pick(() => setModal('invite'))}><Icon n="userPlus" size={15} /> Invite people to {snap.workspace.name}</button>
       {may('manageChannels') && <button role="menuitem" onClick={pick(() => setModal('new'))}><Icon n="hash" size={15} /> Create a channel</button>}
-      <button role="menuitem" onClick={pick(() => setModal('scheduled'))}><Icon n="clock" size={15} /> Scheduled messages{snap.scheduled.length ? ` (${snap.scheduled.length})` : ''}</button>
+      <button role="menuitem" onClick={pick(() => showView('drafts'))}><Icon n="clock" size={15} /> Drafts and scheduled{snap.scheduled.length ? ` (${snap.scheduled.length})` : ''}</button>
       <button role="menuitem" onClick={pick(addSection)}><Icon n="folder" size={15} /> New sidebar section</button>
       <button role="menuitem" onClick={pick(() => setModal('plan'))}><Icon n="gem" size={15} /> Plan</button>
       <button role="menuitem" onClick={pick(() => window.open(landingUrl('/help'), '_blank', 'noopener'))}><Icon n="globe" size={15} /> Help center</button>
@@ -690,6 +745,10 @@ export default function App() {
       {menu === 'dnd' && <div className="menu" role="menu">{dndItems}</div>}
     </div>
   );
+  const mayArchive = !!ch && ch.kind !== 'dm' && ch.id !== 'general' && (may('manageWorkspace') || ch.createdBy === snap.me);
+  const archiveChannel = async () => {
+    if (await confirmDialog({ title: `Archive #${ch.name}?`, message: 'Everyone can still read and search it, but nobody can post. You can bring it back at any time.', confirmLabel: 'Archive' })) send({ t: 'archive', channelId: ch.id, on: true });
+  };
   const channelShown = !!ch && (view === 'channel' || (view === 'page' && !place.page));
 
   return (
@@ -740,6 +799,7 @@ export default function App() {
             ) : (
             <PageTree nodes={snap.pages} favorites={snap.pageFavorites} teamspaces={snap.teamspaces} me={snap.me} current={view === 'page' ? place.page ?? null : null} send={send} onOpen={openPage} onCreate={createPage} onLibrary={() => showView('library')} onManageSpaces={() => setModal('spaces')} between={<>
 
+            <div className="side-filter"><button type="button" aria-pressed={onlyUnread} onClick={() => setOnlyUnread((v) => !v)}>{onlyUnread ? 'Showing unread only' : 'Show unread only'}</button></div>
             {section('starred', 'Favorites')}
             {inSection('starred', starred).map((c) => sidebarItem(c, 'starred'))}
             {!closed('starred') && starred.length === 0 && <p className="muted small side-hint">Star a channel, or drag one here.</p>}
@@ -747,13 +807,13 @@ export default function App() {
             {snap.sections.map((sec) => (
               <div key={sec.id}>
                 {section(sec.id, sec.name, <button className="icon-btn section-add-btn" title="Remove section (its channels move back to Channels)" aria-label={`Remove section ${sec.name}`} onClick={() => removeSection(sec.id)}><Icon n="close" size={12} /></button>)}
-                {inSection(sec.id, sec.channelIds.map((id) => snap.channels[id]).filter((c) => c && c.members.includes(snap.me) && !starredIds.has(c.id))).map((c) => sidebarItem(c, sec.id))}
+                {inSection(sec.id, sec.channelIds.map((id) => snap.channels[id]).filter((c) => c && !c.archived && c.members.includes(snap.me) && !starredIds.has(c.id))).map((c) => sidebarItem(c, sec.id))}
                 {!closed(sec.id) && sec.channelIds.length === 0 && <p className="muted small side-hint">Drag channels onto this name.</p>}
               </div>
             ))}
             {section('channels', 'Channels', may('manageChannels') ? <button className="icon-btn section-add-btn" title="New channel" aria-label="New channel" onClick={() => setModal('new')}><Icon n="plus" size={12} /></button> : undefined)}
             {inSection('channels', joined.filter((c) => !sectioned.has(c.id) && !starredIds.has(c.id))).map((c) => sidebarItem(c, 'channels'))}
-            {!collapsed.channels && (
+            {!collapsed.channels && !onlyUnread && (
               <div className="menu-anchor">
                 <button className="side-item add" onClick={() => toggleMenu('addChannel')}><span className="hash"><Icon n="plus" size={13} /></span><span className="label">Add channels</span></button>
                 {menu === 'addChannel' && (
@@ -764,11 +824,15 @@ export default function App() {
                 )}
               </div>
             )}
-            {!collapsed.channels && showBrowse && browse.map((c) => sidebarItem(c))}
+            {!collapsed.channels && !onlyUnread && showBrowse && browse.map((c) => sidebarItem(c))}
+            {!onlyUnread && archivedChannels.length > 0 && <>
+              {section('archived', 'Archived')}
+              {!closed('archived') && archivedChannels.map((c) => sidebarItem(c))}
+            </>}
 
             {section('dms', 'Direct messages')}
             {inSection('dms', dms.filter((c) => !starredIds.has(c.id))).map((c) => sidebarItem(c, 'dms'))}
-            {!collapsed.dms && people.filter((u) => !dms.some((d) => d.members.includes(u.id))).slice(0, 8).map((u) => (
+            {!collapsed.dms && !onlyUnread && people.filter((u) => !dms.some((d) => d.members.includes(u.id))).slice(0, 8).map((u) => (
               <button key={u.id} className="side-item" onClick={() => dmWith(u.id)}>
                 <span className="hash"><Avatar user={u} size={18} online={snap.online.includes(u.id)} /></span>
                 <span className="label">{personLabel(u, snap.users)}</span>
@@ -823,8 +887,10 @@ export default function App() {
             : view === 'tasks' ? <MyTasksView onOpenPage={openPage} />
             : view === 'decisions' ? <DecisionsView openDecision={decisionShown} onOpened={() => setDecisionShown(null)} />
             : view === 'pipelines' ? <PipelinesView openItem={pipelineItem} onOpened={() => setPipelineItem(null)} onOpenAdmin={openAdmin} />
+            : view === 'threads' ? <ThreadsView />
             : view === 'activity' ? <InboxView onOpen={openPage} />
             : view === 'saved' ? <SavedView />
+            : view === 'drafts' ? <DraftsView />
             : view === 'dms' ? <DmsView onNew={() => showView('directory')} />
             : view === 'directory' ? <DirectoryView onMessage={dmWith} />
             : view === 'huddles' ? <HuddlesView />
@@ -879,6 +945,7 @@ export default function App() {
                           {ch.kind !== 'dm' && <button role="menuitem" onClick={pick(() => setModal('invite'))}><Icon n="userPlus" size={15} /> Invite teammates</button>}
                           <button role="menuitem" onClick={pick(() => setModal('search'))}><Icon n="search" size={15} /> Search</button>
                           <button role="menuitem" onClick={pick(() => showView('workflows'))}><Icon n="zap" size={15} /> Add a workflow</button>
+                          {mayArchive && !ch.archived && <button role="menuitem" onClick={pick(() => void archiveChannel())}><Icon n="archive" size={15} /> Archive channel</button>}
                           <div className="menu-narrow"><hr />{levelItems}</div>
                           <div className="menu-phone"><hr />{dndItems}</div>
                         </div>
@@ -918,7 +985,7 @@ export default function App() {
                   <p className="muted">Say hi, share a file, or try <code>/remind me stretch in 10m</code>.</p>
                 </div>
               ) : (
-                <MessageList messages={channelMessages} lastReadAtOpen={unreadAtOpen.lastRead} newestAtOpen={unreadAtOpen.newest} onOlder={snap.history[active] ? () => loadOlder(active) : undefined} onReadingBack={setReadingBack} />
+                <MessageList messages={channelMessages} lastReadAtOpen={unreadAtOpen.lastRead} newestAtOpen={unreadAtOpen.newest} onOlder={snap.history[active] ? () => loadOlder(active) : undefined} onReadingBack={setReadingBack} jumpTo={jump} />
               )}
               <div className="typing">
                 {typingNow.length > 0 && (
@@ -928,13 +995,18 @@ export default function App() {
                   </span>
                 )}
               </div>
-              {(isMember || ch.kind === 'dm') && !canPost(ch, me) ? (
+              {ch.archived ? (
+                <div className="join-bar">
+                  <span><Icon n="archive" /> #{ch.name} is archived. You can read and search it, and nobody can post.</span>
+                  {mayArchive && <button className="send-btn" onClick={() => send({ t: 'archive', channelId: ch.id, on: false })}>Bring it back</button>}
+                </div>
+              ) : (isMember || ch.kind === 'dm') && !canPost(ch, me) ? (
                 <div className="join-bar">
                   <span><Icon n="megaphone" /> Only admins can post in #{ch.name}. You can still reply in threads.</span>
                 </div>
               ) : isMember || ch.kind === 'dm' ? (
                 <Composer
-                  key={ch.id}
+                  key={`${snap.workspace.id}/${ch.id}`}
                   channelId={ch.id}
                   placeholder={`Message ${ch.kind === 'dm' ? channelLabel(ch, snap.users, snap.me) : '#' + ch.name}`}
                   onSchedule={(text, done) => setModal({ schedule: text, done })}
@@ -1001,7 +1073,6 @@ export default function App() {
       )}
       {modal === 'shortcuts' && <ShortcutsModal onClose={() => setModal(null)} />}
       {modal === 'plan' && <PlanModal onClose={() => setModal(null)} />}
-      {modal === 'scheduled' && <ScheduledModal onClose={() => setModal(null)} />}
       {modal === 'admin' && looksAfter && <AdminModal start={adminStart} onClose={() => { setModal(null); setAdminStart(undefined); }} />}
       {modal === 'invite' && <InviteModal snap={snap} send={send} onClose={() => setModal(null)} />}
       <TermsGate />

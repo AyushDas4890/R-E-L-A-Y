@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { mentionsUser, plainText } from './premium.ts';
+import { isFor } from './callouts.ts';
+import { gistOf, plainText } from './premium.ts';
+import { follows } from './threads.ts';
 import type { ChannelLevel, ClientEvent, Message, Snapshot, UserPrefs } from './types.ts';
 
 const NO_PREFS: UserPrefs = { lastRead: {}, levels: {}, dndUntil: 0, email: true };
@@ -119,7 +121,7 @@ export function useChannelLevels(snap: Snapshot | null, send: (ev: ClientEvent) 
   return { levelOf, setLevel };
 }
 
-// Slack's default: notify for DMs, mentions, and replies in threads you started.
+// Notify for DMs, mentions, and replies in threads you follow.
 // A channel set to 'all' notifies for every message; 'mute' never does.
 export function shouldNotify(m: Message, snap: Snapshot, level: ChannelLevel = 'mentions'): boolean {
   if (m.userId === snap.me || m.system || level === 'mute') return false;
@@ -127,8 +129,9 @@ export function shouldNotify(m: Message, snap: Snapshot, level: ChannelLevel = '
   if (!ch) return false;
   if (level === 'all') return true;
   if (ch.kind === 'dm') return true;
-  if (mentionsUser(m.text, snap.me, snap.groups)) return true;
-  if (m.threadId) return snap.messages.some((x) => x.id === m.threadId && x.userId === snap.me);
+  if (isFor(m, ch, snap.me, snap.groups)) return true;
+  const parent = m.threadId ? snap.messages.find((x) => x.id === m.threadId) : undefined;
+  if (parent) return follows(parent, snap.messages.filter((x) => x.threadId === parent.id), snap.me, snap.prefs?.threads, snap.groups);
   return false;
 }
 
@@ -170,7 +173,7 @@ export function useMessageAlerts(
       const ch = snap.channels[m.channelId];
       const where = ch.kind === 'dm' ? author : `${author} in #${ch.name}`;
       const n = new Notification(where, {
-        body: plainText(m.text, snap.users).slice(0, 140) || (m.files?.length ? 'Shared a file' : ''),
+        body: gistOf(m, snap.users).slice(0, 140) || (m.files?.length ? 'Shared a file' : ''),
         tag: m.id,
       });
       n.onclick = () => {

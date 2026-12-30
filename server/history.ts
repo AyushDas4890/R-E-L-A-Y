@@ -72,6 +72,17 @@ export function recentMessages(
   return { messages: [...picked.values()].sort(order(pos)), history };
 }
 
+// Everything in a channel from a little before one message on, with where to continue above it. Null when that is
+// more than `max`: the browser would choke on it.
+export function fromMessage(all: Message[], target: Message, before = 15, max = 2000): { messages: Message[]; cursor: HistoryCursor | null } | null {
+  const pos = positions(all);
+  const list = all.filter((m) => m.channelId === target.channelId).sort(order(pos));
+  const from = Math.max(0, list.indexOf(target) - before);
+  const taken = list.slice(from);
+  if (taken.length > max) return null;
+  return { messages: withParents(taken, new Map(all.map((m) => [m.id, m]))).sort(order(pos)), cursor: from > 0 ? { ts: taken[0].ts, id: taken[0].id } : null };
+}
+
 // The next page up for one channel (the caller has already checked the person can see it).
 export function olderMessages(all: Message[], channelId: string, before: HistoryCursor, limit = PAGE): { messages: Message[]; cursor: HistoryCursor | null } {
   const pos = positions(all);

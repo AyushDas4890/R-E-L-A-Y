@@ -25,9 +25,9 @@ export function encodeMentions(text: string, list: Mention[]): string {
 /** Message text to field text. Anything that would not turn back into exactly the same message stays as it is. */
 export function decodeMentions(text: string, users: Record<string, User>, groups: UserGroup[]): { text: string; mentions: Mention[] } {
   let mentions: Mention[] = [];
-  const shown = text.replace(/<@([\w-]+)>|<!g:([\w-]+)>/g, (token, user?: string, group?: string) => {
+  const shown = text.replace(/<@([\w-]+)>|<!g:([\w-]+)>|<!(channel|here)>/g, (token, user?: string, group?: string, all?: string) => {
     const handle = groups.find((g) => g.id === group)?.handle;
-    const label = user ? users[user] && `@${personLabel(users[user], users)}` : handle && `@${handle}`;
+    const label = all ? `@${all}` : user ? users[user] && `@${personLabel(users[user], users)}` : handle && `@${handle}`;
     if (!label) return token;
     const added = addMention(mentions, { label, token });
     mentions = added.list;

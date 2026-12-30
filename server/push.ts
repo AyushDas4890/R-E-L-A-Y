@@ -3,7 +3,7 @@
 // are set (make a pair with `npx web-push generate-vapid-keys`). The same rules as email decide who gets one
 // (server/notifications.ts), minus the email address. Tests: server/push.test.ts.
 import webpush from 'web-push';
-import { plainText } from '../src/premium.ts';
+import { gistOf } from '../src/premium.ts';
 import type { Channel, Message, User, UserPrefs } from '../src/types.ts';
 
 export interface PushSub { endpoint: string; keys: { p256dh: string; auth: string }; at: number }
@@ -37,7 +37,7 @@ export function mayPush(user: User | undefined, prefs: UserPrefs, channelId: str
 export function pushPayload(m: Message, ch: Channel, users: Record<string, User>, workspaceId: string): { title: string; body: string; tag: string; url: string } {
   const from = users[m.userId]?.name ?? 'Someone';
   const where = ch.kind === 'dm' ? (ch.members.length > 2 ? `${from} in a group` : from) : `${from} in #${ch.name}`;
-  const text = plainText(m.text, users).replace(/\s+/g, ' ').trim();
+  const text = gistOf(m, users).replace(/\s+/g, ' ').trim();
   return {
     title: where,
     body: (text || (m.files?.length ? 'Sent a file' : 'New message')).slice(0, 180),

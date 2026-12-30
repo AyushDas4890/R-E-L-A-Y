@@ -2,14 +2,18 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ClipboardEvent, KeyboardEvent } from 'react';
 import type { FileAttachment } from '../types.ts';
 import { useRelayCtx } from '../ctx.ts';
-import { EMOJI, fileSize } from '../format.tsx';
+import { Emoji, fileSize } from '../format.tsx';
+import { callOutIn, CONFIRM_FROM } from '../callouts.ts';
+import { EmojiPicker, PollDialog } from '../views.tsx';
+import { emoji as emojiPart } from '../loads.ts';
+import { emojiName } from '../customEmoji.ts';
 import { applyPick, menuQuery, slashMatches } from '../composerMenu.ts';
 import { addMention, encodeMentions, type Mention } from '../mentions.ts';
 import { useDismiss } from '../dismiss.ts';
 import { Avatar } from './Avatar.tsx';
 import { Icon } from './Icon.tsx';
 import { useFileDrop } from '../dnd.ts';
-import { readDraft, saveDraft } from '../unsent.ts';
+import { onDraftReplaced, readDraft, saveDraft } from '../unsent.ts';
 import { CLIP_AUDIO_BITS, SCREEN_VIDEO_BITS, baseType, clipClock, clipName, clipStopReason, pickClipType } from '../clip.ts';
 import { personLabel } from '../sidebar.ts';
 import '../dnd.css';
@@ -36,6 +40,15 @@ function readFile(file: File): Promise<FileAttachment> {
   });
 }
 
+// The workspace's own emoji first, then the standard ones (once their list is here).
+function emojiMatches(query: string, own: { name: string }[]): { name: string; value: string }[] {
+  const q = emojiName(query);
+  return [
+    ...own.filter((e) => e.name.includes(q)).map((e) => ({ name: e.name, value: `:${e.name}:` })),
+    ...(emojiPart.get()?.findEmoji(query, 8) ?? []).map((e) => ({ name: e.name, value: e.char })),
+  ].slice(0, 8);
+}
+
 export function Composer({
   channelId,
   threadId,
@@ -52,14 +65,33 @@ export function Composer({
 }) {
   const { snap, send, online } = useRelayCtx();
   // Each channel and thread has its own draft, so text meant for one is never sent to another.
-  const [text, setText] = useState(() => readDraft(channelId, threadId).text);
-  const [files, setFiles] = useState<FileAttachment[]>(() => readDraft(channelId, threadId).files);
-  const [mentions, setMentions] = useState<Mention[]>(() => readDraft(channelId, threadId).mentions ?? []);
-  useEffect(() => saveDraft(channelId, threadId, { text, files, mentions }), [channelId, threadId, text, files, mentions]);
+  const ws = snap.workspace.id;
+  const [text, setText] = useState(() => readDraft(ws, channelId, threadId).text);
+  const [files, setFiles] = useState<FileAttachment[]>(() => readDraft(ws, channelId, threadId).files);
+  const [mentions, setMentions] = useState<Mention[]>(() => readDraft(ws, channelId, threadId).mentions ?? []);
+  // Texts that came from the Drafts page or another tab. They are saved already, and saving one again could undo the
+  // next key pressed over there.
+  const echo = useRef(new Set<string>());
+  useEffect(() => {
+    if (echo.current.has(text) && (!files.length || files === readDraft(ws, channelId, threadId).files)) return;
+    saveDraft(ws, channelId, threadId, { text, files, mentions });
+  }, [ws, channelId, threadId, text, files, mentions]);
+  useEffect(() => onDraftReplaced(ws, channelId, threadId, (d) => { echo.current.add(d.text); setText(d.text); setFiles(d.files); setMentions(d.mentions ?? []); }), [ws, channelId, threadId]);
   const [picker, setPicker] = useState(false);
   const pickerRef = useRef<HTMLDivElement>(null);
   useDismiss(pickerRef, picker, () => setPicker(false));
-  const [fileError, setFileError] = useState('');
+  const [fileError, setFileError] = useState(() => {
+    const lost = readDraft(ws, channelId, threadId).lost;
+    return lost?.length ? `Attachments aren’t kept when Relay reloads. Attach again: ${lost.join(', ')}.` : '';
+  });
+  // The question the poll form starts with; null while it is closed.
+  const [polling, setPolling] = useState<string | null>(null);
+  const [alsoChannel, setAlsoChannel] = useState(false);
+  // Waiting for a second press before everyone in a big channel is called.
+  const [asking, setAsking] = useState(false);
+  const ch = snap.channels[channelId];
+  const others = (ch?.members ?? []).filter((id) => id !== snap.me && !snap.users[id]?.bot && !snap.users[id]?.inactive);
+  const mayCall = !threadId && ch?.kind !== 'dm' && snap.myPermissions.includes('mentionAll');
   const [recording, setRecording] = useState<null | 'audio' | 'screen'>(null);
   const [elapsed, setElapsed] = useState(0);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -118,14 +150,20 @@ export function Composer({
     ? []
     : query.kind === 'slash'
       ? slashMatches(query.query).map((c) => ({ key: c.name, userId: '', label: `/${c.name}`, note: c.args, help: c.help as string, pick: () => put(applyPick(text, 0, caret, `/${c.name}`)) }))
+      : query.kind === 'emoji' ? emojiMatches(query.query, snap.emoji ?? []).map((e) => ({ key: e.name, userId: '', label: `:${e.name}:`, note: '', help: '', mark: e.value, pick: () => put(applyPick(text, query.from, caret, e.value)) }))
       : [
+          ...(mayCall ? ([['channel', `Everyone in the channel (${others.length})`], ['here', `Everyone online now (${others.filter((id) => snap.online.includes(id)).length})`]] as const) : [])
+            .filter(([word]) => word.startsWith(query.query))
+            .map(([word, help]) => ({ key: `!${word}`, userId: '', label: `@${word}`, note: '', help, pick: () => pickMention(`@${word}`, `<!${word}>`) })),
           ...snap.groups
             .filter((g) => g.handle.includes(query.query))
             .map((g) => ({ key: g.id, userId: '', label: `@${g.handle}`, note: '', help: g.members.length === 1 ? '1 person' : `${g.members.length} people`, pick: () => pickMention(`@${g.handle}`, `<!g:${g.id}>`) })),
           ...Object.values(snap.users)
             .filter((u) => !u.inactive && (u.name.toLowerCase().includes(query.query) || !!u.handle?.includes(query.query)))
             .map((u) => ({ key: u.id, userId: u.id, label: personLabel(u, snap.users), note: '', help: u.title ?? '', pick: () => pickMention(`@${personLabel(u, snap.users)}`, `<@${u.id}>`) })),
-        ].slice(0, 6);
+        ].slice(0, 8);
+  // The emoji list comes on its own; have it ready once someone types a colon.
+  useEffect(() => { if (query?.kind === 'emoji') void emojiPart.load(); }, [query?.kind]);
   const [chosen, setChosen] = useState(0);
   useEffect(() => setChosen(0), [query?.kind, query?.query]);
   const at = Math.min(chosen, options.length - 1);
@@ -243,6 +281,9 @@ export function Composer({
   // A clip still recording when the composer goes away (channel switch) is stopped, so the camera light goes off.
   useEffect(() => () => { if (recorderRef.current?.state === 'recording') recorderRef.current.stop(); }, []);
 
+  // The message as it is sent: names of people as ids, and :tada: as the emoji it names.
+  const written = () => { const t = encodeMentions(text, mentions); return emojiPart.get()?.fillEmoji(t, snap.emoji) ?? t; };
+
   // Why the text can't go out right now, or an empty string.
   const problem = () => {
     if (!online) return 'Relay is reconnecting. Your message stays here; send it again in a moment.';
@@ -251,20 +292,28 @@ export function Composer({
     return '';
   };
 
-  const submit = () => {
+  const submit = (sure = false) => {
     // Offline, the status line above the box already says so; the draft simply waits.
     if (!online || (!text.trim() && files.length === 0)) return;
     const why = problem();
     setFileError(why);
     if (why) return;
-    send({ t: 'send', channelId, text: encodeMentions(text, mentions), threadId, files: files.length ? files : undefined });
+    const poll = /^\/poll(?:\s+([\s\S]*))?$/i.exec(text.trim());
+    if (poll) { setPolling(poll[1] ?? ''); setText(''); return; }
+    const out = written();
+    if (!sure && callOutIn(out) && others.length >= CONFIRM_FROM) { setAsking(true); return; }
+    setAsking(false);
+    send({ t: 'send', channelId, text: out, threadId, files: files.length ? files : undefined, ...(threadId && alsoChannel ? { alsoChannel: true } : {}) });
+    setAlsoChannel(false);
     setText('');
     setFiles([]);
     setMentions([]);
   };
 
   const onChange = (value: string) => {
+    echo.current.clear();
     setText(value);
+    setAsking(false);
     const now = Date.now();
     if (now - lastTyping.current > 2000 && value.trim()) {
       lastTyping.current = now;
@@ -314,7 +363,7 @@ export function Composer({
     <div className={`composer ${drop.active ? 'drop-glow' : ''}`} {...drop.props}>
       {drop.active && <div className="composer-drop" aria-hidden="true">Drop to attach (up to 5 files, 4 MB each, 8 MB together)</div>}
       {options.length > 0 && (
-        <div className="popover mention-pop" id={listId} role="listbox" aria-label={query!.kind === 'slash' ? 'Commands' : 'People and groups'}>
+        <div className="popover mention-pop" id={listId} role="listbox" aria-label={query!.kind === 'slash' ? 'Commands' : query!.kind === 'emoji' ? 'Emoji' : 'People and groups'}>
           {options.map((x, i) => (
             <button
               key={x.key}
@@ -329,6 +378,7 @@ export function Composer({
               onClick={x.pick}
             >
               {x.userId && <Avatar user={snap.users[x.userId]} size={20} />}
+              {'mark' in x && typeof x.mark === 'string' && <Emoji value={x.mark} />}
               <b>{x.label}</b>
               {x.note && <span className="pop-args">{x.note}</span>}
               <small>{x.help}</small>
@@ -359,6 +409,14 @@ export function Composer({
           <button className="icon-btn" aria-label="Dismiss" onClick={() => setFileError('')}>×</button>
         </div>
       )}
+      {asking && (
+        <div className="composer-status call-out-ask" role="alert">
+          <span>This will notify {callOutIn(encodeMentions(text, mentions)) === 'here' ? 'everyone online' : `${others.length} people`} in #{ch?.name}.</span>
+          <button className="ghost-btn" onClick={() => { setAsking(false); ref.current?.focus(); }}>Keep editing</button>
+          <button className="send-btn" autoFocus onClick={() => submit(true)}>Send anyway</button>
+        </div>
+      )}
+      {threadId && ch && ch.kind !== 'dm' && <label className="also-channel"><input type="checkbox" checked={alsoChannel} onChange={(e) => setAlsoChannel(e.target.checked)} /> Also send to #{ch.name}</label>}
       <div className={`composer-box ${stacked || threadId ? 'stacked' : ''} ${!text && !files.length && !recording && !picker ? 'idle' : ''}`}>
         <textarea
           ref={ref}
@@ -387,7 +445,8 @@ export function Composer({
             </label>
           )}
           <button className="icon-btn" title="Emoji" aria-label="Emoji" aria-expanded={picker} onClick={() => setPicker(!picker)}><Icon n="smile" /></button>
-          <button className="icon-btn" title="Mention someone" aria-label="Mention someone" onClick={() => insert(/(^|\s)$/.test(text.slice(0, ref.current?.selectionStart)) ? '@' : ' @')}>@</button>
+          {!threadId && <button className="icon-btn" title="Create a poll" aria-label="Create a poll" onClick={() => setPolling('')}><Icon n="poll" /></button>}
+          <button className="icon-btn" title="Mention someone" aria-label="Mention someone" onClick={() => insert(/(^|\s)$/.test(text.slice(0, ref.current?.selectionStart)) ? '@' : ' @')}><Icon n="at" /></button>
           {recording ? (
             <span className="clip-live" role="status" aria-live="off">
               <span className="clip-dot" aria-hidden="true" />
@@ -404,22 +463,21 @@ export function Composer({
           <span className="spacer" />
           <span className="composer-hint" aria-hidden="true"><kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span>
           {onSchedule && (
-            <button className="ghost-btn" aria-label="Schedule" title="Schedule" disabled={!text.trim()} onClick={() => { const why = problem(); setFileError(why); if (!why) onSchedule(encodeMentions(text, mentions), () => { setText(''); setMentions([]); }); }}>
+            <button className="ghost-btn" aria-label="Schedule" title="Schedule" disabled={!text.trim()} onClick={() => { const why = problem(); setFileError(why); if (!why) onSchedule(written(), () => { setText(''); setMentions([]); }); }}>
               <Icon n="clock" /> <span className="btn-label">Schedule</span>
             </button>
           )}
-          <button className="send-btn" aria-label="Send" disabled={!online || (!text.trim() && files.length === 0)} title={online ? 'Send (Enter)' : 'Reconnecting…'} onClick={submit}>
+          <button className="send-btn" aria-label="Send" disabled={!online || (!text.trim() && files.length === 0)} title={online ? 'Send (Enter)' : 'Reconnecting…'} onClick={() => submit()}>
             <span className="btn-label">Send</span> <Icon n="send" />
           </button>
         </div>
         {picker && (
-          <div className="popover emoji-pop" role="group" aria-label="Emoji" ref={pickerRef}>
-            {EMOJI.map((e) => (
-              <button key={e} onClick={() => { insert(e); setPicker(false); }}>{e}</button>
-            ))}
+          <div className="popover emoji-full-pop" role="group" aria-label="Emoji" ref={pickerRef}>
+            <EmojiPicker onPick={(e) => { insert(e); setPicker(false); }} />
           </div>
         )}
       </div>
+      {polling !== null && <PollDialog channelId={channelId} threadId={threadId} question={polling} onClose={() => setPolling(null)} />}
     </div>
   );
 }

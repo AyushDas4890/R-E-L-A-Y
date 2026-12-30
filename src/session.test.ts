@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dropWorkspaceLink, endOf, keepWorkspaceLink, readWorkspaceLink, subjectOf } from './session.ts';
-import { forgetUnsent, park, readDraft, rebase, reloadWithDrafts, saveDraft, sendParked, takeDrafts } from './unsent.ts';
+import { dropWorkspaceLink, endOf, keepWorkspaceLink, readWorkspaceLink, subjectOf, takeMessageLink } from './session.ts';
+import { addToDraft, draftPlaces, dropDraft, eraseDrafts, forgetUnsent, listDrafts, onDraftReplaced, park, readDraft, rebase, reloadWithDrafts, saveDraft, sendParked, takeDrafts } from './unsent.ts';
 import type { PageBody } from '../server/pages.ts';
 import type { Block, BlockOp, ClientEvent } from './types.ts';
 
@@ -28,19 +28,23 @@ test('a workspace link is kept for the tab and leaves the address bar', () => {
   assert.equal(readWorkspaceLink(storage), 'abc');
   dropWorkspaceLink(storage);
   assert.equal(readWorkspaceLink(storage), undefined);
+  keepWorkspaceLink({ href: 'https://app.example/?ws=abc&m=msg1', storage, replace: (u) => { bar = u; } });
+  assert.equal(bar, '/');
+  assert.deepEqual([takeMessageLink(storage), takeMessageLink(storage)], ['msg1', null], 'a message link opens once');
+  dropWorkspaceLink(storage);
   bar = 'unchanged';
   keepWorkspaceLink({ href: 'https://app.example/?p=page1', storage, replace: (u) => { bar = u; } });
   assert.equal(bar, 'unchanged');
 });
 
 test('a draft belongs to its channel and thread, and is gone after sign-out', () => {
-  saveDraft('dm-a-b', undefined, { text: 'secret', files: [] });
-  assert.equal(readDraft('dm-a-b').text, 'secret');
-  assert.equal(readDraft('general').text, '');
-  assert.equal(readDraft('dm-a-b', 'thread1').text, '');
+  saveDraft('w1', 'dm-a-b', undefined, { text: 'secret', files: [] });
+  assert.equal(readDraft('w1', 'dm-a-b').text, 'secret');
+  assert.equal(readDraft('w1', 'general').text, '');
+  assert.equal(readDraft('w1', 'dm-a-b', 'thread1').text, '');
   park('page1', [{ op: 'remove', id: 'x' }]);
   forgetUnsent();
-  assert.equal(readDraft('dm-a-b').text, '');
+  assert.equal(readDraft('w1', 'dm-a-b').text, '');
   const sent: ClientEvent[] = [];
   sendParked((ev) => sent.push(ev));
   assert.equal(sent.length, 0);
@@ -100,23 +104,75 @@ test('a reload somebody asked for keeps their drafts, for them only', (t) => {
   const reload = () => { reloadWithDrafts(); const mail = kept.get('relay.handover'); forgetUnsent(); if (mail) kept.set('relay.handover', mail); };
 
   takeDrafts('ann');
-  saveDraft('general', undefined, { text: 'half a thought', files: [file] });
+  saveDraft('w1', 'general', undefined, { text: 'half a thought', files: [file] });
   reload();
   assert.equal(reloads, 1);
   takeDrafts('ann');
-  assert.deepEqual(readDraft('general'), { text: 'half a thought', files: [file] });
+  const shown = () => { const { text, files } = readDraft('w1', 'general'); return { text, files }; };
+  assert.deepEqual(shown(), { text: 'half a thought', files: [file] });
   assert.equal(kept.size, 0);
 
   // Too big to keep: the text still goes along.
-  room = 300;
+  room = 400;
   reload();
   takeDrafts('ann');
-  assert.deepEqual(readDraft('general'), { text: 'half a thought', files: [] });
+  assert.deepEqual(shown(), { text: 'half a thought', files: [] });
+  assert.deepEqual(readDraft('w1', 'general').lost, ['a.txt']);
   assert.equal(warned.mock.callCount(), 1);
 
   // Somebody else signs in after the reload.
   reload();
   takeDrafts('bob');
-  assert.deepEqual(readDraft('general'), { text: '', files: [] });
+  assert.deepEqual(readDraft('w1', 'general'), { text: '', files: [] });
   assert.equal(kept.size, 0);
+});
+
+test('drafts outlive the tab, for the same person and workspace only, until sign-out', () => {
+  const kept = new Map<string, string>();
+  const storage = { get length() { return kept.size; }, key: (i: number) => [...kept.keys()][i] ?? null, getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) };
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'sessionStorage', { value: { getItem: () => null }, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true, writable: true });
+  const reload = (me: string) => { forgetUnsent(); takeDrafts(me); };
+  try {
+    kept.set('other.setting', 'stays');
+    reload('ann');
+    const file = { name: 'plan.pdf', type: 'application/pdf', size: 1, dataUrl: 'data:,x' };
+    saveDraft('w1', 'general', undefined, { text: 'hi @Ben', files: [file], mentions: [{ label: '@Ben', token: '<@ben>' }] });
+    saveDraft('w2', 'general', undefined, { text: 'elsewhere', files: [] });
+    saveDraft('w1', 'general', 't1', { text: 'a reply', files: [] });
+    assert.equal([...kept.values()].some((v) => v.includes('data:')), false, 'files stay out of the browser storage');
+    reload('ann');
+    const back = readDraft('w1', 'general');
+    assert.deepEqual([back.text, back.mentions?.[0].token, back.files, back.lost], ['hi @Ben', '<@ben>', [], ['plan.pdf']]);
+    assert.equal(readDraft('w2', 'general').text, 'elsewhere');
+    assert.equal(draftPlaces('w1'), 'general/ general/t1');
+
+    // Opening a conversation writes the same draft back: it keeps its time and its note about files.
+    const at = listDrafts('w1').find((d) => !d.threadId)!.at;
+    saveDraft('w1', 'general', undefined, { text: 'hi @Ben', files: [] });
+    assert.deepEqual([listDrafts('w1').find((d) => !d.threadId)!.at, readDraft('w1', 'general').lost], [at, ['plan.pdf']]);
+
+    // From the Drafts page: the open composer hears about it.
+    const heard: string[] = [];
+    const stop = onDraftReplaced('w1', 'general', undefined, (d) => heard.push(d.text));
+    addToDraft('w1', 'general', { text: 'later', mentions: [] });
+    dropDraft('w1', 'general', 't1');
+    dropDraft('w1', 'general');
+    stop();
+    assert.deepEqual(heard, ['hi @Ben\nlater', '']);
+    reload('ann');
+    assert.equal(draftPlaces('w1'), '');
+
+    reload('ben');
+    assert.equal(readDraft('w2', 'general').text, '');
+    assert.deepEqual([...kept.keys()], ['other.setting'], 'another person’s drafts are removed');
+    saveDraft('w1', 'general', undefined, { text: 'mine', files: [] });
+    eraseDrafts();
+    assert.deepEqual([...kept.keys()], ['other.setting']);
+  } finally {
+    forgetUnsent();
+    if (before) Object.defineProperty(globalThis, 'localStorage', before);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
 });

@@ -4,6 +4,7 @@ import type { Decision, DecisionEvent } from './decisions.ts';
 import type { AiAnswer, AiAsk } from './boardAi.ts';
 import type { SessionOp, SessionView } from './boardSession.ts';
 import type { BoardDoc, BoardOp } from './whiteboard.ts';
+import type { CustomEmoji } from './customEmoji.ts';
 export interface UserStatus {
   emoji: string;
   text: string;
@@ -50,6 +51,10 @@ export interface Channel {
   postingPolicy?: 'everyone' | 'admins';
   // When set, only people with one of these roles (and the owner) may see or join it.
   roles?: string[];
+  // Who made it. Absent on channels from before this was kept, and on DMs.
+  createdBy?: string;
+  // Closed: it can be read and searched, and nothing in it changes until someone brings it back.
+  archived?: { by: string; at: number };
 }
 
 export interface FileAttachment {
@@ -88,7 +93,33 @@ export interface Message {
   pipelineItem?: string;
   // A Relay Bot update about a decision: the message offers to open it.
   decision?: string;
+  // Who an @here called: the members who were online then.
+  here?: string[];
+  // A reply that was also sent to the channel, so it shows in both.
+  inChannel?: boolean;
+  forwarded?: Forwarded;
+  poll?: Poll;
 }
+
+// A copy of the message that was forwarded, so it reads the same later. Emptied when the original is deleted.
+export interface Forwarded { id: string; channelId: string; userId: string; ts: number; text: string; files?: FileAttachment[]; gone?: boolean; note?: ForwardNote }
+// What the last person who forwarded it wrote with it, when a forward is forwarded again.
+export interface ForwardNote { id: string; channelId: string; userId: string; text: string }
+
+export interface Poll {
+  question: string;
+  options: { id: string; text: string; count: number }[];
+  // How many people voted.
+  voters: number;
+  multi?: boolean;
+  anonymous?: boolean;
+  closed?: boolean;
+  // Who chose what, by option id. Never there for an anonymous poll.
+  names?: Record<string, string[]>;
+}
+
+// A person's own settings about threads: what they said to follow or not, and when they last looked.
+export interface ThreadPrefs { follow: Record<string, boolean>; read: Record<string, number> }
 
 export interface Workflow {
   id: string;
@@ -263,6 +294,7 @@ export interface UserPrefs {
   dndUntil: number;
   // Email about mentions and DMs while offline. On unless they switch it off.
   email: boolean;
+  threads?: ThreadPrefs;
 }
 
 // Where to continue paging up a channel's history: the oldest message already sent.
@@ -306,6 +338,11 @@ export interface Snapshot {
   pipelines: PipelineState;
   // Decisions in conversations this person can see (src/decisions.ts).
   decisions: Decision[];
+  // When threads began to be tracked here: older replies count as read.
+  threadsSince: number;
+  emoji: CustomEmoji[];
+  // What this person chose in the polls of `messages`, by message id.
+  votes: Record<string, string[]>;
 }
 
 export type PersonState = 'connected' | 'outgoing' | 'incoming' | 'none';
@@ -725,7 +762,25 @@ export type ClientEvent =
   | { t: 'star'; channelId: string }
   | { t: 'inviteCreate' }
   | { t: 'inviteRevoke'; code: string }
-  | { t: 'send'; channelId: string; text: string; threadId?: string; files?: FileAttachment[] }
+  // alsoChannel: a reply that shows in the channel too.
+  | { t: 'send'; channelId: string; text: string; threadId?: string; files?: FileAttachment[]; alsoChannel?: boolean }
+  | { t: 'forward'; id: string; channelId: string; note: string }
+  // Where a message is, with everything from there on, so a link or an old thread can open.
+  | { t: 'openMessage'; id: string }
+  // A thread by its first message: only that and its replies, however old it is.
+  | { t: 'openThread'; id: string }
+  // The message behind a link, to show under it.
+  | { t: 'peekMessage'; id: string }
+  | { t: 'threads' }
+  | { t: 'threadFollow'; id: string; on: boolean }
+  | { t: 'threadRead'; id: string }
+  | { t: 'markUnread'; id: string }
+  | { t: 'pollCreate'; channelId: string; threadId?: string; question: string; options: string[]; multi: boolean; anonymous: boolean }
+  | { t: 'vote'; id: string; option: string }
+  | { t: 'pollClose'; id: string }
+  | { t: 'emojiAdd'; name: string; file: FileAttachment }
+  | { t: 'emojiRemove'; name: string }
+  | { t: 'archive'; channelId: string; on: boolean }
   | { t: 'edit'; id: string; text: string }
   | { t: 'delete'; id: string }
   | { t: 'react'; id: string; emoji: string }
@@ -872,6 +927,13 @@ export type ServerEvent =
   | { t: 'channel'; channel: Channel }
   | { t: 'message'; message: Message }
   | { t: 'messageDeleted'; id: string }
+  | { t: 'messageAt'; id: string; channelId: string; threadId?: string; messages: Message[]; cursor: HistoryCursor | null; votes: Record<string, string[]> }
+  | { t: 'thread'; messages: Message[]; votes: Record<string, string[]> }
+  // null: it is gone, or this person may not see it (the two are not told apart).
+  | { t: 'messagePeek'; id: string; message: Message | null }
+  | { t: 'threads'; threads: { parent: Message; replies: Message[]; count: number; unread: number }[] }
+  | { t: 'emoji'; emoji: CustomEmoji[] }
+  | { t: 'voted'; id: string; options: string[] }
   | { t: 'canvas'; channelId: string; content: string }
   | { t: 'workflows'; list: Workflow[] }
   | { t: 'scheduled'; list: Scheduled[] }
@@ -892,7 +954,7 @@ export type ServerEvent =
   | { t: 'termsAccepted'; version: number }
   | { t: 'prefs'; prefs: UserPrefs }
   // `cursor` is where to continue, or null when this page reached the start of the channel.
-  | { t: 'history'; channelId: string; messages: Message[]; cursor: HistoryCursor | null }
+  | { t: 'history'; channelId: string; messages: Message[]; cursor: HistoryCursor | null; votes?: Record<string, string[]> }
   | { t: 'admin'; admin: AdminData }
   | { t: 'analytics'; data: Analytics }
   | { t: 'export'; data: unknown }

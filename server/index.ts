@@ -31,6 +31,7 @@ import { MAX_HUDDLE } from '../src/types.ts';
 import {
   barred,
   canPost,
+  gistOf,
   computeAnalytics,
   BOT_HELP,
   botReply,
@@ -55,6 +56,10 @@ import { createClient } from '@supabase/supabase-js';
 import { legacyIds, type Identity } from './auth.ts';
 import { createAuthStore, emptyAuthDoc, type AuthDoc } from './authStore.ts';
 import { CLIENT_IP_HEADER, createRelayAuth } from './betterAuth.ts';
+import { createChat } from './chatRuntime.ts';
+import { CALL_OUT, callOutIn, plainCallOuts } from '../src/callouts.ts';
+import { customName, type CustomEmoji } from '../src/customEmoji.ts';
+import type { Votes } from '../src/polls.ts';
 import { generateCode, inviteLabel, validateInvite, decideRole } from './invites.ts';
 import { decideSignup, normalizeDomains, type SignupVerdict } from './signup.ts';
 import { cleanUpload, createFiles } from './files.ts';
@@ -71,7 +76,7 @@ import { isCursor, olderMessages, recentMessages } from './history.ts';
 import { consoleProvider, createMailer, type EmailProvider } from './mailer.ts';
 import { digest, digestLine, enqueue, mayEmail, recipients, takeDue, type Outbox } from './notifications.ts';
 import { applyListPatch, assignVerdict, can, isBuiltInRole, mergeWorkflows, removeVerdict, roleDeleteVerdict, roleSaveVerdict, transferVerdict, userView } from './access.ts';
-import { cleanPermissions, cleanRoles, permissionsOf, roleAllowed, roleIdOf, type Permission, type RoleDef } from '../src/roles.ts';
+import { cleanPermissions, cleanRoles, withNewPermission, permissionsOf, roleAllowed, roleIdOf, type Permission, type RoleDef } from '../src/roles.ts';
 import { answer, cleanPeople, connectExistingDMs, connectionsFor, emptyPeople, GROUP_DM_MAX, hitOf, mayDM, mayGroupDM, remove as removeConnection, request as requestConnection, search as searchPeople, setBlock, withdraw, type PeopleDoc } from './connections.ts';
 import { handleProblem, normalizeHandle, suggestHandle } from './handles.ts';
 import { factsFor, onboardingSteps } from './onboarding.ts';
@@ -148,8 +153,11 @@ interface DB {
   workItems: WorkItem[];
   // What conversations agreed on, with owners and due dates (src/decisions.ts). Filled by normalize().
   decisions: Decision[];
+  // Who voted for what, by message id. Kept apart because messages go to everyone (src/polls.ts).
+  votes: Record<string, Votes>;
+  emoji: CustomEmoji[];
   // closedAt: when Relay HQ stopped letting anyone in (docs/specs/2026-12-teams-connections-roles.md, section 1).
-  meta: { name: string; color: string; createdAt: number; createdBy?: string; closedAt?: number };
+  meta: { name: string; color: string; createdAt: number; createdBy?: string; closedAt?: number; threadsAt?: number; mentionAll?: boolean };
 }
 
 const DEFAULT_SETTINGS: Settings = { retentionDays: 0, terms: '', termsVersion: 0, barriers: [], allowedDomains: [], defaultRole: 'member', defaultChannels: ['general', 'random'], orgName: '' };
@@ -227,6 +235,8 @@ function seed(name = 'Relay HQ', createdBy?: string, inviteOnly = false): DB {
     pipelines: [],
     workItems: [],
     decisions: [],
+    votes: {},
+    emoji: [],
     meta: { name, color: WORKSPACE_COLORS[Math.floor(Math.random() * WORKSPACE_COLORS.length)], createdAt: now, createdBy },
   };
   db.messages.push({
@@ -290,6 +300,8 @@ function normalize(stored: Partial<DB> & Pick<DB, 'users' | 'channels' | 'messag
     starred: {},
     prefs: {},
     removed: [],
+    votes: {},
+    emoji: [],
     ...stored,
     meta: { name: 'Relay HQ', color: '#f5a400', createdAt: 0, ...stored.meta },
     settings: { ...DEFAULT_SETTINGS, ...stored.settings },
@@ -299,6 +311,12 @@ function normalize(stored: Partial<DB> & Pick<DB, 'users' | 'channels' | 'messag
     decisions: cleanDecisions(stored.decisions),
   };
   db.workItems = cleanItems(stored.workItems, db.pipelines);
+  // Threads from before they were tracked count as read, and roles saved before "Call everyone" existed get it once.
+  db.meta.threadsAt ??= Date.now();
+  if (!db.meta.mentionAll) {
+    db.roles = withNewPermission(db.roles, 'mentionAll');
+    db.meta.mentionAll = true;
+  }
   // A workspace that still has the old default welcome gets the named one; edited welcomes stay as written.
   for (const wf of db.workflows) if (wf.id === 'wf-welcome' && wf.reply === OLD_WELCOME_REPLY) wf.reply = WELCOME_REPLY;
   // Everything looked up with an id that came from a client.
@@ -312,6 +330,7 @@ function normalize(stored: Partial<DB> & Pick<DB, 'users' | 'channels' | 'messag
   db.starred = table(db.starred);
   db.prefs = table(db.prefs);
   db.pushSubs = table(db.pushSubs);
+  db.votes = table(db.votes);
   return db;
 }
 
@@ -440,7 +459,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     // channel is never a DM (channelOk), but the reply under a message an item was made from can be in one.
     post: (channelId, text, itemId, threadId) => {
       const ch = Object.hasOwn(db.channels, channelId) ? db.channels[channelId] : undefined;
-      if (ch) postMessage(ch.id, BOT_ID, text, { pipelineItem: itemId, ...(threadId ? { threadId } : {}) });
+      if (ch && !ch.archived) postMessage(ch.id, BOT_ID, text, { pipelineItem: itemId, ...(threadId ? { threadId } : {}) });
     },
     messageFor: (messageId, userId) => {
       const m = db.messages.find((x) => x.id === messageId);
@@ -481,12 +500,35 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     sendToUser: (userId, ev) => sendToUser(userId, ev),
     post: (channelId, text, decisionId, threadId) => {
       const ch = Object.hasOwn(db.channels, channelId) ? db.channels[channelId] : undefined;
-      if (ch) postMessage(ch.id, BOT_ID, text, { decision: decisionId, ...(threadId ? { threadId } : {}) });
+      if (ch && !ch.archived) postMessage(ch.id, BOT_ID, text, { decision: decisionId, ...(threadId ? { threadId } : {}) });
     },
     dm: (userId, text, decisionId) => {
       if (!db.users[userId] || db.users[userId].inactive) return;
       postMessage(openDM(userId, BOT_ID).id, BOT_ID, text, { decision: decisionId });
     },
+    persist: () => persist(),
+  });
+
+  const chat = createChat({
+    db,
+    canSee: (ch, userId) => canSee(ch, userId),
+    mayPost: (ch, userId) => mayPost(ch, userId),
+    allowed: (userId, perm) => allowed(userId, perm),
+    post: (channelId, userId, text, extra) => {
+      const ch = db.channels[channelId];
+      if (ch && ensureMember(ch, userId)) broadcastChannel(ch, { t: 'channel', channel: ch });
+      return postMessage(channelId, userId, text, extra);
+    },
+    system: (channelId, text) => { postMessage(channelId, BOT_ID, text, { system: true }); },
+    threadIn: (channelId, threadId) => threadIn(channelId, threadId),
+    toChannel: (ch, ev) => broadcastChannel(ch, ev),
+    toUser: (userId, ev) => sendToUser(userId, ev),
+    toAll: (ev) => broadcast(ev),
+    setPrefs: (userId, next) => setPrefs(userId, next),
+    offload: (f) => files.offload(f),
+    leaveCalls: (channelId) => { for (const uid of new Set([...(calls.get(channelId)?.keys() ?? [])].map((ws) => clients.get(ws)!))) leaveHuddle(uid, channelId); },
+    audit: (actor, action, detail) => audit(actor, action, detail),
+    preserve: (m) => preserve(m),
     persist: () => persist(),
   });
 
@@ -594,7 +636,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
   // runs: "any channel" must not reach other people's DMs, and rights change after publishing. Workflows by
   // admins, and the built-in ones nobody owns, go everywhere.
   function workflowMayPost(wf: Workflow, ch: Channel | undefined): boolean {
-    if (!ch) return false;
+    if (!ch || ch.archived) return false;
     if (!wf.createdBy) return true;
     const maker = db.users[wf.createdBy];
     if (isAdmin(maker)) return true;
@@ -651,6 +693,9 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       myPermissions: [...permissionsOf(db.users[userId], db.roles)],
       pipelines: pipelines.stateFor(userId),
       decisions: decisions.stateFor(userId),
+      threadsSince: chat.since(),
+      emoji: db.emoji,
+      votes: chat.votesFor(recent.messages, userId),
     };
   }
 
@@ -660,6 +705,17 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     const readers = [userId, ...Object.values(db.users).filter((u) => !u.bot && !u.inactive && canSee(ch, u.id)).map((u) => u.id)];
     const open = new Set(Object.values(db.channels).filter((from) => readers.every((uid) => canSee(from, uid))).map((from) => from.id));
     return db.messages.filter((m) => open.has(m.channelId));
+  }
+
+  // @channel and @here work in a channel's own messages, for people whose role may call everyone. Anywhere else, and
+  // whenever the bot repeats someone's words, they are only words.
+  function callOut(ch: Channel, userId: string, text: string, inThread: boolean): Pick<Message, 'text' | 'here'> {
+    if (!CALL_OUT.test(text)) return { text };
+    CALL_OUT.lastIndex = 0;
+    if (userId === BOT_ID || ch.kind === 'dm' || inThread || !allowed(userId, 'mentionAll')) return { text: plainCallOuts(text) };
+    if (!text.includes('<!here>')) return { text };
+    const online = new Set(onlineIds());
+    return { text, here: ch.members.filter((u) => u !== userId && online.has(u)) };
   }
 
   function postMessage(
@@ -674,7 +730,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       id: randomUUID(),
       channelId,
       userId,
-      text: text.slice(0, MAX_TEXT),
+      ...callOut(ch, userId, text.slice(0, MAX_TEXT), !!extra.threadId),
       ts: Date.now(),
       reactions: {},
       ...extra,
@@ -805,7 +861,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
   function joinDefaultChannels(userId: string): void {
     for (const id of db.settings.defaultChannels) {
       const ch = db.channels[id];
-      if (ch && ch.kind === 'public') ensureMember(ch, userId);
+      if (ch && ch.kind === 'public' && !ch.archived) ensureMember(ch, userId);
     }
   }
 
@@ -1034,6 +1090,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     delete db.starred[userId];
     delete db.termsAccepted[userId];
     pages.forget(userId, DELETED_ID);
+    chat.forget(userId, DELETED_ID);
   }
 
   async function handle(ws: WebSocket, ev: ClientEvent): Promise<void> {
@@ -1043,6 +1100,11 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       return;
     }
 
+    const closed = chat.frozen(ev, userId);
+    if (closed) return send(ws, { t: 'error', message: closed });
+    const asked = await chat.handle(userId, ev);
+    if (typeof asked === 'string') return send(ws, { t: 'error', message: asked });
+    if (asked) return;
     if (await pages.handle(ws, userId, ev)) {
       // Teamspaces are pipeline teams: joining or leaving one changes which pipelines someone sees.
       if (ev.t === 'teamspace') pipelines.pushAll();
@@ -1066,7 +1128,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         const ch = db.channels[ev.channelId];
         if (!ch || !canSee(ch, userId) || typeof ev.text !== 'string') return;
         if (!canPost(ch, db.users[userId])) {
-          send(ws, { t: 'error', message: `Only admins can post in #${ch.name}` });
+          send(ws, { t: 'error', message: ch.archived ? `#${ch.name} is archived, so nobody can post in it.` : `Only admins can post in #${ch.name}` });
           return;
         }
         const other = ch.kind === 'dm' && !isGroupDM(ch) ? ch.members.find((u) => u !== userId) : undefined;
@@ -1143,7 +1205,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         if (uploads.length < offered.length) send(ws, { t: 'error', message: `${offered.length - uploads.length === 1 ? 'A file' : 'Some files'} couldn't be attached: each must be under 10 MB.` });
         if (!ev.text.trim() && !uploads.length) return;
         const stored = uploads.length ? await Promise.all(uploads.map((f) => files.offload(f))) : undefined;
-        const posted = postMessage(ev.channelId, userId, ev.text, { threadId: threadId, files: stored });
+        const posted = postMessage(ev.channelId, userId, ev.text, { threadId: threadId, files: stored, ...(threadId && ev.alsoChannel === true ? { inChannel: true } : {}) });
         if (posted) void addPreview(posted);
         // Talking to Relay Bot (its DM, or an @mention) gets an answer.
         if (posted && (ch.id === dmId(userId, BOT_ID) || ev.text.includes(`<@${BOT_ID}>`))) {
@@ -1165,7 +1227,9 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
           return;
         }
         preserve(m);
-        m.text = ev.text.slice(0, MAX_TEXT);
+        // An edit can't call everyone after the fact.
+        const edited = ev.text.slice(0, MAX_TEXT);
+        m.text = callOutIn(edited) === callOutIn(m.text) ? edited : plainCallOuts(edited);
         m.edited = true;
         m.editedAt = Date.now();
         if (m.preview && firstUrl(m.text) !== m.preview.url) delete m.preview;
@@ -1181,8 +1245,10 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         if (!m) return;
         const from = db.channels[m.channelId];
         if (m.userId !== userId && !(allowed(userId, 'deleteMessages') && from && canSee(from, userId))) return;
-        for (const x of db.messages) if (x.id === ev.id || x.threadId === ev.id) preserve(x);
-        db.messages = db.messages.filter((x) => x.id !== ev.id && x.threadId !== ev.id);
+        const gone = db.messages.filter((x) => x.id === ev.id || x.threadId === ev.id);
+        gone.forEach(preserve);
+        db.messages = db.messages.filter((x) => !gone.includes(x));
+        chat.removed(gone);
         if (m.userId !== userId) audit(userId, 'message.delete', `Removed a message by ${db.users[m.userId]?.name ?? m.userId}`);
         const ch = db.channels[m.channelId];
         if (ch) broadcastChannel(ch, { t: 'messageDeleted', id: m.id });
@@ -1192,7 +1258,10 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       case 'react': {
         const m = db.messages.find((x) => x.id === ev.id);
         if (!m || !db.channels[m.channelId] || !canSee(db.channels[m.channelId], userId)) return;
-        if (typeof ev.emoji !== 'string' || !ev.emoji || ev.emoji.length > 16) return;
+        if (typeof ev.emoji !== 'string' || !ev.emoji) return;
+        const own = customName(ev.emoji);
+        // One's own reaction can still be taken back after an emoji was removed.
+        if (own ? !db.emoji.some((e) => e.name === own) && !Object.hasOwn(m.reactions, ev.emoji) : ev.emoji.length > 16) return;
         // An own key or nothing: "constructor" is not a reaction.
         const list = Object.hasOwn(m.reactions, ev.emoji) ? m.reactions[ev.emoji] : [];
         if (ev.emoji in Object.prototype || (!list.length && Object.keys(m.reactions).length >= 50)) return;
@@ -1254,6 +1323,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
           kind: ev.kind === 'private' ? 'private' : 'public',
           members: [userId],
           createdAt: Date.now(),
+          createdBy: userId,
         };
         db.channels[ch.id] = ch;
         broadcastChannel(ch, { t: 'channel', channel: ch });
@@ -1493,7 +1563,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
           by: userId,
           reason: ev.reason.slice(0, 200),
           ts: Date.now(),
-          excerpt: m.text.slice(0, 200),
+          excerpt: (m.text || gistOf(m, db.users)).slice(0, 200),
         });
         audit(userId, 'message.flag', ev.reason.slice(0, 80));
         persist();
@@ -1508,7 +1578,9 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
           const m = db.messages.find((x) => x.id === flag.messageId);
           if (m) {
             preserve(m);
-            db.messages = db.messages.filter((x) => x.id !== m.id && x.threadId !== m.id);
+            const gone = db.messages.filter((x) => x.id === m.id || x.threadId === m.id);
+            db.messages = db.messages.filter((x) => !gone.includes(x));
+            chat.removed(gone);
             const ch = db.channels[m.channelId];
             if (ch) broadcastChannel(ch, { t: 'messageDeleted', id: m.id });
           }
@@ -1791,7 +1863,8 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       case 'history': {
         const ch = db.channels[ev.channelId];
         if (!ch || !canSee(ch, userId) || !isCursor(ev.before)) return;
-        send(ws, { t: 'history', channelId: ch.id, ...olderMessages(db.messages, ch.id, ev.before) });
+        const page = olderMessages(db.messages, ch.id, ev.before);
+        send(ws, { t: 'history', channelId: ch.id, ...page, votes: chat.votesFor(page.messages, userId) });
         return;
       }
       case 'markRead': {
@@ -1861,6 +1934,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     const keptIds = new Set(kept.map((m) => m.id));
     const gone = db.messages.filter((m) => !keptIds.has(m.id));
     db.messages = kept;
+    chat.removed(gone);
     for (const m of gone) {
       const ch = db.channels[m.channelId];
       if (ch) broadcastChannel(ch, { t: 'messageDeleted', id: m.id });

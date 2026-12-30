@@ -3,7 +3,8 @@ import { ACTION_LABEL, personAction } from '../connect.ts';
 import type { Message, User } from '../types.ts';
 import { useRelayCtx } from '../ctx.ts';
 import { channelLabel, RichText } from '../format.tsx';
-import { mentionsUser } from '../premium.ts';
+import { isFor } from '../callouts.ts';
+import { gistOf } from '../premium.ts';
 import { Avatar } from './Avatar.tsx';
 import { Icon } from './Icon.tsx';
 import { VStack } from '@astryxdesign/core/VStack';
@@ -37,7 +38,7 @@ function MessageRow({ m, verb, onRemove }: { m: Message; verb: string; onRemove?
     <ListItem
       align="start"
       label={<Text maxLines={1}><Text weight="semibold">{snap.users[m.userId]?.name ?? 'Someone'}</Text> <Text color="secondary">{verb} {where}</Text></Text>}
-      description={<span className="page-quote"><RichText text={m.text || (m.files?.length ? 'Sent a file' : '')} users={snap.users} groups={snap.groups} /></span>}
+      description={<span className="page-quote"><RichText text={m.text || gistOf(m, snap.users) || (m.files?.length ? 'Sent a file' : '')} users={snap.users} groups={snap.groups} /></span>}
       startContent={<Avatar user={snap.users[m.userId]} size={32} />}
       endContent={(
         <HStack gap={1} vAlign="center">
@@ -60,7 +61,7 @@ export function ActivityView() {
     const others = snap.messages.filter((m) => m.userId !== snap.me && !m.system);
     const tagged = others.map((m) => {
       const ch = snap.channels[m.channelId];
-      const kind: Exclude<ActivityTab, 'all'> | null = mentionsUser(m.text, snap.me, snap.groups)
+      const kind: Exclude<ActivityTab, 'all'> | null = isFor(m, ch, snap.me, snap.groups)
         ? 'mentions'
         : m.threadId && myThreads.has(m.threadId)
           ? 'threads'

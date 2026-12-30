@@ -267,7 +267,9 @@
   flex-shrink: 0;
 }
 [data-theme^='apple'] .title-btn:hover { background: rgba(255, 255, 255, 0.06); }
-[data-theme^='apple'] .channel-prefix { color: var(--muted); font-size: 18px; font-weight: 600; flex-shrink: 0; }
+[data-theme^='apple'] .channel-prefix:has(.icon) { display: inline-flex; }
+/* The name's own size, so that both stand on one line. */
+[data-theme^='apple'] .channel-prefix { color: var(--muted); font-size: inherit; font-weight: 600; flex-shrink: 0; }
 [data-theme^='apple'] .channel-name { color: var(--text); font-weight: 700; white-space: nowrap; }
 [data-theme^='apple'] .channel-title .topic { font-size: 13px; color: var(--muted); line-height: 1.3; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; max-width: 380px; }
 [data-theme^='apple'] .head-actions { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; flex-shrink: 0; }

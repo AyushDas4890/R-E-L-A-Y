@@ -13,6 +13,10 @@ export const shell = chunk(async () => {
 });
 export const homeScreen = chunk(() => import('./components/HomeScreen.tsx'));
 export const panels = chunk(() => import('./components/Panels.tsx'));
+export const drafts = chunk(() => import('./components/DraftsView.tsx'));
+export const threads = chunk(() => import('./components/ThreadsView.tsx'));
+export const emoji = chunk(() => import('./components/EmojiPicker.tsx'));
+export const chatDialogs = chunk(() => import('./components/ChatDialogs.tsx'));
 export const lists = chunk(() => import('./components/Lists.tsx'));
 export const views = chunk(() => import('./components/Views.tsx'));
 export const inbox = chunk(() => import('./components/pages/InboxView.tsx'));
@@ -30,7 +34,7 @@ export const admin = chunk(() => import('./components/Admin.tsx'));
 export const spaces = chunk(() => import('./components/pages/TeamspaceModal.tsx'));
 
 // In the order people are likely to want them.
-const LATER: Chunk<unknown>[] = [panels, inbox, views, page, tasks, settings, lists, calendar, pagesHome, library, decisions, addToPipeline, pipelines, spaces, admin, whiteboard, homeScreen];
+const LATER: Chunk<unknown>[] = [panels, emoji, inbox, threads, drafts, chatDialogs, views, page, tasks, settings, lists, calendar, pagesHome, library, decisions, addToPipeline, pipelines, spaces, admin, whiteboard, homeScreen];
 
 const idle = () => new Promise<void>((done) => {
   if ('requestIdleCallback' in window) window.requestIdleCallback(() => done(), { timeout: 2000 });

@@ -240,6 +240,8 @@ npm install
 npm run dev        # API + WebSocket on :8787, UI on :5173
 ```
 
+Open http://localhost:5173 and choose **Create an account**. Any email address works: no email is sent, and the confirmation link is printed in the terminal. Open it and you are signed in. This form is only there under `npm run dev`.
+
 <details>
 <summary>All scripts</summary>
 
