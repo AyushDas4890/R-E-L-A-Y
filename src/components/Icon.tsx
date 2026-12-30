@@ -72,6 +72,12 @@ const FA_CLASS_MAP = {
   external: 'fa-solid fa-arrow-up-right-from-square',
   userPlus: 'fa-solid fa-user-plus',
   gavel: 'fa-solid fa-gavel',
+  reply: 'fa-solid fa-reply',
+  forward: 'fa-solid fa-share',
+  link: 'fa-solid fa-link',
+  archive: 'fa-solid fa-box-archive',
+  unread: 'fa-solid fa-envelope',
+  poll: 'fa-solid fa-square-poll-horizontal',
   shapes: 'fa-solid fa-shapes',
 } as const;
 
@@ -148,6 +154,12 @@ const PATHS = {
   external: 'M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6',
   userPlus: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM19 8v6M22 11h-6',
   gavel: 'm14 13-7.5 7.5a2.12 2.12 0 0 1-3-3L11 10M16 16l6-6M8 8l6-6M9 7l8 8M21 11l-8-8',
+  reply: 'M9 14 4 9l5-5M4 9h10a6 6 0 0 1 6 6v5',
+  forward: 'm15 14 5-5-5-5M20 9H10a6 6 0 0 0-6 6v5',
+  link: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7',
+  archive: 'M3 4h18v4H3zM5 8v12h14V8M10 12h4',
+  unread: 'M3 5h18v14H3zM3 7l9 6 9-6',
+  poll: 'M3 3h18v18H3zM8 16v-4M12 16V8M16 16v-2',
   shapes: 'M8.3 10a.7.7 0 0 1-.6-1L11.4 3a.7.7 0 0 1 1.2 0l3.7 6a.7.7 0 0 1-.6 1zM3 14h7v7H3zM17.5 21a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z',
 } as const;
 

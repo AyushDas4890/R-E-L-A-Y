@@ -52,6 +52,7 @@ import {
   TeamspaceModal,
   TermsGate,
   ThreadPanel,
+  ThreadsView,
   UserSettings,
   WhiteboardView,
   WorkflowsView,
@@ -59,6 +60,8 @@ import {
 } from './views.tsx';
 import { seesAdminTab, type AdminTab } from './adminTabs.ts';
 import { canPost, isAdmin } from './premium.ts';
+import { setEmojiUrls } from './customEmoji.ts';
+import { threadsOf } from './threads.ts';
 import { keepWorkspaceLink } from './session.ts';
 import { INTERNAL } from './dnd.ts';
 import { dndPresets, useChannelLevels, useDnd, useMessageAlerts, usePrefsMigration, type ChannelLevel } from './notify.ts';
@@ -72,12 +75,12 @@ import { personAction } from './connect.ts';
 import type { Permission } from './roles.ts';
 import { companyRows, pageLabel, personLabel, PLACE_NAME, type CompanyRow } from './sidebar.ts';
 import { trapTab } from './trapTab.ts';
-import type { Snapshot } from './types.ts';
+import type { Message, Snapshot } from './types.ts';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 
 type Modal = null | 'spaces' | 'search' | 'new' | 'profile' | 'plan' | 'scheduled' | 'admin' | 'invite' | 'shortcuts' | { schedule: string; done: () => void };
 type Panel = null | { kind: 'thread'; id: string } | { kind: 'canvas' } | { kind: 'list' } | { kind: 'details' };
-type View = 'channel' | 'activity' | 'dms' | 'saved' | 'directory' | 'huddles' | 'page' | 'home' | 'calendar' | 'library' | 'workflows' | 'pipelines' | 'decisions' | 'tasks';
+type View = 'channel' | 'activity' | 'threads' | 'dms' | 'saved' | 'directory' | 'huddles' | 'page' | 'home' | 'calendar' | 'library' | 'workflows' | 'pipelines' | 'decisions' | 'tasks';
 type Menu = null | 'workspace' | 'switcher' | 'dnd' | 'bell' | 'channel' | 'addChannel';
 interface Place { view: View; channel: string; page?: string }
 
@@ -127,7 +130,9 @@ export default function App() {
     setPanel(null);
     setMenu(null);
   };
-  const { lastRead, markRead } = useLastRead(snap, send);
+  const { lastRead, markRead, forget: forgetRead } = useLastRead(snap, send);
+  // Before anything draws a message.
+  useMemo(() => setEmojiUrls(snap?.emoji ?? []), [snap?.emoji]);
   const loadOlder = useOlderHistory(snap, send, connected);
   const unread = useUnread(snap, lastRead);
   // Navigation history, so the top bar's back and forward buttons work like a browser.
@@ -272,6 +277,35 @@ export default function App() {
   // Push notifications that are on in this browser are on in every workspace it opens.
   useEffect(() => { if (snap) void resendPush(send); }, [snap?.workspace.id]);
 
+  // Going to one message: the server says where it is and sends what is missing, then the list scrolls to it.
+  const [jump, setJump] = useState<{ id: string } | null>(null);
+  const jumping = useRef('');
+  const openMessage = (id: string) => { jumping.current = id; send({ t: 'openMessage', id }); };
+  useEffect(() => listen((ev) => {
+    if (ev.t !== 'messageAt' || jumping.current !== ev.id) return;
+    jumping.current = '';
+    openChannelRef.current(ev.channelId);
+    // A reply that was also sent to the channel is in the list itself.
+    const inThread = ev.messages.some((m) => m.id === ev.id && m.inChannel) ? undefined : ev.threadId;
+    if (inThread) setPanel({ kind: 'thread', id: inThread });
+    setJump({ id: inThread ?? ev.id });
+    // Once is enough: coming back to this view later must not scroll there again.
+    setTimeout(() => setJump(null), 1500);
+  }), [listen]);
+  // ?m=<id> links do the same once the workspace has loaded.
+  const messageLinkRef = useRef(params.get('m'));
+  useEffect(() => {
+    if (!snap || !messageLinkRef.current) return;
+    const id = messageLinkRef.current;
+    messageLinkRef.current = null;
+    window.history.replaceState(window.history.state, '', window.location.pathname);
+    setTimeout(() => openMessage(id), 0);
+  }, [snap?.workspace.id]);
+  // A channel someone marked as unread stays that way until they leave it and come back.
+  const keptUnread = useRef('');
+  // The sidebar can show only what is unread.
+  const [onlyUnread, setOnlyUnread] = useState(false);
+
   // ?channel=<id> links (a push notification) open that conversation once the workspace has loaded.
   const channelLink = useRef(params.get('channel'));
   useEffect(() => {
@@ -306,11 +340,12 @@ export default function App() {
   useLayoutEffect(() => {
     let newest = 0;
     for (const m of snap?.messages ?? []) if (m.channelId === active && !m.threadId && m.ts > newest) newest = m.ts;
+    keptUnread.current = '';
     setUnreadAtOpen({ lastRead: lastRead[active] ?? 0, newest });
     setReadingBack(false);
   }, [active, view, snap?.workspace.id]);
   useEffect(() => {
-    if (snap && view === 'channel' && snap.channels[active]) markRead(active);
+    if (snap && view === 'channel' && snap.channels[active] && keptUnread.current !== active) markRead(active);
   }, [active, view, snap?.messages.length, snap?.workspace.id]);
 
   const title = snap ? placeName(snap, place) : '';
@@ -321,8 +356,13 @@ export default function App() {
   }, [totalUnread, title, snap?.workspace.name, !!session]);
 
   const channelMessages = useMemo(
-    () => (snap ? snap.messages.filter((m) => m.channelId === active && !m.threadId) : []),
+    () => (snap ? snap.messages.filter((m) => m.channelId === active && (!m.threadId || m.inChannel)) : []),
     [snap, active],
+  );
+
+  const threadsNew = useMemo(
+    () => (snap ? threadsOf(snap.messages, snap.me, snap.prefs?.threads, snap.groups, snap.threadsSince ?? 0).filter((t) => t.unread > 0 && !snap.channels[t.parent.channelId]?.archived).length : 0),
+    [snap?.messages, snap?.prefs, snap?.groups, snap?.channels],
   );
 
   // Workspace entrance: chrome slides in once, then each channel switch staggers its messages in.
@@ -398,14 +438,15 @@ export default function App() {
 
   const me = snap.users[snap.me];
   const channels = Object.values(snap.channels);
-  const joined = channels.filter((c) => c.kind !== 'dm' && c.members.includes(snap.me));
-  const browse = channels.filter((c) => c.kind === 'public' && !c.members.includes(snap.me));
+  const archivedChannels = channels.filter((c) => c.archived);
+  const joined = channels.filter((c) => c.kind !== 'dm' && !c.archived && c.members.includes(snap.me));
+  const browse = channels.filter((c) => c.kind === 'public' && !c.archived && !c.members.includes(snap.me));
   const dms = channels.filter((c) => c.kind === 'dm');
   const people = Object.values(snap.users).filter((u) => u.id !== snap.me && !u.bot && !u.inactive);
   const ch = snap.channels[active] ?? snap.channels.general ?? channels[0];
   const typingNow = Object.keys(typing[ch?.id] ?? {}).map((id) => snap.users[id]?.name).filter(Boolean);
   const isMember = ch?.members.includes(snap.me);
-  const starred = snap.starred.map((id) => snap.channels[id]).filter(Boolean);
+  const starred = snap.starred.map((id) => snap.channels[id]).filter((c) => c && !c.archived);
   const starredIds = new Set(snap.starred);
   const level = ch ? levels.levelOf(ch.id) : 'mentions';
 
@@ -451,9 +492,9 @@ export default function App() {
     onDrop: (e: DragEvent) => { if (!dragCh) return; e.preventDefault(); e.stopPropagation(); moveChannel(dragCh, target); setDragCh(null); setDropKey(null); },
   });
   // Favorites start folded while there are none, so an empty section costs one line.
-  const closed = (key: string) => collapsed[key] ?? (key === 'starred' && starred.length === 0);
+  const closed = (key: string) => collapsed[key] ?? (key === 'archived' || (key === 'starred' && starred.length === 0));
   // A folded section still shows what needs you: unread channels, and the open one.
-  const inSection = (key: string, list: typeof channels) => (closed(key) ? list.filter((c) => (unread[c.id] && levels.levelOf(c.id) !== 'mute') || (view === 'channel' && c.id === ch?.id)) : list);
+  const inSection = (key: string, list: typeof channels) => (closed(key) || onlyUnread ? list.filter((c) => (unread[c.id] && levels.levelOf(c.id) !== 'mute') || (view === 'channel' && c.id === ch?.id)) : list);
   const section = (key: string, label: string, actions?: ReactNode) => {
     const isClosed = closed(key);
     return (
@@ -475,12 +516,22 @@ export default function App() {
     );
   };
   const openThread = (id: string | null) => setPanel(id ? { kind: 'thread', id } : null);
+  // The panel says "not here" until the answer to openMessage brings the thread in; `jumping` stays empty, so the view behind stays.
+  const loadThread = (id: string) => { if (!snap.messages.some((m) => m.id === id && !m.threadId) || snap.history[snap.messages.find((m) => m.id === id)!.channelId]) send({ t: 'openMessage', id }); openThread(id); };
+  const markUnread = (m: Message) => {
+    send({ t: 'markUnread', id: m.id });
+    if (m.threadId && !m.inChannel) return setPanel(null);
+    keptUnread.current = m.channelId;
+    forgetRead(m.channelId);
+    if (m.channelId === active) setUnreadAtOpen({ lastRead: m.ts - 1, newest: Infinity });
+    toast('Marked as unread from here.');
+  };
   const togglePanel = (kind: 'canvas' | 'list' | 'details') => setPanel(panel?.kind === kind ? null : { kind });
 
   const openPipelineItem = (id: string) => { setPipelineItem(id); showView('pipelines'); };
   openPipelineItemRef.current = openPipelineItem;
   const openDecision = (id: string) => { setDecisionShown(id); showView('decisions'); };
-  const ctx = { snap, send, typing, openThread, openChannel, openPipelineItem, openDecision, messagePerson: (userId: string) => void dmWith(userId), analytics, calls, listen, online, epoch, connections };
+  const ctx = { snap, send, typing, openThread, openChannel, openPipelineItem, openDecision, openMessage, loadThread, markUnread, messagePerson: (userId: string) => void dmWith(userId), analytics, calls, listen, online, epoch, connections };
   const admin = isAdmin(me);
   // What this person's role allows here. The server checks every one; this only hides what it would refuse.
   const may = (p: Permission) => snap.myPermissions.includes(p);
@@ -523,7 +574,7 @@ export default function App() {
 
   // Runs a command picked in the palette (ids from src/commands.ts). The palette has closed itself first.
   const runCommand = (id: string) => {
-    const views: Record<string, View> = { 'go-home': 'channel', 'go-dms': 'dms', 'go-activity': 'activity', 'go-saved': 'saved', 'go-people': 'directory', 'go-calendar': 'calendar', 'go-pages': 'home', 'go-tasks': 'tasks', 'go-huddles': 'huddles', 'go-workflows': 'workflows', 'go-pipelines': 'pipelines', 'go-decisions': 'decisions', 'go-library': 'library', 'new-dm': 'dms' };
+    const views: Record<string, View> = { 'go-home': 'channel', 'go-dms': 'dms', 'go-activity': 'activity', 'go-threads': 'threads', 'go-saved': 'saved', 'go-people': 'directory', 'go-calendar': 'calendar', 'go-pages': 'home', 'go-tasks': 'tasks', 'go-huddles': 'huddles', 'go-workflows': 'workflows', 'go-pipelines': 'pipelines', 'go-decisions': 'decisions', 'go-library': 'library', 'new-dm': 'dms' };
     if (views[id]) return showView(views[id]);
     switch (id) {
       case 'new-channel': return setModal('new');
@@ -605,13 +656,14 @@ export default function App() {
   const company = companyRows({
     admin: may('viewAnalytics'),
     updates: totalUnread + snap.inbox.filter((i) => !i.read).length,
+    threads: threadsNew,
     directMessages: dmUnread,
     liveHuddles: snap.huddles.length,
     flagged: snap.admin?.flags.length ?? 0,
     handoffs: snap.pipelines.waiting,
     decisionsDue: (snap.decisions ?? []).filter((d) => d.status === 'open' && d.owner === snap.me && !!d.due && d.due <= new Date().toISOString().slice(0, 10)).length,
   });
-  const activeRow: CompanyRow | null = (['home', 'tasks', 'activity', 'dms', 'directory', 'huddles', 'saved', 'calendar', 'workflows', 'pipelines', 'decisions'] as const).find((v) => v === view) ?? null;
+  const activeRow: CompanyRow | null = (['home', 'tasks', 'activity', 'threads', 'dms', 'directory', 'huddles', 'saved', 'calendar', 'workflows', 'pipelines', 'decisions'] as const).find((v) => v === view) ?? null;
   const pickRow = (id: CompanyRow) => (id === 'analytics' ? openAdmin() : showView(id));
   const createWorkspace = async () => {
     setMenu(null);
@@ -690,6 +742,10 @@ export default function App() {
       {menu === 'dnd' && <div className="menu" role="menu">{dndItems}</div>}
     </div>
   );
+  const mayArchive = !!ch && ch.kind !== 'dm' && ch.id !== 'general' && (may('manageWorkspace') || ch.createdBy === snap.me);
+  const archiveChannel = async () => {
+    if (await confirmDialog({ title: `Archive #${ch.name}?`, message: 'Everyone can still read and search it, but nobody can post. You can bring it back at any time.', confirmLabel: 'Archive' })) send({ t: 'archive', channelId: ch.id, on: true });
+  };
   const channelShown = !!ch && (view === 'channel' || (view === 'page' && !place.page));
 
   return (
@@ -740,6 +796,7 @@ export default function App() {
             ) : (
             <PageTree nodes={snap.pages} favorites={snap.pageFavorites} teamspaces={snap.teamspaces} me={snap.me} current={view === 'page' ? place.page ?? null : null} send={send} onOpen={openPage} onCreate={createPage} onLibrary={() => showView('library')} onManageSpaces={() => setModal('spaces')} between={<>
 
+            <div className="side-filter"><button type="button" aria-pressed={onlyUnread} onClick={() => setOnlyUnread((v) => !v)}>{onlyUnread ? 'Showing unread only' : 'Show unread only'}</button></div>
             {section('starred', 'Favorites')}
             {inSection('starred', starred).map((c) => sidebarItem(c, 'starred'))}
             {!closed('starred') && starred.length === 0 && <p className="muted small side-hint">Star a channel, or drag one here.</p>}
@@ -747,13 +804,13 @@ export default function App() {
             {snap.sections.map((sec) => (
               <div key={sec.id}>
                 {section(sec.id, sec.name, <button className="icon-btn section-add-btn" title="Remove section (its channels move back to Channels)" aria-label={`Remove section ${sec.name}`} onClick={() => removeSection(sec.id)}><Icon n="close" size={12} /></button>)}
-                {inSection(sec.id, sec.channelIds.map((id) => snap.channels[id]).filter((c) => c && c.members.includes(snap.me) && !starredIds.has(c.id))).map((c) => sidebarItem(c, sec.id))}
+                {inSection(sec.id, sec.channelIds.map((id) => snap.channels[id]).filter((c) => c && !c.archived && c.members.includes(snap.me) && !starredIds.has(c.id))).map((c) => sidebarItem(c, sec.id))}
                 {!closed(sec.id) && sec.channelIds.length === 0 && <p className="muted small side-hint">Drag channels onto this name.</p>}
               </div>
             ))}
             {section('channels', 'Channels', may('manageChannels') ? <button className="icon-btn section-add-btn" title="New channel" aria-label="New channel" onClick={() => setModal('new')}><Icon n="plus" size={12} /></button> : undefined)}
             {inSection('channels', joined.filter((c) => !sectioned.has(c.id) && !starredIds.has(c.id))).map((c) => sidebarItem(c, 'channels'))}
-            {!collapsed.channels && (
+            {!collapsed.channels && !onlyUnread && (
               <div className="menu-anchor">
                 <button className="side-item add" onClick={() => toggleMenu('addChannel')}><span className="hash"><Icon n="plus" size={13} /></span><span className="label">Add channels</span></button>
                 {menu === 'addChannel' && (
@@ -764,11 +821,15 @@ export default function App() {
                 )}
               </div>
             )}
-            {!collapsed.channels && showBrowse && browse.map((c) => sidebarItem(c))}
+            {!collapsed.channels && !onlyUnread && showBrowse && browse.map((c) => sidebarItem(c))}
+            {!onlyUnread && archivedChannels.length > 0 && <>
+              {section('archived', 'Archived')}
+              {!closed('archived') && archivedChannels.map((c) => sidebarItem(c))}
+            </>}
 
             {section('dms', 'Direct messages')}
             {inSection('dms', dms.filter((c) => !starredIds.has(c.id))).map((c) => sidebarItem(c, 'dms'))}
-            {!collapsed.dms && people.filter((u) => !dms.some((d) => d.members.includes(u.id))).slice(0, 8).map((u) => (
+            {!collapsed.dms && !onlyUnread && people.filter((u) => !dms.some((d) => d.members.includes(u.id))).slice(0, 8).map((u) => (
               <button key={u.id} className="side-item" onClick={() => dmWith(u.id)}>
                 <span className="hash"><Avatar user={u} size={18} online={snap.online.includes(u.id)} /></span>
                 <span className="label">{personLabel(u, snap.users)}</span>
@@ -823,6 +884,7 @@ export default function App() {
             : view === 'tasks' ? <MyTasksView onOpenPage={openPage} />
             : view === 'decisions' ? <DecisionsView openDecision={decisionShown} onOpened={() => setDecisionShown(null)} />
             : view === 'pipelines' ? <PipelinesView openItem={pipelineItem} onOpened={() => setPipelineItem(null)} onOpenAdmin={openAdmin} />
+            : view === 'threads' ? <ThreadsView />
             : view === 'activity' ? <InboxView onOpen={openPage} />
             : view === 'saved' ? <SavedView />
             : view === 'dms' ? <DmsView onNew={() => showView('directory')} />
@@ -879,6 +941,7 @@ export default function App() {
                           {ch.kind !== 'dm' && <button role="menuitem" onClick={pick(() => setModal('invite'))}><Icon n="userPlus" size={15} /> Invite teammates</button>}
                           <button role="menuitem" onClick={pick(() => setModal('search'))}><Icon n="search" size={15} /> Search</button>
                           <button role="menuitem" onClick={pick(() => showView('workflows'))}><Icon n="zap" size={15} /> Add a workflow</button>
+                          {mayArchive && !ch.archived && <button role="menuitem" onClick={pick(() => void archiveChannel())}><Icon n="archive" size={15} /> Archive channel</button>}
                           <div className="menu-narrow"><hr />{levelItems}</div>
                           <div className="menu-phone"><hr />{dndItems}</div>
                         </div>
@@ -918,7 +981,7 @@ export default function App() {
                   <p className="muted">Say hi, share a file, or try <code>/remind me stretch in 10m</code>.</p>
                 </div>
               ) : (
-                <MessageList messages={channelMessages} lastReadAtOpen={unreadAtOpen.lastRead} newestAtOpen={unreadAtOpen.newest} onOlder={snap.history[active] ? () => loadOlder(active) : undefined} onReadingBack={setReadingBack} />
+                <MessageList messages={channelMessages} lastReadAtOpen={unreadAtOpen.lastRead} newestAtOpen={unreadAtOpen.newest} onOlder={snap.history[active] ? () => loadOlder(active) : undefined} onReadingBack={setReadingBack} jumpTo={jump} />
               )}
               <div className="typing">
                 {typingNow.length > 0 && (
@@ -928,7 +991,12 @@ export default function App() {
                   </span>
                 )}
               </div>
-              {(isMember || ch.kind === 'dm') && !canPost(ch, me) ? (
+              {ch.archived ? (
+                <div className="join-bar">
+                  <span><Icon n="archive" /> #{ch.name} is archived. You can read and search it, and nobody can post.</span>
+                  {mayArchive && <button className="send-btn" onClick={() => send({ t: 'archive', channelId: ch.id, on: false })}>Bring it back</button>}
+                </div>
+              ) : (isMember || ch.kind === 'dm') && !canPost(ch, me) ? (
                 <div className="join-bar">
                   <span><Icon n="megaphone" /> Only admins can post in #{ch.name}. You can still reply in threads.</span>
                 </div>

@@ -1,6 +1,6 @@
 // Pure helpers for per-user settings (read state, notification levels, Do Not Disturb).
 // No I/O so they can be unit-tested in isolation.
-import type { ChannelLevel, UserPrefs } from '../src/types.ts';
+import type { ChannelLevel, ThreadPrefs, UserPrefs } from '../src/types.ts';
 
 const LEVELS: ChannelLevel[] = ['all', 'mentions', 'mute'];
 // Bounds so one account can't grow the workspace document without limit.
@@ -18,6 +18,12 @@ export function cleanPrefs(raw: unknown): UserPrefs {
   for (const [id, lv] of Object.entries(r.levels ?? {})) if (lv === 'all' || lv === 'mute') out.levels[id] = lv;
   if (typeof r.dndUntil === 'number' && Number.isFinite(r.dndUntil)) out.dndUntil = r.dndUntil;
   if (r.email === false) out.email = false;
+  if (r.threads && typeof r.threads === 'object') {
+    const t: ThreadPrefs = { follow: {}, read: {} };
+    for (const [id, on] of Object.entries(r.threads.follow ?? {})) if (typeof on === 'boolean') t.follow[id] = on;
+    for (const [id, ts] of Object.entries(r.threads.read ?? {})) if (typeof ts === 'number' && Number.isFinite(ts)) t.read[id] = ts;
+    out.threads = t;
+  }
   return out;
 }
 
@@ -26,6 +32,24 @@ export function withRead(p: UserPrefs, channelId: string, now: number): UserPref
   const prev = p.lastRead[channelId];
   if (prev === undefined && Object.keys(p.lastRead).length >= MAX_ENTRIES) return p;
   return { ...p, lastRead: { ...p.lastRead, [channelId]: Math.max(prev ?? 0, now) } };
+}
+
+// The one way back: someone says they haven't read this far after all.
+export const withUnread = (p: UserPrefs, channelId: string, before: number): UserPrefs => ({ ...p, lastRead: { ...p.lastRead, [channelId]: before } });
+
+// Keeps the newest choices; an old thread that falls out goes back to the default.
+const capped = <T>(m: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(m).slice(-MAX_ENTRIES));
+export function withThread(p: UserPrefs, id: string, change: { follow?: boolean; read?: number }): UserPrefs {
+  const t = p.threads ?? { follow: {}, read: {} };
+  const { [id]: _f, ...follow } = t.follow;
+  const { [id]: _r, ...read } = t.read;
+  return {
+    ...p,
+    threads: {
+      follow: change.follow === undefined ? t.follow : capped({ ...follow, [id]: change.follow }),
+      read: change.read === undefined ? t.read : capped({ ...read, [id]: change.read }),
+    },
+  };
 }
 
 // 'mentions' is the default, so it is stored as the absence of an entry.
@@ -70,5 +94,5 @@ export function mergeImport(p: UserPrefs, raw: unknown, isChannel: (id: string) 
 // What a person is sent: only channels they can still see.
 export function visiblePrefs(p: UserPrefs, canSee: (channelId: string) => boolean): UserPrefs {
   const keep = <T>(m: Record<string, T>) => Object.fromEntries(Object.entries(m).filter(([id]) => canSee(id)));
-  return { lastRead: keep(p.lastRead), levels: keep(p.levels), dndUntil: p.dndUntil, email: p.email };
+  return { lastRead: keep(p.lastRead), levels: keep(p.levels), dndUntil: p.dndUntil, email: p.email, ...(p.threads ? { threads: p.threads } : {}) };
 }

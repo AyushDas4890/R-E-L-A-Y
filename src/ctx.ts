@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react';
 import type { HuddleCalls } from './huddle-call.ts';
-import type { Analytics, ClientEvent, ConnectionsState, ServerEvent, Snapshot } from './types.ts';
+import type { Analytics, ClientEvent, ConnectionsState, Message, ServerEvent, Snapshot } from './types.ts';
 
 export interface RelayCtx {
   snap: Snapshot;
@@ -8,6 +8,11 @@ export interface RelayCtx {
   typing: Record<string, Record<string, number>>;
   openThread: (id: string | null) => void;
   openChannel: (id: string) => void;
+  // Goes to a message, wherever it is, and points at it.
+  openMessage: (id: string) => void;
+  // Opens a thread in the side panel, fetching it first when this tab doesn't have it.
+  loadThread: (parentId: string) => void;
+  markUnread: (m: Message) => void;
   // Shows a pipeline item's board with its drawer open (from a Relay Bot update about it).
   openPipelineItem: (itemId: string) => void;
   openDecision: (decisionId: string) => void;

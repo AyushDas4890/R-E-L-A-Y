@@ -31,6 +31,9 @@ Everything here works inside Relay as it is: no outside service, no new dependen
 | 15 | Time tracking on tasks: timer, manual entry, weekly timesheet | ClickUp | None |
 | 16 | Raise a hand and send reactions in a huddle | ClickUp | None |
 
+Built on 2026-12-27: 1, 2, 3, 4, 5, 6 and 10 (`server/chatRuntime.ts`, `src/chat.css`, tests in `server/chat.test.ts` and
+`src/chat.test.ts`).
+
 ## Order
 
 1. Chat: 1, 2, 3, 5, 6, then 4, 10.

@@ -127,13 +127,13 @@ test('each built-in role has its matrix, and a custom role replaces its holderâ€
   const allowed = (u: User) => PERMISSIONS.filter((p) => can(u, roles, p.key)).map((p) => p.key);
   assert.equal(allowed(owner).length, PERMISSIONS.length);
   assert.deepEqual(allowed(adm), PERMISSIONS.map((p) => p.key).filter((k) => k !== 'manageRoles'));
-  assert.deepEqual(allowed(mem), ['manageChannels', 'uploadFiles', 'dmMembers']);
+  assert.deepEqual(allowed(mem), ['manageChannels', 'mentionAll', 'uploadFiles', 'dmMembers']);
   assert.deepEqual(allowed(gst), ['uploadFiles', 'dmMembers']);
   assert.deepEqual(allowed(rev), ['viewAnalytics', 'dmMembers']);
   // Gone, a bot, or a custom role that was deleted: nothing, nothing, and back to the base role.
   assert.deepEqual(allowed(user({ id: 'x', role: 'admin', inactive: true })), []);
   assert.deepEqual(allowed(user({ id: 'b', bot: true, role: 'owner' })), []);
-  assert.deepEqual(allowed(user({ id: 'y', role: 'member', customRole: 'gone' })), ['manageChannels', 'uploadFiles', 'dmMembers']);
+  assert.deepEqual(allowed(user({ id: 'y', role: 'member', customRole: 'gone' })), ['manageChannels', 'mentionAll', 'uploadFiles', 'dmMembers']);
   // The owner keeps everything even if a stored owner role says otherwise.
   const tampered = cleanRoles([{ id: 'owner', name: 'Owner', permissions: [] }]);
   assert.equal(can(owner, tampered, 'manageRoles'), true);

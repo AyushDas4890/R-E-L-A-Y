@@ -30,7 +30,7 @@ export function mentionsUser(text: string, userId: string, groups: UserGroup[]):
 }
 
 export function canPost(ch: Channel, user: User | undefined): boolean {
-  return ch.kind === 'dm' || ch.postingPolicy !== 'admins' || isAdmin(user);
+  return !ch.archived && (ch.kind === 'dm' || ch.postingPolicy !== 'admins' || isAdmin(user));
 }
 
 // Information barriers block DMs and DM huddles between members of two paired groups.
@@ -299,9 +299,17 @@ export const WORKFLOW_TEMPLATES: Omit<Workflow, 'id'>[] = [
 ];
 
 // Alerts can't render formatting, so turn message markup into plain readable text.
+/** What a message says in one line, also when it is a poll or a forward without a note of its own. */
+export function gistOf(m: Pick<Message, 'text' | 'poll' | 'forwarded'>, users: Record<string, { name: string }>): string {
+  if (m.text) return plainText(m.text, users);
+  if (m.poll) return `Poll: ${m.poll.question}`;
+  return m.forwarded?.text ? `Forwarded: ${plainText(m.forwarded.text, users)}` : '';
+}
+
 export function plainText(text: string, users: Record<string, { name: string }>): string {
   return text
     .replace(/<@([^<>]{1,100})>/g, (_, id: string) => `@${users[id]?.name ?? 'someone'}`)
+    .replace(/<!(channel|here)>/g, '@$1')
     .replace(/```([\s\S]*?)```/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
     // Only marks at word edges, so snake_case_names survive.

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { endPushOnSignOut } from './pushClient.ts';
-import { mentionsUser } from './premium.ts';
+import { isFor } from './callouts.ts';
 import { usePrefs } from './notify.ts';
 import { currentSession, SESSION_EVENT, signOutHere } from './auth.ts';
 import { dropWorkspaceLink, readWorkspaceLink, subjectOf } from './session.ts';
@@ -116,8 +116,23 @@ function reduce(state: State, action: Action): State {
       const history = { ...snap.history };
       if (ev.cursor) history[ev.channelId] = ev.cursor;
       else delete history[ev.channelId];
-      return { ...state, snap: { ...snap, messages, history } };
+      return { ...state, snap: { ...snap, messages, history, votes: { ...snap.votes, ...ev.votes } } };
     }
+    case 'messageAt': {
+      // Newer copies win: what came with this answer may be older than an edit that overtook it.
+      const have = new Set(snap.messages.map((m) => m.id));
+      const messages = [...ev.messages.filter((m) => !have.has(m.id)), ...snap.messages].sort((a, b) => a.ts - b.ts);
+      const history = { ...snap.history };
+      const now = history[ev.channelId];
+      // This tab may have scrolled further up already.
+      if (now && !ev.cursor) delete history[ev.channelId];
+      else if (now && ev.cursor && ev.cursor.ts < now.ts) history[ev.channelId] = ev.cursor;
+      return { ...state, snap: { ...snap, messages, history, votes: { ...snap.votes, ...ev.votes } } };
+    }
+    case 'voted':
+      return { ...state, snap: { ...snap, votes: { ...snap.votes, [ev.id]: ev.options } } };
+    case 'emoji':
+      return { ...state, snap: { ...snap, emoji: ev.emoji } };
     case 'admin':
       return { ...state, snap: { ...snap, admin: ev.admin } };
     case 'roles':
@@ -153,13 +168,13 @@ function reduce(state: State, action: Action): State {
 
 // Events about the page that is open (its text, its settings, who else is in it). They belong to the
 // editor's own copy of the page, so they go to listeners; the tree and favorites go through the reducer.
-const PAGE_DOC_EVENTS = new Set<string>(['pageBody', 'pageMeta', 'blockOps', 'blockConflict', 'pagePresence', 'pageRevoked', 'pageCreated', 'dbData', 'dbDelta', 'comments', 'suggestions', 'pageAccess', 'pageHistory', 'searchResults', 'messageResults', 'boardData', 'boardDelta', 'boardCursor', 'calendarFeed', 'calendarChanged', 'pageUploaded', 'linkPreview', 'myTasks', 'groupDMOpened', 'calendarLink']);
+const PAGE_DOC_EVENTS = new Set<string>(['messagePeek', 'threads', 'pageBody', 'pageMeta', 'blockOps', 'blockConflict', 'pagePresence', 'pageRevoked', 'pageCreated', 'dbData', 'dbDelta', 'comments', 'suggestions', 'pageAccess', 'pageHistory', 'searchResults', 'messageResults', 'boardData', 'boardDelta', 'boardCursor', 'calendarFeed', 'calendarChanged', 'pageUploaded', 'linkPreview', 'myTasks', 'groupDMOpened', 'calendarLink']);
 
 // A tab that somebody is looking at all the time gets a fresh copy of the workspace after this long at the latest.
 const FRESH_COPY_MS = 4 * 60 * 60_000;
 
 // Sent on their own by the page or repeated anyway, so losing one while offline needs no message.
-const QUIET = new Set<string>(['typing', 'markRead', 'pagePresence', 'pageGet', 'pageClose', 'dbGet', 'dbClose', 'history', 'rtc', 'huddle', 'importPrefs', 'calendarFeed', 'myTasks', 'search', 'blockOps', 'boardGet', 'boardClose', 'boardCursor', 'messageSearch']);
+const QUIET = new Set<string>(['openMessage', 'peekMessage', 'threads', 'threadRead', 'typing', 'markRead', 'pagePresence', 'pageGet', 'pageClose', 'dbGet', 'dbClose', 'history', 'rtc', 'huddle', 'importPrefs', 'calendarFeed', 'myTasks', 'search', 'blockOps', 'boardGet', 'boardClose', 'boardCursor', 'messageSearch']);
 
 function downloadJson(data: unknown): void {
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
@@ -346,6 +361,8 @@ export function useRelay(session: Session | null, opts: { openPipelineItem?: (it
         if (!ev || typeof ev !== 'object') return;
         // A plain refusal also goes to listeners, so a modal (the pipeline drawer) can show it inside itself.
         if (ev.t === 'error' && !ev.code) listeners.current.forEach((fn) => fn(ev));
+        // Once its messages are in (the reducer's part, below), App goes there.
+        if (ev.t === 'messageAt') setTimeout(() => listeners.current.forEach((fn) => fn(ev)), 0);
         if (ev.t === 'ack') outbox.heard(ev.n);
         else if (ev.t === 'rtc' || ev.t === 'huddleCall' || ev.t === 'huddleModerated' || PAGE_DOC_EVENTS.has(ev.t)) listeners.current.forEach((fn) => fn(ev));
         else if (ev.t === 'export') downloadJson(ev.data);
@@ -508,7 +525,9 @@ export function useLastRead(snap: Snapshot | null, send: (ev: ClientEvent) => vo
     sent.current[channelId] = latest;
     send({ t: 'markRead', channelId });
   }, [snap?.messages, lastRead, send]);
-  return { lastRead, markRead };
+  // After "mark as unread" the next visit has to say it again.
+  const forget = useCallback((channelId: string) => { delete sent.current[channelId]; }, []);
+  return { lastRead, markRead, forget };
 }
 
 // Asks for the next page above what a channel has loaded. A cursor is only asked for once, so a
@@ -533,12 +552,12 @@ export function useUnread(snap: Snapshot | null, lastRead: Record<string, number
     const out: Record<string, { count: number; mentions: number }> = {};
     if (!snap) return out;
     for (const m of snap.messages) {
-      if (m.userId === snap.me || m.threadId || m.system) continue;
+      if (m.userId === snap.me || (m.threadId && !m.inChannel) || m.system) continue;
       const seen = lastRead[m.channelId] ?? 0;
       if (m.ts <= seen) continue;
       const entry = (out[m.channelId] ??= { count: 0, mentions: 0 });
       entry.count += 1;
-      if (mentionsUser(m.text, snap.me, snap.groups)) entry.mentions += 1;
+      if (isFor(m, snap.channels[m.channelId], snap.me, snap.groups)) entry.mentions += 1;
     }
     return out;
   }, [snap?.messages, snap?.groups, snap?.me, lastRead]);

@@ -30,6 +30,9 @@ export function parseSlash(input: string): Slash | null {
     }
     case 'topic':
       return arg ? { kind: 'topic', text: arg } : { kind: 'usage', text: 'Usage: /topic <new topic>' };
+    // The page opens the poll form itself; this answers a tab from before polls existed.
+    case 'poll':
+      return { kind: 'usage', text: 'Reload Relay to make polls with /poll.' };
     case 'huddle':
       return { kind: 'huddle' };
     case 'summarize':
