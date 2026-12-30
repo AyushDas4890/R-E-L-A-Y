@@ -31,6 +31,7 @@ import { MAX_HUDDLE } from '../src/types.ts';
 import {
   barred,
   canPost,
+  gistOf,
   computeAnalytics,
   BOT_HELP,
   botReply,
@@ -454,7 +455,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     // channel is never a DM (channelOk), but the reply under a message an item was made from can be in one.
     post: (channelId, text, itemId, threadId) => {
       const ch = Object.hasOwn(db.channels, channelId) ? db.channels[channelId] : undefined;
-      if (ch) postMessage(ch.id, BOT_ID, text, { pipelineItem: itemId, ...(threadId ? { threadId } : {}) });
+      if (ch && !ch.archived) postMessage(ch.id, BOT_ID, text, { pipelineItem: itemId, ...(threadId ? { threadId } : {}) });
     },
     messageFor: (messageId, userId) => {
       const m = db.messages.find((x) => x.id === messageId);
@@ -495,7 +496,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     sendToUser: (userId, ev) => sendToUser(userId, ev),
     post: (channelId, text, decisionId, threadId) => {
       const ch = Object.hasOwn(db.channels, channelId) ? db.channels[channelId] : undefined;
-      if (ch) postMessage(ch.id, BOT_ID, text, { decision: decisionId, ...(threadId ? { threadId } : {}) });
+      if (ch && !ch.archived) postMessage(ch.id, BOT_ID, text, { decision: decisionId, ...(threadId ? { threadId } : {}) });
     },
     dm: (userId, text, decisionId) => {
       if (!db.users[userId] || db.users[userId].inactive) return;
@@ -523,6 +524,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     offload: (f) => files.offload(f),
     leaveCalls: (channelId) => { for (const uid of new Set([...(calls.get(channelId)?.keys() ?? [])].map((ws) => clients.get(ws)!))) leaveHuddle(uid, channelId); },
     audit: (actor, action, detail) => audit(actor, action, detail),
+    preserve: (m) => preserve(m),
     persist: () => persist(),
   });
 
@@ -1094,7 +1096,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       return;
     }
 
-    const closed = chat.frozen(ev);
+    const closed = chat.frozen(ev, userId);
     if (closed) return send(ws, { t: 'error', message: closed });
     const asked = await chat.handle(userId, ev);
     if (typeof asked === 'string') return send(ws, { t: 'error', message: asked });
@@ -1557,7 +1559,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
           by: userId,
           reason: ev.reason.slice(0, 200),
           ts: Date.now(),
-          excerpt: m.text.slice(0, 200),
+          excerpt: (m.text || gistOf(m, db.users)).slice(0, 200),
         });
         audit(userId, 'message.flag', ev.reason.slice(0, 80));
         persist();

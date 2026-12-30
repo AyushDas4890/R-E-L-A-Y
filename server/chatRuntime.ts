@@ -6,7 +6,7 @@ import { emojiName, EMOJI_TYPES, MAX_EMOJI, MAX_EMOJI_BYTES, type CustomEmoji } 
 import { cleanPoll, myVotes, tally, vote, type Votes } from '../src/polls.ts';
 import { threadsOf } from '../src/threads.ts';
 import type { Permission } from '../src/roles.ts';
-import type { Channel, ClientEvent, FileAttachment, Message, ServerEvent, User, UserGroup, UserPrefs } from '../src/types.ts';
+import type { Channel, ClientEvent, FileAttachment, ForwardNote, Message, ServerEvent, User, UserGroup, UserPrefs } from '../src/types.ts';
 import { cleanUpload, decodeDataUrl } from './files.ts';
 import { fromMessage } from './history.ts';
 import { cleanPrefs, withThread, withUnread } from './prefs.ts';
@@ -35,14 +35,21 @@ export interface ChatDeps {
   offload: (file: FileAttachment) => Promise<FileAttachment>;
   leaveCalls: (channelId: string) => void;
   audit: (actor: string, action: string, detail: string) => void;
+  // Keeps a copy for a legal hold before a message changes.
+  preserve: (m: Message) => void;
   persist: () => void;
 }
 
 const MAX_THREADS = 60;
 const REPLIES_SHOWN = 3;
-const EVENTS = new Set<string>(['forward', 'openMessage', 'peekMessage', 'threads', 'threadFollow', 'threadRead', 'markUnread', 'pollCreate', 'vote', 'pollClose', 'emojiAdd', 'emojiRemove', 'archive']);
+// A thread longer than this opens at its newest replies.
+const MAX_REPLIES = 1000;
+const EVENTS = new Set<string>(['forward', 'openMessage', 'openThread', 'peekMessage', 'threads', 'threadFollow', 'threadRead', 'markUnread', 'pollCreate', 'vote', 'pollClose', 'emojiAdd', 'emojiRemove', 'archive']);
 // What an archived channel no longer takes. Posting is refused by canPost.
 const FROZEN = new Set<string>(['canvas', 'listItem', 'react', 'pin', 'join', 'addMember', 'channelPolicy', 'channelRoles', 'edit', 'fileSummary', 'vote', 'pollClose', 'decision']);
+
+// These name a message; which channel that is in is for the server to look up, never for the page to say.
+const BY_MESSAGE = new Set<string>(['react', 'pin', 'edit', 'fileSummary', 'vote', 'pollClose']);
 
 export function createChat(deps: ChatDeps) {
   const { db } = deps;
@@ -81,8 +88,13 @@ export function createChat(deps: ChatDeps) {
     const ids = new Set(gone.map((m) => m.id));
     for (const id of ids) delete db.votes[id];
     for (const m of db.messages) {
-      if (!m.forwarded || m.forwarded.gone || !ids.has(m.forwarded.id)) continue;
-      m.forwarded = { id: m.forwarded.id, channelId: m.forwarded.channelId, userId: m.forwarded.userId, ts: m.forwarded.ts, text: '', gone: true };
+      if (!m.forwarded || m.forwarded.gone) continue;
+      const gone = ids.has(m.forwarded.id);
+      if (!gone && !(m.forwarded.note && ids.has(m.forwarded.note.id))) continue;
+      deps.preserve(m);
+      const { note, ...kept } = m.forwarded;
+      if (!gone) m.forwarded = kept;
+      else m.forwarded = { ...(note && !ids.has(note.id) ? { note } : {}), id: m.forwarded.id, channelId: m.forwarded.channelId, userId: m.forwarded.userId, ts: m.forwarded.ts, text: '', gone: true };
       const ch = channelOf(m.channelId);
       if (ch) deps.toChannel(ch, { t: 'message', message: m });
     }
@@ -92,6 +104,7 @@ export function createChat(deps: ChatDeps) {
   function forget(userId: string, ghost: string): void {
     for (const m of db.messages) {
       if (m.forwarded?.userId === userId) m.forwarded.userId = ghost;
+      if (m.forwarded?.note?.userId === userId) m.forwarded.note.userId = ghost;
       const votes = m.poll && db.votes[m.id];
       if (!m.poll || !votes || !Object.values(votes).some((who) => who.includes(userId))) continue;
       db.votes[m.id] = Object.fromEntries(Object.entries(votes).map(([o, who]) => [o, who.filter((u) => u !== userId)]));
@@ -101,11 +114,13 @@ export function createChat(deps: ChatDeps) {
   }
 
   /** Why an event can't go ahead because its channel is archived, or null. */
-  function frozen(ev: ClientEvent): string | null {
-    const e = ev as { t: string; channelId?: unknown; id?: unknown; action?: unknown };
+  function frozen(ev: ClientEvent, userId: string): string | null {
+    const e = ev as { t: string; channelId?: unknown; id?: unknown; messageId?: unknown; action?: unknown };
     if (!FROZEN.has(e.t) && !(e.t === 'huddle' && e.action === 'join')) return null;
-    const ch = channelOf(e.channelId) ?? channelOf(db.messages.find((m) => m.id === e.id)?.channelId);
-    return ch?.archived ? `#${ch.name} is archived. Bring it back to change anything in it.` : null;
+    const about = BY_MESSAGE.has(e.t) ? e.id : e.t === 'decision' && typeof e.messageId === 'string' ? e.messageId : undefined;
+    const ch = !BY_MESSAGE.has(e.t) && about === undefined ? channelOf(e.channelId) : channelOf(db.messages.find((m) => m.id === about)?.channelId);
+    // Someone who can't see it hears nothing about it here; the event itself is refused further on.
+    return ch?.archived && deps.canSee(ch, userId) ? `#${ch.name} is archived. Bring it back to change anything in it.` : null;
   }
 
   /** Handles one event. Returns false for events that aren't chat's; a string is a message for the person. */
@@ -119,14 +134,19 @@ export function createChat(deps: ChatDeps) {
         if (!from || !to || !deps.canSee(to, userId) || from.m.system || from.m.poll) return 'That message can’t be forwarded.';
         if (!deps.mayPost(to, userId)) return 'You can’t post there.';
         if (!openToReaders(from.ch, to, userId)) return 'Some people there can’t see where this message is from, so it can’t be forwarded to them.';
-        // Forwarding a forward passes on the original, with its own author and time.
-        const src = from.m.forwarded && !from.m.text ? from.m.forwarded : from.m;
-        if (from.m.forwarded && src === from.m.forwarded) {
-          const origin = seen(src.id, userId);
-          if (from.m.forwarded.gone || !origin || !openToReaders(origin.ch, to, userId)) return 'That message can’t be forwarded.';
+        // Forwarding a forward passes on the original, with its own author and time, and what was written with it.
+        const again = from.m.forwarded && !(from.m.forwarded.gone && from.m.text) ? from.m.forwarded : undefined;
+        const src = again ?? from.m;
+        let said: ForwardNote | undefined;
+        if (again) {
+          const origin = seen(again.id, userId);
+          if (again.gone || !origin || !openToReaders(origin.ch, to, userId)) return 'That message can’t be forwarded.';
+          said = from.m.text ? { id: from.m.id, channelId: from.ch.id, userId: from.m.userId, text: from.m.text } : again.note;
+          const there = said && seen(said.id, userId);
+          if (!there || !openToReaders(there.ch, to, userId)) said = undefined;
         }
         deps.post(to.id, userId, typeof ev.note === 'string' ? ev.note.trim() : '', {
-          forwarded: { id: src.id, channelId: src.channelId, userId: src.userId, ts: src.ts, text: src.text, ...(src.files?.length ? { files: src.files } : {}) },
+          forwarded: { id: src.id, channelId: src.channelId, userId: src.userId, ts: src.ts, text: src.text, ...(src.files?.length ? { files: src.files } : {}), ...(said ? { note: said } : {}) },
         });
         return true;
       }
@@ -137,6 +157,13 @@ export function createChat(deps: ChatDeps) {
         const page = fromMessage(db.messages, top);
         if (!page) return 'That message is too far back to open here. Try searching for it.';
         deps.toUser(userId, { t: 'messageAt', id: at.m.id, channelId: at.ch.id, ...(at.m.threadId ? { threadId: at.m.threadId } : {}), ...page, votes: votesFor(page.messages, userId) });
+        return true;
+      }
+      case 'openThread': {
+        const at = seen(ev.id, userId);
+        if (!at || at.m.threadId) return 'That thread was deleted, or it is in a place you can’t open.';
+        const messages = [at.m, ...db.messages.filter((m) => m.threadId === at.m.id).slice(-MAX_REPLIES)];
+        deps.toUser(userId, { t: 'thread', messages, votes: votesFor(messages, userId) });
         return true;
       }
       case 'peekMessage': {
@@ -234,9 +261,10 @@ export function createChat(deps: ChatDeps) {
         if (!deps.allowed(userId, 'manageWorkspace') && ch.createdBy !== userId) return 'Only the person who made this channel, or an admin, can do that.';
         if (ch.id === 'general') return '#general is where everyone starts, so it stays open.';
         if (ev.on) {
+          // Calls end first: their notes still belong in the channel.
+          deps.leaveCalls(ch.id);
           deps.system(ch.id, `<@${userId}> archived this channel.`);
           ch.archived = { by: userId, at: Date.now() };
-          deps.leaveCalls(ch.id);
         } else {
           delete ch.archived;
           deps.system(ch.id, `<@${userId}> brought this channel back.`);

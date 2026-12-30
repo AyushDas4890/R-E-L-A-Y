@@ -153,6 +153,14 @@ test('a pipeline’s updates channel hears what happens, and the assignee hears 
   assert.match(bot(d, (c) => c === 'general').at(-1)!.text, /ann unblocked it$/);
   assert.equal(dms(), before + 1, 'unblocking goes to the channel only');
 
+  // An archived channel hears nothing more.
+  await b.ask({ t: 'pipeline', op: 'update', id: pipelineId, channelId: 'random' }, 200);
+  await b.ask({ t: 'archive', channelId: 'random', on: true });
+  await a.ask({ t: 'pipeline', op: 'block', id: hood.id, reason: 'Archived' }, 250);
+  assert.equal(bot(d, (c) => c === 'random').some((m) => m.pipelineItem === hood.id), false);
+  await a.ask({ t: 'pipeline', op: 'block', id: hood.id, reason: null }, 250);
+  await b.ask({ t: 'archive', channelId: 'random', on: false });
+
   // Turned off: nothing more in the channel.
   await b.ask({ t: 'pipeline', op: 'update', id: pipelineId, channelId: null }, 200);
   const posts = bot(d, (c) => c === 'general').length;

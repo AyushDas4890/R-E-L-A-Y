@@ -62,7 +62,7 @@ import { seesAdminTab, type AdminTab } from './adminTabs.ts';
 import { canPost, isAdmin } from './premium.ts';
 import { setEmojiUrls } from './customEmoji.ts';
 import { threadsOf } from './threads.ts';
-import { keepWorkspaceLink } from './session.ts';
+import { keepWorkspaceLink, takeMessageLink } from './session.ts';
 import { INTERNAL } from './dnd.ts';
 import { dndPresets, useChannelLevels, useDnd, useMessageAlerts, usePrefsMigration, type ChannelLevel } from './notify.ts';
 import { clampSide, SIDE_DEFAULT, SIDE_MAX, SIDE_MIN, useAppearance } from './appearance.ts';
@@ -292,14 +292,10 @@ export default function App() {
     // Once is enough: coming back to this view later must not scroll there again.
     setTimeout(() => setJump(null), 1500);
   }), [listen]);
-  // ?m=<id> links do the same once the workspace has loaded.
-  const messageLinkRef = useRef(params.get('m'));
+  // ?m=<id> links do the same once the workspace has loaded, also after a trip to a sign-in page (src/session.ts).
   useEffect(() => {
-    if (!snap || !messageLinkRef.current) return;
-    const id = messageLinkRef.current;
-    messageLinkRef.current = null;
-    window.history.replaceState(window.history.state, '', window.location.pathname);
-    setTimeout(() => openMessage(id), 0);
+    const id = snap && takeMessageLink(sessionStorage);
+    if (id) setTimeout(() => openMessage(id), 0);
   }, [snap?.workspace.id]);
   // A channel someone marked as unread stays that way until they leave it and come back.
   const keptUnread = useRef('');
@@ -516,8 +512,8 @@ export default function App() {
     );
   };
   const openThread = (id: string | null) => setPanel(id ? { kind: 'thread', id } : null);
-  // The panel says "not here" until the answer to openMessage brings the thread in; `jumping` stays empty, so the view behind stays.
-  const loadThread = (id: string) => { if (!snap.messages.some((m) => m.id === id && !m.threadId) || snap.history[snap.messages.find((m) => m.id === id)!.channelId]) send({ t: 'openMessage', id }); openThread(id); };
+  // The panel says "not here" until the thread is in. What this tab has may lack its older replies.
+  const loadThread = (id: string) => { if (!snap.messages.some((m) => m.id === id && !m.threadId) || snap.history[snap.messages.find((m) => m.id === id)!.channelId]) send({ t: 'openThread', id }); openThread(id); };
   const markUnread = (m: Message) => {
     send({ t: 'markUnread', id: m.id });
     if (m.threadId && !m.inChannel) return setPanel(null);

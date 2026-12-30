@@ -270,6 +270,9 @@ export function Composer({
   // A clip still recording when the composer goes away (channel switch) is stopped, so the camera light goes off.
   useEffect(() => () => { if (recorderRef.current?.state === 'recording') recorderRef.current.stop(); }, []);
 
+  // The message as it is sent: names of people as ids, and :tada: as the emoji it names.
+  const written = () => { const t = encodeMentions(text, mentions); return emojiPart.get()?.fillEmoji(t, snap.emoji) ?? t; };
+
   // Why the text can't go out right now, or an empty string.
   const problem = () => {
     if (!online) return 'Relay is reconnecting. Your message stays here; send it again in a moment.';
@@ -286,7 +289,7 @@ export function Composer({
     if (why) return;
     const poll = /^\/poll(?:\s+([\s\S]*))?$/i.exec(text.trim());
     if (poll) { setPolling(poll[1] ?? ''); setText(''); return; }
-    const out = encodeMentions(text, mentions);
+    const out = written();
     if (!sure && callOutIn(out) && others.length >= CONFIRM_FROM) { setAsking(true); return; }
     setAsking(false);
     send({ t: 'send', channelId, text: out, threadId, files: files.length ? files : undefined, ...(threadId && alsoChannel ? { alsoChannel: true } : {}) });
@@ -448,7 +451,7 @@ export function Composer({
           <span className="spacer" />
           <span className="composer-hint" aria-hidden="true"><kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span>
           {onSchedule && (
-            <button className="ghost-btn" aria-label="Schedule" title="Schedule" disabled={!text.trim()} onClick={() => { const why = problem(); setFileError(why); if (!why) onSchedule(encodeMentions(text, mentions), () => { setText(''); setMentions([]); }); }}>
+            <button className="ghost-btn" aria-label="Schedule" title="Schedule" disabled={!text.trim()} onClick={() => { const why = problem(); setFileError(why); if (!why) onSchedule(written(), () => { setText(''); setMentions([]); }); }}>
               <Icon n="clock" /> <span className="btn-label">Schedule</span>
             </button>
           )}

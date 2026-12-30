@@ -160,8 +160,59 @@ test('an archived channel can be read but not changed, until it is brought back'
   for (const ev of [{ t: 'send', channelId: id, text: 'hi' }, { t: 'react', id: m.id, emoji: '👍' }, { t: 'pin', id: m.id }, { t: 'canvas', channelId: id, content: 'x' }, { t: 'edit', id: m.id, text: 'x' }, { t: 'huddle', channelId: id, action: 'join' }, { t: 'pollCreate', channelId: id, question: 'q', options: ['a', 'b'], multi: false, anonymous: false }, { t: 'forward', id: m.id, channelId: id, note: '' }])
     assert.ok(err(await cy.ask(ev)), ev.t);
   assert.ok((await cy.ask({ t: 'messageSearch', q: 'done here' })).find((e) => e.t === 'messageResults')!.hits.length, 'still searchable');
+  // Naming another channel doesn't get round it.
+  await cy.ask({ t: 'react', id: m.id, emoji: '👍', channelId: 'general' });
+  assert.deepEqual(ann.last('message')!.message.reactions, {});
+  assert.match(err(await cy.ask({ t: 'react', id: m.id, emoji: '👍', channelId: 'general' }))!, /archived/);
   await ann.ask({ t: 'archive', channelId: id, on: false });
   assert.equal((await say(cy, id, 'back again')).text, 'back again');
+});
+
+test('a hidden archived channel is not named to people outside it', async () => {
+  await ann.ask({ t: 'createChannel', name: 'hush', topic: '', kind: 'private' });
+  const id = ann.last('channel')!.channel.id;
+  await ann.ask({ t: 'archive', channelId: id, on: true });
+  for (const ev of [{ t: 'join', channelId: id }, { t: 'canvas', channelId: id, content: 'x' }]) {
+    assert.equal(JSON.stringify(await ben.ask(ev)).includes('hush'), false, ev.t);
+  }
+});
+
+test('forwarding a forward keeps the original and the note written with it', async () => {
+  const src = await say(ann, 'random', 'numbers are in');
+  await ben.ask({ t: 'forward', id: src.id, channelId: 'design', note: 'see this' });
+  const first = lastMessage(ben);
+  await ben.ask({ t: 'forward', id: first.id, channelId: 'random', note: '' });
+  const second = lastMessage(ben);
+  assert.deepEqual([second.forwarded.userId, second.forwarded.text, second.forwarded.note.userId, second.forwarded.note.text], ['ann', 'numbers are in', 'ben', 'see this']);
+  await ben.ask({ t: 'delete', id: first.id });
+  const left = ben.ev.findLast((e) => e.t === 'message' && e.message.id === second.id)!.message;
+  assert.deepEqual([left.forwarded.text, left.forwarded.note], ['numbers are in', undefined], 'only the deleted note goes');
+});
+
+test('a copy sent by someone on legal hold is preserved before it is emptied', async () => {
+  const src = await say(ann, 'random', 'the evidence');
+  await ben.ask({ t: 'forward', id: src.id, channelId: 'design', note: '' });
+  const copy = lastMessage(ben);
+  await ann.ask({ t: 'legalHold', userId: 'ben', on: true });
+  await ann.ask({ t: 'delete', id: src.id });
+  const kept = ((await ann.ask({ t: 'export' }, 250)).find((e) => e.t === 'export')!.data as { preserved: Ev[] }).preserved.find((m) => m.id === copy.id);
+  assert.equal(kept?.forwarded.text, 'the evidence');
+  await ann.ask({ t: 'legalHold', userId: 'ben', on: false });
+});
+
+test('a thread opens by itself, only for people who can see it', async () => {
+  const parent = await say(ann, room, 'quiet topic');
+  const reply = await say(ann, room, 'a reply', { threadId: parent.id });
+  const got = (await ann.ask({ t: 'openThread', id: parent.id })).find((e) => e.t === 'thread')!;
+  assert.deepEqual(got.messages.map((m: { id: string }) => m.id), [parent.id, reply.id]);
+  assert.match(err(await ben.ask({ t: 'openThread', id: parent.id }))!, /can’t open/);
+});
+
+test('a reported poll says what was reported', async () => {
+  await ben.ask({ t: 'pollCreate', channelId: 'random', question: 'Rude question?', options: ['a', 'b'], multi: false, anonymous: false });
+  await cy.ask({ t: 'flag', id: lastMessage(ben).id, reason: 'rude' });
+  await ann.ask({ t: 'refresh' }, 200);
+  assert.ok(ann.snap.admin!.flags.some((f: { excerpt: string }) => f.excerpt === 'Poll: Rude question?'));
 });
 
 test('votes, threads and emoji survive a restart', async () => {

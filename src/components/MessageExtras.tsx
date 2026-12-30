@@ -1,7 +1,8 @@
 // What a message can carry besides its text: a forwarded message, a poll, and a preview of a message it links to.
-import { useEffect, useState } from 'react';
+import { useEffect, useReducer } from 'react';
 import { useRelayCtx } from '../ctx.ts';
 import { channelLabel, fileSize, RichText, safeUrl, timeLabel } from '../format.tsx';
+import { peekedMessage } from '../peeked.ts';
 import type { Forwarded, Message, Snapshot } from '../types.ts';
 import { Avatar } from './Avatar.tsx';
 import { Icon } from './Icon.tsx';
@@ -32,27 +33,31 @@ function Quote({ m, label }: { m: Omit<Forwarded, 'gone'>; label: string }) {
 }
 
 export function ForwardedMessage({ f }: { f: Forwarded }) {
+  const { snap } = useRelayCtx();
   if (f.gone) return <div className="msg-quote gone">The forwarded message was deleted.</div>;
-  return <Quote m={f} label="wrote" />;
+  const by = f.note && snap.users[f.note.userId];
+  return (
+    <>
+      {f.note && <div className="msg-context"><Icon n="forward" size={11} /> <b>{by?.name ?? 'Someone'}:</b> <span className="msg-quote-text"><RichText text={f.note.text} users={snap.users} groups={snap.groups} /></span></div>}
+      <Quote m={f} label="wrote" />
+    </>
+  );
 }
 
-// Asked for once per message and kept, so scrolling past it doesn't ask again.
-const peeked = new Map<string, Message | null>();
 export function LinkedMessage({ id }: { id: string }) {
   const { snap, send, listen } = useRelayCtx();
   const here = snap.messages.find((m) => m.id === id);
-  const [found, setFound] = useState<Message | null | undefined>(peeked.get(id));
+  // Read afresh each time: an edit or a deletion draws this again and may have changed it.
+  const found = peekedMessage(id);
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     if (here || found !== undefined) return;
     const stop = listen((ev) => {
-      if (ev.t !== 'messagePeek' || ev.id !== id) return;
-      if (peeked.size > 300) peeked.clear();
-      peeked.set(id, ev.message);
-      setFound(ev.message);
+      if (ev.t === 'messagePeek' && ev.id === id) redraw();
     });
     send({ t: 'peekMessage', id });
     return stop;
-  }, [id, !!here, found, listen, send]);
+  }, [id, !!here, found === undefined, listen, send]);
   const m = here ?? found;
   // Nothing at all while it is on its way or can't be seen: the link itself is still there.
   if (!m || (!m.text && !m.poll && !m.files?.length)) return null;

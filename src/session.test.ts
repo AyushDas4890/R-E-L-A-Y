@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dropWorkspaceLink, endOf, keepWorkspaceLink, readWorkspaceLink, subjectOf } from './session.ts';
+import { dropWorkspaceLink, endOf, keepWorkspaceLink, readWorkspaceLink, subjectOf, takeMessageLink } from './session.ts';
 import { forgetUnsent, park, readDraft, rebase, reloadWithDrafts, saveDraft, sendParked, takeDrafts } from './unsent.ts';
 import type { PageBody } from '../server/pages.ts';
 import type { Block, BlockOp, ClientEvent } from './types.ts';
@@ -28,6 +28,10 @@ test('a workspace link is kept for the tab and leaves the address bar', () => {
   assert.equal(readWorkspaceLink(storage), 'abc');
   dropWorkspaceLink(storage);
   assert.equal(readWorkspaceLink(storage), undefined);
+  keepWorkspaceLink({ href: 'https://app.example/?ws=abc&m=msg1', storage, replace: (u) => { bar = u; } });
+  assert.equal(bar, '/');
+  assert.deepEqual([takeMessageLink(storage), takeMessageLink(storage)], ['msg1', null], 'a message link opens once');
+  dropWorkspaceLink(storage);
   bar = 'unchanged';
   keepWorkspaceLink({ href: 'https://app.example/?p=page1', storage, replace: (u) => { bar = u; } });
   assert.equal(bar, 'unchanged');

@@ -59,7 +59,7 @@ export function channelLabel(ch: Channel, users: Record<string, User>, me: strin
   return personLabel(users[other], users);
 }
 
-const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(_[^_\n]+_)|(~[^~\n]+~)|(<@[\w-]+>)|(<!g:[\w-]+>)|(<!(?:channel|here)>)|(:[a-z0-9_+]{2,32}:)|(https?:\/\/[^\s<]+)|(#[a-z0-9_-]+)/gi;
+const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(_[^_\n]+_)|(~[^~\n]+~)|(<@[\w-]+>)|(<!g:[\w-]+>)|(<!(?:channel|here)>)|(:[a-z0-9_+]{2,32}:(?!\/\/))|(https?:\/\/[^\s<]+)|(#[a-z0-9_-]+)/gi;
 
 function inline(text: string, users: Record<string, User>, keyBase: string, groups: UserGroup[] = []): ReactNode[] {
   const out: ReactNode[] = [];

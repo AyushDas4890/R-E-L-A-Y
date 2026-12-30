@@ -1,15 +1,15 @@
 // The emoji picker: search, the ones used lately, every group, and the workspace's own (which people add here).
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useRelayCtx } from '../ctx.ts';
-import { EMOJI_GROUPS, emojiByName, findEmoji } from '../emojiData.ts';
+import { EMOJI_GROUPS, emojiByName, fillEmoji, findEmoji } from '../emojiData.ts';
 import { EMOJI_TYPES, emojiName, MAX_EMOJI_BYTES } from '../customEmoji.ts';
 import { Emoji, EMOJI } from '../format.tsx';
 import { confirmDialog, toast } from '../dialogs.ts';
 import { recentEmoji, usedEmoji } from '../recentEmoji.ts';
 import { Icon } from './Icon.tsx';
 
-// For the composer's :name: menu, which has this part anyway.
-export { findEmoji };
+// For the composer's :name: menu and what it sends, which have this part anyway.
+export { fillEmoji, findEmoji };
 
 interface Choice { value: string; name: string }
 const COLUMNS = 8;

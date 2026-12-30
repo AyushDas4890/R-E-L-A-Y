@@ -3,13 +3,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isFor } from './callouts.ts';
 import { customName, emojiName } from './customEmoji.ts';
-import { emojiByName, EMOJI_GROUPS, findEmoji } from './emojiData.ts';
+import { emojiByName, EMOJI_GROUPS, fillEmoji, findEmoji } from './emojiData.ts';
 import { decodeMentions, encodeMentions } from './mentions.ts';
 import { linkedMessage, messageLink, messageLinkId } from './messageLink.ts';
 import { menuQuery } from './composerMenu.ts';
 import { cleanPoll, myVotes, tally, vote } from './polls.ts';
 import { cleanRoles, withNewPermission } from './roles.ts';
 import { threadsOf } from './threads.ts';
+import { notePeeked, peekedMessage } from './peeked.ts';
 import type { Channel, Message, Poll } from './types.ts';
 
 const msg = (id: string, userId: string, ts: number, more: Partial<Message> = {}): Message => ({ id, channelId: 'c', userId, text: id, ts, reactions: {}, ...more });
@@ -73,4 +74,21 @@ test('emoji: found by name or word, each name once, and typed after a colon', ()
 test('a new permission reaches the roles it fits, once', () => {
   const roles = withNewPermission(cleanRoles([{ id: 'member', name: 'Member', permissions: ['uploadFiles'] }, { id: 'viewer', name: 'Viewer', permissions: ['dmMembers'] }, { id: 'lead', name: 'Lead', permissions: ['manageChannels'] }]), 'mentionAll');
   assert.deepEqual(roles.filter((r) => r.permissions.includes('mentionAll')).map((r) => r.id), ['owner', 'admin', 'member', 'lead']);
+});
+
+test('a finished :name: becomes its emoji, but not in code, links or times', () => {
+  assert.equal(fillEmoji('Shipped :tada: :tada::fire:'), 'Shipped 🎉 🎉🔥');
+  for (const same of ['`:tada:`', '```\n:tada:\n```', 'https://x.example/:tada:', 'at 10:100:20', ':no_such_emoji_here:']) assert.equal(fillEmoji(same), same);
+  assert.equal(fillEmoji(':tada:', [{ name: 'tada' }]), ':tada:', 'the workspace’s own comes first');
+});
+
+test('a preview goes with its message, and with the session', () => {
+  notePeeked({ t: 'messagePeek', id: 'm1', message: msg('m1', 'ann', 1) });
+  notePeeked({ t: 'messagePeek', id: 'r1', message: msg('r1', 'ann', 2, { threadId: 'm1' }) });
+  notePeeked({ t: 'message', message: msg('m1', 'ann', 1, { text: 'edited' }) });
+  assert.equal(peekedMessage('m1')?.text, 'edited');
+  notePeeked({ t: 'messageDeleted', id: 'm1' });
+  assert.deepEqual([peekedMessage('m1'), peekedMessage('r1')], [null, null]);
+  notePeeked({ t: 'init' } as Parameters<typeof notePeeked>[0]);
+  assert.equal(peekedMessage('m1'), undefined);
 });

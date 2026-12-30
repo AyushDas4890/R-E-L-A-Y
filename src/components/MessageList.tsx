@@ -17,6 +17,7 @@ import { canStillEdit, editClosesAt, editedTitle } from '../editWindow.ts';
 import { actorFromSnapshot } from '../pipelineView.ts';
 import { AddToPipeline, EmojiPicker, ForwardDialog, RecordDecision } from '../views.tsx';
 import { ForwardedMessage, LinkedMessage, PollCard } from './MessageExtras.tsx';
+import { emoji as emojiPart } from '../loads.ts';
 import { linkedMessage, messageLink } from '../messageLink.ts';
 import '../chat.css';
 
@@ -117,7 +118,8 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
 
   const edit = () => { setDraft(decodeMentions(m.text, snap.users, snap.groups)); setEditing(true); };
   const save = () => {
-    const text = encodeMentions(draft.text, draft.mentions);
+    const typed = encodeMentions(draft.text, draft.mentions);
+    const text = emojiPart.get()?.fillEmoji(typed, snap.emoji) ?? typed;
     if (!editOpen || (!text.trim() && !m.files?.length)) return;
     if (text !== m.text) send({ t: 'edit', id: m.id, text });
     setEditing(false);

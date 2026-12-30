@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { endPushOnSignOut } from './pushClient.ts';
 import { isFor } from './callouts.ts';
+import { notePeeked } from './peeked.ts';
 import { usePrefs } from './notify.ts';
 import { currentSession, SESSION_EVENT, signOutHere } from './auth.ts';
 import { dropWorkspaceLink, readWorkspaceLink, subjectOf } from './session.ts';
@@ -129,6 +130,12 @@ function reduce(state: State, action: Action): State {
       else if (now && ev.cursor && ev.cursor.ts < now.ts) history[ev.channelId] = ev.cursor;
       return { ...state, snap: { ...snap, messages, history, votes: { ...snap.votes, ...ev.votes } } };
     }
+    case 'thread': {
+      // One thread, apart from what the channel has loaded, so where older messages continue doesn't change.
+      const have = new Set(snap.messages.map((m) => m.id));
+      const messages = [...ev.messages.filter((m) => !have.has(m.id)), ...snap.messages].sort((a, b) => a.ts - b.ts);
+      return { ...state, snap: { ...snap, messages, votes: { ...snap.votes, ...ev.votes } } };
+    }
     case 'voted':
       return { ...state, snap: { ...snap, votes: { ...snap.votes, [ev.id]: ev.options } } };
     case 'emoji':
@@ -174,7 +181,7 @@ const PAGE_DOC_EVENTS = new Set<string>(['messagePeek', 'threads', 'pageBody', '
 const FRESH_COPY_MS = 4 * 60 * 60_000;
 
 // Sent on their own by the page or repeated anyway, so losing one while offline needs no message.
-const QUIET = new Set<string>(['openMessage', 'peekMessage', 'threads', 'threadRead', 'typing', 'markRead', 'pagePresence', 'pageGet', 'pageClose', 'dbGet', 'dbClose', 'history', 'rtc', 'huddle', 'importPrefs', 'calendarFeed', 'myTasks', 'search', 'blockOps', 'boardGet', 'boardClose', 'boardCursor', 'messageSearch']);
+const QUIET = new Set<string>(['openMessage', 'openThread', 'peekMessage', 'threads', 'threadRead', 'typing', 'markRead', 'pagePresence', 'pageGet', 'pageClose', 'dbGet', 'dbClose', 'history', 'rtc', 'huddle', 'importPrefs', 'calendarFeed', 'myTasks', 'search', 'blockOps', 'boardGet', 'boardClose', 'boardCursor', 'messageSearch']);
 
 function downloadJson(data: unknown): void {
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
@@ -359,6 +366,7 @@ export function useRelay(session: Session | null, opts: { openPipelineItem?: (it
           return;
         }
         if (!ev || typeof ev !== 'object') return;
+        notePeeked(ev);
         // A plain refusal also goes to listeners, so a modal (the pipeline drawer) can show it inside itself.
         if (ev.t === 'error' && !ev.code) listeners.current.forEach((fn) => fn(ev));
         // Once its messages are in (the reducer's part, below), App goes there.

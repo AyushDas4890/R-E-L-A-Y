@@ -25,6 +25,7 @@ function claimsOf(token: string): { sub?: unknown; exp?: unknown } {
 }
 
 const LINK_KEY = 'relay.openWorkspace';
+const MESSAGE_KEY = 'relay.openMessage';
 
 interface Place { href: string; storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>; replace: (url: string) => void }
 
@@ -34,13 +35,29 @@ export function keepWorkspaceLink(at: Place): void {
   const url = new URL(at.href);
   const id = url.searchParams.get('ws');
   if (!id) return;
+  const message = url.searchParams.get('m');
   url.searchParams.delete('ws');
-  try { at.storage.setItem(LINK_KEY, id); } catch { return; }
+  url.searchParams.delete('m');
+  try {
+    at.storage.setItem(LINK_KEY, id);
+    // A link without a message must not open the one from an earlier link.
+    if (message) at.storage.setItem(MESSAGE_KEY, message);
+    else at.storage.removeItem(MESSAGE_KEY);
+  } catch { return; }
   at.replace(url.pathname + url.search + url.hash);
 }
 
 export function readWorkspaceLink(storage: Place['storage']): string | undefined {
   try { return storage.getItem(LINK_KEY) || undefined; } catch { return undefined; }
+}
+
+/** The message a link asked for, once: it is forgotten as soon as it is read. */
+export function takeMessageLink(storage: Place['storage']): string | null {
+  try {
+    const id = storage.getItem(MESSAGE_KEY);
+    storage.removeItem(MESSAGE_KEY);
+    return id;
+  } catch { return null; }
 }
 
 export function dropWorkspaceLink(storage: Place['storage']): void {

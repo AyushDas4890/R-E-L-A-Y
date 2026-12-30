@@ -20,6 +20,14 @@ const ALL = EMOJI_GROUPS.flatMap((g) => g.list);
 const BY_NAME = new Map(ALL.map((e) => [e.name, e.char]));
 export const emojiByName = (name: string): string | undefined => BY_NAME.get(name);
 
+/** Text with the finished :names: of standard emoji turned into them. Code, links and the workspace's own names stay. */
+export function fillEmoji(text: string, own: { name: string }[] = []): string {
+  return text.replace(/```[\s\S]*?```|`[^`\n]+`|https?:\/\/\S+|(?<!\w):([a-z0-9_+]{2,64}):(?!\w|\/\/)/gi, (all, name?: string) => {
+    const n = name?.toLowerCase();
+    return (n && !own.some((e) => e.name === n) && BY_NAME.get(n)) || all;
+  });
+}
+
 /** Emoji whose name starts with the query first, then any whose words do. */
 export function findEmoji(query: string, max = 60): EmojiEntry[] {
   const q = query.trim().toLowerCase().replace(/^:|:$/g, '').replace(/_/g, ' ');

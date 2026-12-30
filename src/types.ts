@@ -100,7 +100,9 @@ export interface Message {
 }
 
 // A copy of the message that was forwarded, so it reads the same later. Emptied when the original is deleted.
-export interface Forwarded { id: string; channelId: string; userId: string; ts: number; text: string; files?: FileAttachment[]; gone?: boolean }
+export interface Forwarded { id: string; channelId: string; userId: string; ts: number; text: string; files?: FileAttachment[]; gone?: boolean; note?: ForwardNote }
+// What the last person who forwarded it wrote with it, when a forward is forwarded again.
+export interface ForwardNote { id: string; channelId: string; userId: string; text: string }
 
 export interface Poll {
   question: string;
@@ -761,6 +763,8 @@ export type ClientEvent =
   | { t: 'forward'; id: string; channelId: string; note: string }
   // Where a message is, with everything from there on, so a link or an old thread can open.
   | { t: 'openMessage'; id: string }
+  // A thread by its first message: only that and its replies, however old it is.
+  | { t: 'openThread'; id: string }
   // The message behind a link, to show under it.
   | { t: 'peekMessage'; id: string }
   | { t: 'threads' }
@@ -908,6 +912,7 @@ export type ServerEvent =
   | { t: 'message'; message: Message }
   | { t: 'messageDeleted'; id: string }
   | { t: 'messageAt'; id: string; channelId: string; threadId?: string; messages: Message[]; cursor: HistoryCursor | null; votes: Record<string, string[]> }
+  | { t: 'thread'; messages: Message[]; votes: Record<string, string[]> }
   // null: it is gone, or this person may not see it (the two are not told apart).
   | { t: 'messagePeek'; id: string; message: Message | null }
   | { t: 'threads'; threads: { parent: Message; replies: Message[]; count: number; unread: number }[] }
