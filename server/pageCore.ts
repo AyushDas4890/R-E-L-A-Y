@@ -3,6 +3,7 @@
 import type { WebSocket } from 'ws';
 import type { BlockOp, ClientEvent, FileAttachment, InboxItem, LinkPreview, Page, PageLevel, PageMeta, ServerEvent } from '../src/types.ts';
 import type { PageBody, Spaces, Who } from './pages.ts';
+import type { BoardAi } from './boardAi.ts';
 import type { PageStore, PagesIndex } from './pageStore.ts';
 
 export interface PageDeps {
@@ -24,6 +25,8 @@ export interface PageDeps {
   audit: (actor: string, action: string, detail: string) => void;
   // Whether a company role with this id exists, for limiting a teamspace to some roles.
   roleExists?: (id: string) => boolean;
+  // Relay AI on whiteboards (absent without a key for it).
+  ai?: BoardAi;
   now?: () => number;
   newId?: () => string;
 }
@@ -66,6 +69,10 @@ export interface Core {
     beforeEdit: (page: Page, body: PageBody, userId: string) => void;
     // After ops took effect (`id` is the page or row id the body belongs to).
     afterEdit: (page: Page, id: string, body: PageBody, userId: string, ops: BlockOp[]) => void;
+    // A tab went away, with these pages open.
+    closed: (ws: WebSocket, ids: string[]) => void;
+    // Adds rows to a database in someone's name. The new rows' ids, or a sentence saying why not.
+    addRows: (userId: string, dbId: string, rows: { title: string; priority?: string }[]) => Promise<string[] | string>;
   };
 }
 

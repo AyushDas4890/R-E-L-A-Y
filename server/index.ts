@@ -65,6 +65,7 @@ import { messageMatches, SEARCH_LIMITS } from '../src/findWork.ts';
 import { createDecisions } from './decisionRuntime.ts';
 import { firstUrl, openOutside, unfurl } from './unfurl.ts';
 import { createLinks } from './links.ts';
+import { boardAiFromEnv } from './boardAi.ts';
 import { servePicture } from './pictures.ts';
 import { isCursor, olderMessages, recentMessages } from './history.ts';
 import { consoleProvider, createMailer, type EmailProvider } from './mailer.ts';
@@ -250,6 +251,8 @@ void files.exposed().then((yes) => {
 }, () => undefined);
 // What a page says about itself may not name a stored file.
 const preview = async (url: string) => links.foreign(await unfurl(url));
+// One for all workspaces: its daily limit is the whole server's.
+const boardAi = boardAiFromEnv();
 // Email is off unless RELAY_EMAIL_PROVIDER names a provider. RELAY_APP_URL is the UI's public address, for links.
 const mail = createMailer();
 const appUrl = process.env.RELAY_APP_URL?.trim().replace(/\/+$/, '') || undefined;
@@ -406,6 +409,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     workspaceId: id,
     offload: (f) => files.offload(f),
     unfurl: preview,
+    ai: boardAi,
     barred: (a, b) => barred(a, b, db.groups, db.settings.barriers),
     groupMembers: (gid) => db.groups.find((g) => g.id === gid)?.members ?? [],
     who: (userId) => {

@@ -15,6 +15,7 @@ import type { Core, Handler, PageDeps, Target } from './pageCore.ts';
 import { createDbRuntime, titleOfRow } from './dbRuntime.ts';
 import { createCollabRuntime, visibleSpaces } from './collabRuntime.ts';
 import { createBoardRuntime } from './boardRuntime.ts';
+import { forgetInSession } from '../src/boardSession.ts';
 import { templateFor } from '../src/templates.ts';
 import { rowById } from './databases.ts';
 
@@ -287,7 +288,7 @@ export function createPageRuntime(deps: PageDeps) {
   }
 
   // The collaboration module watches edits (for page history and mentions) through these.
-  const hooks: Core['hooks'] = { beforeEdit: () => undefined, afterEdit: () => undefined };
+  const hooks: Core['hooks'] = { beforeEdit: () => undefined, afterEdit: () => undefined, closed: () => undefined, addRows: async () => 'Databases aren’t available.' };
   const core: Core = {
     deps, index, now, newId, spaces, levelOf, need, target, bodyOf, touchBody, touchIndex, metaOf, sendUser, syncNodes,
     broadcastToOpen, openTabs, edited, notify, erase, denied, hooks,
@@ -449,7 +450,11 @@ export function createPageRuntime(deps: PageDeps) {
           index.pages[copy.id] = copy;
           const body = await bodyOf(id);
           const next: PageBody = { id: copy.id, version: 1, blocks: cloneBlocks(body.blocks, newId) };
-          if (body.board) next.board = structuredClone(body.board);
+          if (body.board) {
+            next.board = structuredClone(body.board);
+            // Databases under the board are copied with it: the copy shows its own.
+            for (const p of next.board.pages) for (const s of Object.values(p.shapes)) if (s.ref) s.ref = made.get(s.ref) ?? s.ref;
+          }
           if (body.db) {
             // Rows are copied with new ids; relations to other databases are kept as they were.
             next.db = structuredClone(body.db);
@@ -580,11 +585,19 @@ export function createPageRuntime(deps: PageDeps) {
 
   // A tab went away.
   function drop(ws: WebSocket): void {
-    for (const tabs of open.values()) tabs.delete(ws);
+    const had = [...open].filter(([, tabs]) => tabs.delete(ws)).map(([id]) => id);
+    if (had.length) hooks.closed(ws, had);
     const people = new Map(deps.clients());
     const userId = people.get(ws);
     people.delete(ws);
     if (userId !== undefined && ![...people.values()].includes(userId)) told.delete(userId);
+  }
+
+  async function forgetOnBoard(id: string, userId: string, ghost: string): Promise<void> {
+    const body = await bodyOf(id);
+    if (body.session) forgetInSession(body.session, userId, ghost);
+    for (const v of body.boards ?? []) if (v.by === userId) v.by = ghost;
+    if (body.session || body.boards) touchBody(id);
   }
 
   // Erases what a deleted account owned: its private pages go, its other pages stay credited to `ghost`.
@@ -596,6 +609,9 @@ export function createPageRuntime(deps: PageDeps) {
       if (page.createdBy === userId) page.createdBy = ghost;
       if (page.editedBy === userId) page.editedBy = ghost;
       page.access.entries = page.access.entries.filter((e) => !(e.who.kind === 'user' && e.who.id === userId));
+    }
+    for (const page of Object.values(index.pages)) {
+      if (page.kind === 'board') void forgetOnBoard(page.id, userId, ghost).catch((err: Error) => console.error('forgetting someone on a board failed:', err.message));
     }
     for (const space of Object.values(index.teamspaces)) delete space.members[userId];
     delete index.favorites[userId];

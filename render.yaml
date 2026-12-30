@@ -38,6 +38,9 @@ services:
         sync: false
       - key: RELAY_EMAIL_FROM
         sync: false
+      # Relay AI on whiteboards: off without a key; answers are billed to it (limits: RELAY_AI_PER_PERSON, RELAY_AI_PER_DAY).
+      - key: ANTHROPIC_API_KEY
+        sync: false
       # Relay for huddles between strict networks (see "Huddles" in README.md).
       - key: CLOUDFLARE_TURN_KEY_ID
         sync: false

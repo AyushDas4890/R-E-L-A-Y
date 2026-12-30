@@ -1,8 +1,11 @@
 // Whiteboards: a page kind whose body is a set of canvas pages, each holding shapes (boxes, ellipses, diamonds,
-// sticky notes, text, frames, freehand strokes and arrows). Every change is a small op; the server and the
+// triangles, sticky notes, text, frames, sections, freehand strokes, arrows, stamps, pictures, files, link cards, live
+// databases and mind map ideas). Every change is a small op; the server and the
 // client apply the same ops with the same checks, so what one person draws appears as is for everyone else.
 
-export type ShapeKind = 'rect' | 'ellipse' | 'diamond' | 'sticky' | 'text' | 'frame' | 'draw' | 'arrow';
+export type ShapeKind =
+  | 'rect' | 'ellipse' | 'diamond' | 'triangle' | 'sticky' | 'text' | 'frame' | 'section' | 'draw' | 'arrow'
+  | 'stamp' | 'image' | 'file' | 'embed' | 'data' | 'mind';
 export type Color = 'gray' | 'white' | 'black' | 'red' | 'orange' | 'yellow' | 'green' | 'teal' | 'blue' | 'violet' | 'pink' | 'none';
 export type Font = 'body' | 'heading' | 'mono' | 'hand';
 export type Size = 's' | 'm' | 'l' | 'xl';
@@ -37,6 +40,21 @@ export interface Shape {
   from?: End;
   to?: End;
   head?: boolean;
+  // Arrows: turns corners instead of going straight.
+  elbow?: boolean;
+  // Strokes: drawn with the highlighter.
+  marker?: boolean;
+  // Pictures, files and link cards: the address of the picture or file. Named `url` so that links to uploads are
+  // renewed on the way out (server/links.ts).
+  url?: string;
+  // Files and link cards: the small line under the name (a size, a site).
+  note?: string;
+  // A live database: its page id.
+  ref?: string;
+  // Mind map ideas: the idea this one hangs from.
+  parent?: string;
+  // The task this note became: a row of a database.
+  task?: { db: string; row: string };
 }
 
 export interface BoardPage { id: string; name: string; shapes: Record<string, Shape> }
@@ -50,10 +68,12 @@ export type BoardOp =
   | { op: 'renamePage'; page: string; name: string }
   | { op: 'removePage'; page: string };
 
-export const BOARD_LIMITS = { pages: 20, shapes: 3000, text: 5000, points: 4000, opsPerBatch: 500, coord: 1_000_000, size: 100_000, pageName: 60 } as const;
+export const BOARD_LIMITS = { pages: 20, shapes: 3000, text: 5000, points: 4000, opsPerBatch: 500, coord: 1_000_000, size: 100_000, pageName: 60, note: 200 } as const;
 
 export const COLORS: Color[] = ['gray', 'white', 'black', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'violet', 'pink', 'none'];
-const KINDS: ShapeKind[] = ['rect', 'ellipse', 'diamond', 'sticky', 'text', 'frame', 'draw', 'arrow'];
+const KINDS: ShapeKind[] = ['rect', 'ellipse', 'diamond', 'triangle', 'sticky', 'text', 'frame', 'section', 'draw', 'arrow', 'stamp', 'image', 'file', 'embed', 'data', 'mind'];
+// Kinds that carry what lies inside them.
+export const isContainer = (k: ShapeKind): boolean => k === 'frame' || k === 'section';
 const FONTS: Font[] = ['body', 'heading', 'mono', 'hand'];
 const SIZES: Size[] = ['s', 'm', 'l', 'xl'];
 const ALIGNS: Align[] = ['left', 'center', 'right'];
@@ -71,9 +91,17 @@ export function defaults(kind: ShapeKind): Omit<Shape, 'id' | 'x' | 'y' | 'z'> {
     case 'rect': return { ...base, kind, w: 180, h: 110, stroke: 'none' };
     case 'ellipse': return { ...base, kind, w: 180, h: 120, stroke: 'none' };
     case 'diamond': return { ...base, kind, w: 160, h: 140, stroke: 'none' };
+    case 'triangle': return { ...base, kind, w: 170, h: 150, stroke: 'none' };
     case 'sticky': return { ...base, kind, w: 200, h: 200, fill: 'yellow', stroke: 'none', align: 'left' };
     case 'text': return { ...base, kind, w: 220, h: 40, fill: 'none', stroke: 'none', align: 'left' };
     case 'frame': return { ...base, kind, w: 640, h: 420, fill: 'none', stroke: 'gray', text: 'Frame', align: 'left' };
+    case 'section': return { ...base, kind, w: 640, h: 480, fill: 'blue', stroke: 'none', text: 'Section', align: 'left' };
+    case 'stamp': return { ...base, kind, w: 56, h: 56, fill: 'none', stroke: 'none' };
+    case 'image': return { ...base, kind, w: 360, h: 240, fill: 'none', stroke: 'none' };
+    case 'file': return { ...base, kind, w: 280, h: 72, fill: 'white', stroke: 'none', align: 'left' };
+    case 'embed': return { ...base, kind, w: 320, h: 240, fill: 'white', stroke: 'none', align: 'left' };
+    case 'data': return { ...base, kind, w: 760, h: 440, fill: 'white', stroke: 'none', align: 'left' };
+    case 'mind': return { ...base, kind, w: 160, h: 48, fill: 'white', stroke: 'violet' };
     case 'draw': return { ...base, kind, w: 1, h: 1, fill: 'none', points: [] };
     case 'arrow': return { ...base, kind, w: 0, h: 0, fill: 'none', head: true };
   }
@@ -91,6 +119,10 @@ function cleanEnd(raw: unknown): End | undefined {
   return okId(e.shape) ? { shape: e.shape, x, y } : { x, y };
 }
 
+const cleanTask = (v: unknown): Shape['task'] => {
+  const t = v as Shape['task'] | null;
+  return t && typeof t === 'object' && okId(t.db) && okId(t.row) ? { db: t.db, row: t.row } : undefined;
+};
 const cleanLink = (v: unknown): string | undefined => (typeof v === 'string' && /^https?:\/\/\S+$/i.test(v) && v.length <= 2000 ? v : undefined);
 
 // A whole shape from a client or from storage, or null when it can't be one.
@@ -111,7 +143,19 @@ export function cleanShape(raw: unknown): Shape | null {
   };
   const link = cleanLink(s.link);
   if (link) shape.link = link;
+  const url = cleanLink(s.url);
+  if (url) shape.url = url;
+  if (typeof s.note === 'string' && s.note.trim()) shape.note = s.note.trim().slice(0, BOARD_LIMITS.note);
+  const task = cleanTask(s.task);
+  if (task) shape.task = task;
+  if (shape.kind === 'mind' && okId(s.parent) && s.parent !== s.id) shape.parent = s.parent;
+  if (shape.kind === 'data') {
+    // Without a database there is nothing to show.
+    if (!okId(s.ref)) return null;
+    shape.ref = s.ref;
+  }
   if (shape.kind === 'draw') {
+    if (s.marker === true) shape.marker = true;
     shape.points = (Array.isArray(s.points) ? s.points : [])
       .slice(0, BOARD_LIMITS.points)
       .filter((p): p is [number, number] => Array.isArray(p) && p.length === 2 && p.every((n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= BOARD_LIMITS.size))
@@ -121,12 +165,13 @@ export function cleanShape(raw: unknown): Shape | null {
     shape.from = cleanEnd(s.from) ?? { x, y };
     shape.to = cleanEnd(s.to) ?? { x: x + 100, y };
     shape.head = s.head !== false;
+    if (s.elbow === true) shape.elbow = true;
   }
   return shape;
 }
 
 // The fields a patch may change; anything else (id, kind) is ignored.
-const PATCHABLE: (keyof Shape)[] = ['x', 'y', 'w', 'h', 'text', 'fill', 'stroke', 'font', 'size', 'bold', 'italic', 'align', 'dashed', 'locked', 'z', 'link', 'points', 'from', 'to', 'head'];
+const PATCHABLE: (keyof Shape)[] = ['x', 'y', 'w', 'h', 'text', 'fill', 'stroke', 'font', 'size', 'bold', 'italic', 'align', 'dashed', 'locked', 'z', 'link', 'points', 'from', 'to', 'head', 'elbow', 'url', 'note', 'parent', 'task'];
 
 export function cleanPatch(raw: unknown): Partial<Shape> | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -182,8 +227,9 @@ export function applyOps(doc: BoardDoc, ops: unknown[]): BoardOp[] {
       const shape = cleanShape({ ...before, ...patch, id: before.id, kind: before.kind });
       if (!shape) continue;
       page.shapes[id] = shape;
+      // A field that was cleared goes out as null: undefined would be lost on the way.
       const applied: Partial<Shape> = {};
-      for (const k of Object.keys(patch) as (keyof Shape)[]) (applied as Record<string, unknown>)[k] = shape[k];
+      for (const k of Object.keys(patch) as (keyof Shape)[]) (applied as Record<string, unknown>)[k] = shape[k] ?? null;
       done.push({ op: 'patch', page: page.id, id, patch: applied });
     } else if (o.op === 'remove') {
       const ids = (Array.isArray(o.ids) ? o.ids : []).filter((id): id is string => typeof id === 'string' && Object.hasOwn(page.shapes, id) && !page.shapes[id].locked);
@@ -230,7 +276,7 @@ export function inverseOps(before: BoardDoc, ops: BoardOp[]): BoardOp[] {
       const prev = shapeBefore(o.page, o.id);
       if (!prev) continue;
       const back: Partial<Shape> = {};
-      for (const k of Object.keys(o.patch) as (keyof Shape)[]) (back as Record<string, unknown>)[k] = structuredClone(prev[k]);
+      for (const k of Object.keys(o.patch) as (keyof Shape)[]) (back as Record<string, unknown>)[k] = structuredClone(prev[k]) ?? null;
       out.unshift({ op: 'patch', page: o.page, id: o.id, patch: back });
     } else if (o.op === 'remove') {
       // Arrows let go of a removed shape, so they take hold again once it is back (this runs after the puts below).
@@ -267,7 +313,12 @@ export function edgePoint(s: Shape, tx: number, ty: number): { x: number; y: num
   const rx = Math.max(s.w / 2, 1);
   const ry = Math.max(s.h / 2, 1);
   let t: number;
-  if (s.kind === 'ellipse') t = 1 / Math.sqrt((dx * dx) / (rx * rx) + (dy * dy) / (ry * ry));
+  if (s.kind === 'triangle') {
+    // The top half's sides are slanted, the bottom is flat.
+    // Towards a slanted side from the middle, the outline is where |x| / rx = (y + ry) / (2 ry).
+    const slant = Math.abs(dx) / rx - dy / (2 * ry);
+    t = Math.min(dy > 0 ? ry / dy : Infinity, slant > 0 ? 0.5 / slant : Infinity);
+  } else if (s.kind === 'ellipse') t = 1 / Math.sqrt((dx * dx) / (rx * rx) + (dy * dy) / (ry * ry));
   else if (s.kind === 'diamond') t = 1 / (Math.abs(dx) / rx + Math.abs(dy) / ry);
   else t = Math.min(rx / Math.abs(dx || 1e-9), ry / Math.abs(dy || 1e-9));
   return { x: c.x + dx * t, y: c.y + dy * t };
@@ -286,11 +337,84 @@ export function arrowPoints(a: Shape, shapes: Record<string, Shape>): { x1: numb
   return { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y };
 }
 
+// The corners an arrow goes through as drawn. An elbow leaves and arrives square to the sides that face each other.
+export function arrowRoute(a: Shape, shapes: Record<string, Shape>): [number, number][] {
+  const p = arrowPoints(a, shapes);
+  if (!a.elbow) return [[p.x1, p.y1], [p.x2, p.y2]];
+  const at = (e: End | undefined, x: number, y: number): { s?: Shape; b: Box } => {
+    const s = e?.shape && Object.hasOwn(shapes, e.shape) ? shapes[e.shape] : undefined;
+    return { s, b: s ? { x: s.x, y: s.y, w: s.w, h: s.h } : { x, y, w: 0, h: 0 } };
+  };
+  const from = at(a.from, p.x1, p.y1);
+  const to = at(a.to, p.x2, p.y2);
+  const c1 = center(from.b);
+  const c2 = center(to.b);
+  const across = Math.abs(c2.x - c1.x) - (from.b.w + to.b.w) / 2 >= Math.abs(c2.y - c1.y) - (from.b.h + to.b.h) / 2;
+  const FAR = 1e6;
+  const leave = (e: { s?: Shape; b: Box }, c: { x: number; y: number }, dir: number) => (e.s ? edgePoint(e.s, across ? c.x + dir * FAR : c.x, across ? c.y : c.y + dir * FAR) : c);
+  const dir = (across ? c2.x - c1.x : c2.y - c1.y) < 0 ? -1 : 1;
+  const s = leave(from, c1, dir);
+  const e = leave(to, c2, -dir);
+  if (across) {
+    const mid = (s.x + e.x) / 2;
+    return Math.abs(s.y - e.y) < 1 ? [[s.x, s.y], [e.x, e.y]] : [[s.x, s.y], [mid, s.y], [mid, e.y], [e.x, e.y]];
+  }
+  const mid = (s.y + e.y) / 2;
+  return Math.abs(s.x - e.x) < 1 ? [[s.x, s.y], [e.x, e.y]] : [[s.x, s.y], [s.x, mid], [e.x, mid], [e.x, e.y]];
+}
+
+// Where an arrow's label sits: the middle of the line, or of an elbow's middle part.
+export function routeMiddle(route: [number, number][]): { x: number; y: number } {
+  const i = Math.floor((route.length - 1) / 2);
+  return { x: (route[i][0] + route[i + 1][0]) / 2, y: (route[i][1] + route[i + 1][1]) / 2 };
+}
+
+// Whether a freehand stroke passes within `r` of a point (the eraser).
+export function strokeNear(s: Shape, x: number, y: number, r: number): boolean {
+  const pts = s.points ?? [];
+  const reach = r + (s.marker ? 10 : 1.5);
+  for (let i = 0; i < pts.length; i += 1) {
+    const [ax, ay] = [pts[i][0] + s.x, pts[i][1] + s.y];
+    const [bx, by] = i + 1 < pts.length ? [pts[i + 1][0] + s.x, pts[i + 1][1] + s.y] : [ax, ay];
+    const len = (bx - ax) ** 2 + (by - ay) ** 2;
+    const t = len ? Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / len)) : 0;
+    if (Math.hypot(ax + t * (bx - ax) - x, ay + t * (by - ay) - y) <= reach) return true;
+  }
+  return false;
+}
+
+// Everything that moves with some shapes: they themselves, and what lies inside a frame or section among them.
+export function carried(ids: string[], shapes: Record<string, Shape>): string[] {
+  const out = new Set(ids.filter((id) => Object.hasOwn(shapes, id) && !shapes[id].locked));
+  for (const id of [...out]) {
+    if (!isContainer(shapes[id].kind)) continue;
+    const outer = bounds(shapes[id], shapes);
+    for (const s of Object.values(shapes)) if (s.id !== id && !s.locked && contains(outer, bounds(s, shapes))) out.add(s.id);
+  }
+  return [...out];
+}
+
+// The order frames are presented in: rows from top to bottom, each from left to right.
+export function slides(shapes: Record<string, Shape>): Shape[] {
+  const list = Object.values(shapes).filter((s) => isContainer(s.kind)).sort((a, b) => a.y - b.y || a.x - b.x);
+  // A section inside a frame is part of that slide, not one of its own.
+  const top = list.filter((s) => !list.some((o) => o.id !== s.id && contains(o, s) && !contains(s, o)));
+  const rows: Shape[][] = [];
+  for (const s of top) {
+    const row = rows.find((r) => s.y < r[0].y + r[0].h / 2);
+    if (row) row.push(s);
+    else rows.push([s]);
+  }
+  return rows.flatMap((r) => r.sort((a, b) => a.x - b.x));
+}
+
 // The box a shape covers on the canvas (arrows and strokes by their points).
 export function bounds(s: Shape, shapes: Record<string, Shape>): Box {
   if (s.kind === 'arrow') {
-    const p = arrowPoints(s, shapes);
-    return { x: Math.min(p.x1, p.x2), y: Math.min(p.y1, p.y2), w: Math.abs(p.x2 - p.x1), h: Math.abs(p.y2 - p.y1) };
+    const route = arrowRoute(s, shapes);
+    const xs = route.map((p) => p[0]);
+    const ys = route.map((p) => p[1]);
+    return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
   }
   if (s.kind === 'draw' && s.points?.length) {
     const xs = s.points.map((p) => p[0]);
@@ -304,4 +428,4 @@ export const intersects = (a: Box, b: Box): boolean => a.x <= b.x + b.w && b.x <
 export const contains = (outer: Box, inner: Box): boolean => inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.w <= outer.x + outer.w && inner.y + inner.h <= outer.y + outer.h;
 
 // The text of every shape on every page, for search.
-export const boardText = (doc: BoardDoc): string => doc.pages.flatMap((p) => [p.name, ...Object.values(p.shapes).map((s) => s.text)]).filter(Boolean).join('\n');
+export const boardText = (doc: BoardDoc): string => doc.pages.flatMap((p) => [p.name, ...Object.values(p.shapes).filter((s) => s.kind !== 'stamp').map((s) => s.text)]).filter(Boolean).join('\n');
