@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { EMBED_HOSTS } from '../src/boardEmbeds.ts';
 
 // The one inline script in index.html paints the stored theme before anything else loads.
 export function inlineScriptHashes(html: string): string[] {
@@ -22,6 +23,8 @@ export function appPolicy(html: string, connect: string[], media: string[]): str
     ["img-src 'self'", ...media, 'data: blob:'].join(' '),
     ["media-src 'self'", ...media, 'data: blob:'].join(' '),
     ["connect-src 'self'", ...connect].join(' '),
+    // Link cards on whiteboards, once someone presses play.
+    ['frame-src', ...EMBED_HOSTS].join(' '),
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",

@@ -255,6 +255,36 @@ export function createDbRuntime(core: Core): Handler & { runRepeats: () => Promi
     }
   }
 
+  // Notes on a whiteboard turned into tasks: a row each, to do, with a priority if the database has one like it.
+  core.hooks.addRows = async (userId, dbId, items) => {
+    const page = getPage(index.pages, dbId);
+    const who = core.deps.who(userId);
+    if (!who || !page || page.kind !== 'database' || page.trashedAt !== undefined) return 'That database isn’t there any more.';
+    const body = await core.bodyOf(page.id);
+    if (!body.db) body.db = emptyDb(core.newId);
+    // Access may have changed while the body loaded.
+    if (!atLeast(core.levelOf(page, userId), 'edit-content')) return 'You can’t add tasks to that database.';
+    const o: Open = { page, body, db: body.db };
+    const title = o.db.props.find((p) => p.type === 'title');
+    const status = o.db.props.find((p) => p.type === 'status');
+    const first = status?.options?.find((x) => x.group === 'todo') ?? status?.options?.[0];
+    const priority = o.db.props.find((p) => p.type === 'select' && p.name.toLowerCase() === 'priority');
+    const made: Row[] = [];
+    for (const it of items) {
+      const level = priority?.options?.find((x) => x.name.toLowerCase() === it.priority?.toLowerCase());
+      const row = newRow(o.db, { ...(title ? { [title.id]: it.title } : {}), ...(status && first ? { [status.id]: first.id } : {}), ...(priority && level ? { [priority.id]: level.id } : {}) }, who, core.newId(), core.now());
+      if (typeof row === 'string') {
+        if (!made.length) return row;
+        break;
+      }
+      o.db.rows.push(row);
+      made.push(row);
+      await runAutomations(o, row, { kind: 'rowAdded' }, userId);
+    }
+    changed(o, userId, { rows: made });
+    return made.map((r) => r.id);
+  };
+
   const handler: Handler = async (ws, userId, ev: ClientEvent) => {
     if (!DB_EVENTS.has(ev.t)) return false;
     const who = core.deps.who(userId);

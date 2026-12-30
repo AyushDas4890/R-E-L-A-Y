@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyOps, arrowPoints, BOARD_LIMITS, boardText, cleanBoard, cleanShape, defaults, edgePoint, emptyBoard, inverseOps, type BoardDoc, type Shape } from './whiteboard.ts';
+import { applyOps, arrowPoints, arrowRoute, BOARD_LIMITS, boardText, carried, cleanBoard, cleanShape, defaults, edgePoint, emptyBoard, inverseOps, routeMiddle, slides, strokeNear, type BoardDoc, type Shape } from './whiteboard.ts';
 
 const shape = (id: string, over: Partial<Shape> = {}): Shape => ({ id, x: 0, y: 0, z: 0, ...defaults('rect'), ...over }) as Shape;
 
@@ -97,4 +97,58 @@ test('undoing a delete joins the arrows back to the shape', () => {
   applyOps(doc, inverseOps(before, done));
   assert.deepEqual(doc.pages[0].shapes.r.to, { shape: 'b', x: 490, y: 55 });
   assert.equal(doc.pages[0].shapes.r.from?.shape, 'a');
+});
+
+test('new kinds keep what they need and drop what they must not hold', () => {
+  const get = (raw: object) => cleanShape({ id: 'a', x: 0, y: 0, ...raw });
+  assert.equal(get({ kind: 'data' }), null, 'a live database without a database');
+  assert.equal(get({ kind: 'data', ref: 'db-1' })!.ref, 'db-1');
+  assert.equal(get({ kind: 'image', url: 'javascript:alert(1)' })!.url, undefined);
+  assert.equal(get({ kind: 'image', url: 'https://x.test/a.png' })!.url, 'https://x.test/a.png');
+  assert.equal(get({ kind: 'draw', marker: true, points: [[0, 0]] })!.marker, true);
+  assert.equal(get({ kind: 'rect', marker: true })!.marker, undefined);
+  assert.equal(get({ kind: 'mind', parent: 'a' })!.parent, undefined, 'an idea can’t hang from itself');
+  assert.deepEqual(get({ kind: 'sticky', task: { db: 'd', row: 'r', extra: 1 } })!.task, { db: 'd', row: 'r' });
+  assert.equal(get({ kind: 'sticky', task: { db: '../x', row: 'r' } })!.task, undefined);
+});
+
+test('clearing a field reaches everyone, and undo clears it again', () => {
+  const mine = emptyBoard();
+  const theirs = emptyBoard();
+  const send = (ops: unknown[]) => applyOps(theirs, JSON.parse(JSON.stringify(applyOps(mine, ops))));
+  send([{ op: 'put', page: 'p1', shape: shape('a') }]);
+  const before = structuredClone(mine);
+  const add = applyOps(mine, [{ op: 'patch', page: 'p1', id: 'a', patch: { link: 'https://x.test/' } }]);
+  applyOps(theirs, JSON.parse(JSON.stringify(add)));
+  assert.equal(theirs.pages[0].shapes.a.link, 'https://x.test/');
+  send(inverseOps(before, add));
+  assert.equal(theirs.pages[0].shapes.a.link, undefined);
+  assert.deepEqual(theirs, mine);
+});
+
+test('elbows run square between the sides that face each other', () => {
+  const shapes = { a: shape('a', { x: 0, y: 0, w: 100, h: 100 }), b: shape('b', { x: 300, y: 200, w: 100, h: 100 }) };
+  const arrow = shape('l', { kind: 'arrow', elbow: true, from: { shape: 'a', x: 0, y: 0 }, to: { shape: 'b', x: 0, y: 0 } });
+  assert.deepEqual(arrowRoute(arrow, shapes), [[100, 50], [200, 50], [200, 250], [300, 250]]);
+  assert.deepEqual(routeMiddle(arrowRoute(arrow, shapes)), { x: 200, y: 150 });
+  shapes.b.x = 0;
+  assert.deepEqual(arrowRoute(arrow, shapes), [[50, 100], [50, 200]], 'in line, it is straight');
+  const t = shape('t', { kind: 'triangle', x: 0, y: 0, w: 100, h: 100 });
+  assert.deepEqual([edgePoint(t, 50, -500), edgePoint(t, 500, 50), edgePoint(t, 50, 500)], [{ x: 50, y: 0 }, { x: 75, y: 50 }, { x: 50, y: 100 }]);
+});
+
+test('the eraser hits a stroke, not the empty box around it', () => {
+  const s = shape('d', { kind: 'draw', x: 100, y: 100, points: [[0, 0], [100, 100]] });
+  assert.equal(strokeNear(s, 150, 152, 5), true);
+  assert.equal(strokeNear(s, 190, 110, 5), false);
+  assert.equal(strokeNear({ ...s, points: [[0, 0]] }, 102, 100, 5), true, 'a single dot');
+});
+
+test('frames and sections carry what is inside; slides go row by row', () => {
+  const shapes = Object.fromEntries([
+    shape('f1', { kind: 'frame', x: 0, y: 0, w: 400, h: 300 }), shape('f2', { kind: 'frame', x: 500, y: 20, w: 400, h: 300 }), shape('f3', { kind: 'section', x: 0, y: 500, w: 400, h: 300 }),
+    shape('in', { kind: 'section', x: 10, y: 10, w: 100, h: 100 }), shape('note', { x: 20, y: 20, w: 20, h: 20 }), shape('stuck', { x: 50, y: 50, w: 10, h: 10, locked: true }),
+  ].map((s) => [s.id, s]));
+  assert.deepEqual(slides(shapes).map((s) => s.id), ['f1', 'f2', 'f3']);
+  assert.deepEqual(carried(['f1'], shapes).sort(), ['f1', 'in', 'note']);
 });

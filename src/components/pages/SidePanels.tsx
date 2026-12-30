@@ -1,5 +1,5 @@
 // The panels beside a page: comments, history and the local assistant.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRelayCtx } from '../../ctx.ts';
 import { emptyBlock } from '../../editor.ts';
 import { actionItems, answer, keyPoints, lines, suggestTitle, summarize } from '../../localAi.ts';
@@ -37,9 +37,13 @@ interface CommentsProps {
   onClearBlock: () => void;
   onGoTo: (blockId: string) => void;
   onClose: () => void;
+  // On a whiteboard: what a comment is pinned to, in words. There are no lines there to suggest edits for.
+  describe?: (anchor: string) => string;
+  // A thread to show first, opened from its pin.
+  shown?: string | null;
 }
 
-export function CommentsPanel({ pageId, comments, suggestions, blocks, level, aboutBlock, onClearBlock, onGoTo, onClose }: CommentsProps) {
+export function CommentsPanel({ pageId, comments, suggestions, blocks, level, aboutBlock, onClearBlock, onGoTo, onClose, describe, shown }: CommentsProps) {
   const { snap, send } = useRelayCtx();
   const [text, setText] = useState('');
   const [reply, setReply] = useState<{ id: string; text: string } | null>(null);
@@ -49,6 +53,12 @@ export function CommentsPanel({ pageId, comments, suggestions, blocks, level, ab
   const open = roots.filter((c) => !c.resolved);
   const done = roots.filter((c) => c.resolved);
   const people = Object.values(snap.users).filter((u) => !u.bot && !u.inactive);
+  const about = (anchor: string) => (describe ? describe(anchor) : blockText(blocks, anchor));
+  const box = useRef<HTMLTextAreaElement | null>(null);
+  // A new comment about something in particular: ready to type.
+  useEffect(() => { if (aboutBlock) box.current?.focus({ preventScroll: true }); }, [aboutBlock]);
+  const list = useRef<HTMLUListElement | null>(null);
+  useEffect(() => { if (shown) list.current?.querySelector(`[data-thread="${CSS.escape(shown)}"]`)?.scrollIntoView({ block: 'nearest' }); }, [shown]);
 
   // `@[id]` in a comment shows as the person's name.
   const show = (t: string) => t.replace(/@\[([A-Za-z0-9_-]+)\]/g, (_m, id: string) => `@${snap.users[id]?.name ?? 'someone'}`);
@@ -65,8 +75,8 @@ export function CommentsPanel({ pageId, comments, suggestions, blocks, level, ab
   const thread = (c: PageComment) => {
     const replies = comments.filter((r) => r.parent === c.id);
     return (
-      <li key={c.id} className={`cm-thread ${c.resolved ? 'done' : ''}`}>
-        {c.blockId && <button className="cm-anchor" onClick={() => onGoTo(c.blockId!)}>“{blockText(blocks, c.blockId) || 'block'}”</button>}
+      <li key={c.id} data-thread={c.id} className={`cm-thread ${c.resolved ? 'done' : ''}${shown === c.id ? ' shown' : ''}`}>
+        {c.blockId && <button className="cm-anchor" onClick={() => onGoTo(c.blockId!)}>“{about(c.blockId) || 'block'}”</button>}
         {[c, ...replies].map((m) => (
           <div key={m.id} className="cm-msg">
             <header><b>{snap.users[m.by]?.name ?? 'Someone'}</b><time className="muted">{ago(m.at)}</time>
@@ -96,12 +106,12 @@ export function CommentsPanel({ pageId, comments, suggestions, blocks, level, ab
       <header><h2>Comments</h2><button className="icon-btn" aria-label="Close comments" title="Close" onClick={onClose}>✕</button></header>
       {can ? (
         <form className="cm-form" onSubmit={(e) => { e.preventDefault(); post(text, undefined, aboutBlock ?? undefined); setText(''); onClearBlock(); }}>
-          {aboutBlock && <p className="cm-about">About “{blockText(blocks, aboutBlock) || 'a block'}” <button type="button" className="icon-btn" aria-label="Comment on the whole page instead" onClick={onClearBlock}>✕</button></p>}
-          <textarea rows={3} aria-label="New comment" placeholder="Add a comment…" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { if (e.nativeEvent.isComposing || e.keyCode === 229) return; e.preventDefault(); post(text, undefined, aboutBlock ?? undefined); setText(''); onClearBlock(); } }} />
+          {aboutBlock && <p className="cm-about">About “{about(aboutBlock) || 'a block'}” <button type="button" className="icon-btn" aria-label={`Comment on the whole ${describe ? 'board' : 'page'} instead`} onClick={onClearBlock}>✕</button></p>}
+          <textarea ref={box} rows={3} aria-label="New comment" placeholder="Add a comment…" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { if (e.nativeEvent.isComposing || e.keyCode === 229) return; e.preventDefault(); post(text, undefined, aboutBlock ?? undefined); setText(''); onClearBlock(); } }} />
           <div className="cm-row">{mentionPicker((t) => setText(text + t))}<button className="primary" disabled={!text.trim()}>Comment</button></div>
         </form>
       ) : <p className="muted db-note">You can read comments but not add them.</p>}
-      {can && <SuggestForm pageId={pageId} blocks={blocks} />}
+      {can && !describe && <SuggestForm pageId={pageId} blocks={blocks} />}
       {suggestions.length > 0 && (
         <ul className="cm-list" aria-label="Suggested edits">
           {suggestions.map((s) => (
@@ -116,8 +126,8 @@ export function CommentsPanel({ pageId, comments, suggestions, blocks, level, ab
           ))}
         </ul>
       )}
-      {open.length === 0 && <div className="side-empty"><Icon n="message" size={20} /><b>No open comments</b><p className="muted">{can ? 'Ask a question or leave a note. To comment on one block, use its handle.' : 'Comments people leave on this page show up here.'}</p></div>}
-      <ul className="cm-list">{open.map(thread)}</ul>
+      {open.length === 0 && <div className="side-empty"><Icon n="message" size={20} /><b>No open comments</b><p className="muted">{can ? (describe ? 'Ask a question or leave a note. To pin one to a spot, use the comment tool.' : 'Ask a question or leave a note. To comment on one block, use its handle.') : 'Comments people leave on this page show up here.'}</p></div>}
+      <ul className="cm-list" ref={list}>{open.map(thread)}</ul>
       {done.length > 0 && (
         <>
           <button className="ghost-btn" aria-expanded={showResolved} onClick={() => setShowResolved((s) => !s)}>{showResolved ? 'Hide' : 'Show'} {done.length} resolved</button>

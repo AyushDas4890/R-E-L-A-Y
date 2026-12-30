@@ -1,5 +1,6 @@
 // Pure logic for pages: who may see what, the page tree, and block edits. No I/O, so it can be
 // unit-tested in isolation (see docs/notion/plan.md for the model and the merge rule).
+import type { SessionDoc } from '../src/boardSession.ts';
 import type { BoardDoc } from '../src/whiteboard.ts';
 import type { Block, BlockOp, BlockPatch, BlockType, DbData, Page, PageComment, Suggestion, PageLevel, PageNode, Rich, Teamspace, User } from '../src/types.ts';
 
@@ -27,6 +28,8 @@ export const whoMay = (who: Who, perm: string, otherwise: boolean): boolean => (
 
 // A teamspace limited to some roles is closed to everyone else, its own members included; the owner always passes.
 export const spaceRoleOk = (space: Teamspace, who: Who): boolean => !space.roles?.length || who.role === 'owner' || (!!who.roleId && space.roles.includes(who.roleId));
+// `size` is the length of the board as JSON, so the limit on all of them together needs no counting again.
+export interface StoredBoard { id: string; at: number; by: string; name?: string; size: number; board: BoardDoc }
 export interface StoredVersion { id: string; at: number; by: string; title: string; blocks: Block[] }
 export interface PageBody {
   id: string;
@@ -36,6 +39,12 @@ export interface PageBody {
   db?: DbData;
   // Present when the page is a whiteboard: its canvas pages and shapes (src/whiteboard.ts).
   board?: BoardDoc;
+  // A whiteboard's reactions, vote and timer (src/boardSession.ts), and when a version of it was last kept.
+  session?: SessionDoc;
+  keptAt?: number;
+  // A whiteboard's earlier states. These are in a body of their own (`<board>.versions`): up to 2 MB that would
+  // otherwise be written again with every stroke.
+  boards?: StoredBoard[];
   comments?: PageComment[];
   suggestions?: Suggestion[];
   // The last few snapshots of the blocks, for page history.

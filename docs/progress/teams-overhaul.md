@@ -634,3 +634,23 @@ the next decision change.
   private and locked boards, search, duplicate, restart). Browser run in both themes and on a phone: two boxes
   joined by an arrow that follows a moved box, undo, fill and bold, a second person's cursor and sticky note
   live, frames, pen strokes, pages, zoom to fit, and the board as it was after a reload.
+
+## Whiteboard suite (owner's list, December 30; design in `docs/specs/2026-12-whiteboard-suite.md`)
+
+- [x] **Two bars** (owner: "one in the left side (main) and 2nd in the bottom (secondary)"). Main: select, hand, sticky
+      note, text, shapes, connector, frame/section, pen/highlighter, eraser, stamps, mind map, tables/kanban/timelines,
+      pictures/files/links, comment. Second: undo, redo, templates, Relay AI, comments, timer, vote, bring everyone,
+      present, history. On a phone both are docked at the bottom, one above the other. (`BoardBars.tsx`)
+- [x] **On the board:** triangles, sections, highlighter, an eraser for strokes, stamps, uploads, link cards (YouTube,
+      Vimeo, Loom and Figma play after a press), labels and elbows on connectors, a press on a shape's dot for the next
+      step, mind maps that lay themselves out, templates, live databases, notes into tasks.
+- [x] **Together:** pinned comment threads, reactions, comment-only access, version history, who is here, following,
+      a shared timer, votes that stay hidden until they end, presenting frame by frame.
+- [x] **Relay AI:** ideas, a summary of the whole board, groups, a plan. Off without `ANTHROPIC_API_KEY`.
+- [x] Fixed on the way: removing a shape's link (or undoing that it was added) never reached anyone else.
+- One new package, `@anthropic-ai/sdk`, on the server only.
+- Known limits: a published link shows no board; there is no picture export; the AI was tried with a stand-in for the
+  model, not with a real key.
+- Tests: `src/whiteboard.test.ts`, `src/boardPlan.test.ts`, `src/boardSession.test.ts`, `server/board.test.ts`,
+  `server/boardSuite.test.ts`, `server/boardAi.test.ts`. Browser run with two and three people at once, on a phone, in
+  a short window and in the dark theme.

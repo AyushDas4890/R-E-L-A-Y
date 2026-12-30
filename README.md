@@ -163,6 +163,8 @@ Mapped from the public plan-comparison page (`docs/slack/pricing.md`). Everythin
 | Area | What Relay has |
 | --- | --- |
 | 🚀 Productivity | Lists (board by status, assignee, due date), custom sidebar sections, user groups with `@handle` mentions, audio and screen clips, huddle notes posted when a huddle ends |
+| 🎨 Whiteboards | Sticky notes, shapes, connectors, frames and sections, pen, highlighter, stamps, files and embeds; mind maps, flowcharts, templates, live tables, kanban boards and timelines; comments, reactions, voting, a shared timer, following, presenting and version history; notes into tasks |
+| ✨ Relay AI (whiteboards) | Ideas as sticky notes, a summary, grouping by topic and a plan, written by Claude. Off until the server has an `ANTHROPIC_API_KEY`; nothing is added until someone accepts it |
 | 🤖 AI-style | `/recap` daily recap, `/explain <term>`, thread and channel summaries, file summaries for text files, "best answer" when a search ends in `?`. All are local heuristics, not an LLM |
 | ⚡ Automation | Workflow Builder with keyword, join and scheduled triggers, conditional branching and starter templates |
 | 🛡️ Security and admin | Roles (owner, admin, member, guest), guests see only channels they were added to, admins-only posting, admin console with analytics, audit log, flagged content review |
@@ -275,6 +277,8 @@ Server environment variables:
 | `RELAY_EMAIL_SIGN_IN` | `1` allows signing up and in with an email and password in production, where it is off by default. Also set `EMAIL_SIGN_IN` in `src/auth.ts` so the page shows the forms. |
 | `RELAY_EMAIL_PROVIDER`, `RESEND_API_KEY`, `RELAY_EMAIL_FROM` | Email for sign-in links and notifications, see [docs/email-notifications.md](docs/email-notifications.md). |
 | `RELAY_PUBLIC_URL` | The server's own public address, such as `https://relay.example.com`, for links to uploads and pictures. Render sets its own (`RENDER_EXTERNAL_URL`), so there you only need this with a custom domain. Without either, uploads stay under their storage address and the bucket has to stay public. |
+| `ANTHROPIC_API_KEY` | Turns on Relay AI on whiteboards. Answers are billed to this key. |
+| `RELAY_AI_PER_PERSON`, `RELAY_AI_PER_DAY`, `RELAY_AI_MODEL` | Requests a day for each person (20) and for the whole server (200), and the Claude model (`claude-opus-5-6`). |
 | `PORT`, `DATA_DIR` | Listen port (default 8787) and where file state is stored. |
 
 UI variables: `VITE_SUPABASE_URL` (for pictures from storage), `VITE_WS_URL`. Who may join (allowed email domains, default role and channels, invite-only) is set in the Admin console under Invites → Sign-up policy.
