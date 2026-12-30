@@ -237,6 +237,12 @@ export function createPageRuntime(deps: PageDeps) {
         dirty.delete(`${id}.${r.id}`);
         void store.removeBody(`${id}.${r.id}`).catch(() => undefined);
       }
+      // So do a whiteboard's versions.
+      if (index.pages[id]?.kind === 'board') {
+        bodies.delete(`${id}.versions`);
+        dirty.delete(`${id}.versions`);
+        void store.removeBody(`${id}.versions`).catch(() => undefined);
+      }
       delete index.pages[id];
       bodies.delete(id);
       dirty.delete(id);
@@ -595,9 +601,14 @@ export function createPageRuntime(deps: PageDeps) {
 
   async function forgetOnBoard(id: string, userId: string, ghost: string): Promise<void> {
     const body = await bodyOf(id);
-    if (body.session) forgetInSession(body.session, userId, ghost);
-    for (const v of body.boards ?? []) if (v.by === userId) v.by = ghost;
-    if (body.session || body.boards) touchBody(id);
+    if (body.session) {
+      forgetInSession(body.session, userId, ghost);
+      touchBody(id);
+    }
+    if (body.keptAt === undefined) return;
+    const old = await bodyOf(`${id}.versions`);
+    for (const v of old.boards ?? []) if (v.by === userId) v.by = ghost;
+    touchBody(old.id);
   }
 
   // Erases what a deleted account owned: its private pages go, its other pages stay credited to `ghost`.

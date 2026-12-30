@@ -6,6 +6,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { serve, tabsOf, type Ev, type Served } from './testKit.ts';
 import { defaults } from '../src/whiteboard.ts';
+import type { DbData } from '../src/types.ts';
 
 let srv: Served;
 let model: http.Server;
@@ -106,12 +107,12 @@ test('notes become tasks once, in a database under the board, and carry their ma
   assert.equal(made.count, 2);
   const mark = last(vic, 'boardDelta').ops;
   assert.deepEqual(mark.map((o: { id: string }) => o.id), ['a', 'b']);
-  const db = (await dan.ask({ t: 'dbGet', id: made.dbId }, 250)).find((e) => e.t === 'dbData')!;
-  const prop = (name: string) => db.db.props.find((p: { name: string }) => p.name === name);
-  assert.deepEqual(db.db.rows.map((r: { props: Record<string, unknown> }) => r.props[prop('Name').id]), ['Fix the emails', 'Write the post']);
-  assert.equal(db.db.rows[0].props[prop('Priority').id], prop('Priority').options.find((o: { name: string }) => o.name === 'High').id);
-  assert.equal(db.db.rows[0].props[prop('Status').id], prop('Status').options[0].id);
-  assert.equal(mark[0].patch.task.row, db.db.rows[0].id);
+  const { db } = (await dan.ask({ t: 'dbGet', id: made.dbId }, 250)).find((e) => e.t === 'dbData') as Ev & { db: DbData };
+  const prop = (name: string) => db.props.find((p) => p.name === name)!;
+  assert.deepEqual(db.rows.map((r) => r.props[prop('Name').id]), ['Fix the emails', 'Write the post']);
+  assert.equal(db.rows[0].props[prop('Priority').id], prop('Priority').options!.find((o) => o.name === 'High')!.id);
+  assert.equal(db.rows[0].props[prop('Status').id], prop('Status').options![0].id);
+  assert.equal(mark[0].patch.task.row, db.rows[0].id);
   assert.match(errorIn(await ann.ask({ t: 'boardTasks', id, page: p1, dbId: made.dbId, items: [{ title: 'Fix the emails', shape: 'a' }] }, 250))!, /nothing here/, 'it is a task already');
   // Nobody puts tasks where they may not write.
   const secret = (await ann.ask({ t: 'dbCreate', parentId: null, title: 'Mine', preset: 'tasks' }, 250)).find((e) => e.t === 'pageCreated')!.id;
@@ -175,4 +176,25 @@ test('a locked board keeps its drawing; talking goes on; and it all survives a r
   assert.equal(data.comments.length, 1);
   assert.ok((await back.ask({ t: 'boardHistory', id }, 200)).find((e) => e.t === 'boardHistory')!.versions.length > 1);
   back.ws.close();
+});
+
+test('versions are stored apart from the board, and go with it', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const t = await Tab.join('ann');
+  const mine = (await t.ask({ t: 'boardCreate', parentId: null, title: 'Short-lived' }, 250)).find((e) => e.t === 'pageCreated')!.id;
+  const page = (await t.ask({ t: 'boardGet', id: mine }, 200)).find((e) => e.t === 'boardData')!.board.pages[0].id;
+  await t.ask({ t: 'boardOps', id: mine, ops: [{ op: 'put', page, shape: note('a', 'one') }] }, 150);
+  // The first change to a board with something on it keeps what was there; the next ones, soon after, don't.
+  await t.ask({ t: 'boardOps', id: mine, ops: [{ op: 'patch', page, id: 'a', patch: { text: 'two' } }] }, 150);
+  await t.ask({ t: 'boardOps', id: mine, ops: [{ op: 'patch', page, id: 'a', patch: { text: 'three' } }] }, 1500);
+  const files = () => fs.readdirSync(path.join(srv.data, 'pages', 'hq')).filter((f) => f.startsWith(mine));
+  assert.deepEqual(files().sort(), [`${mine}.json`, `${mine}.versions.json`].sort());
+  const kept = JSON.parse(fs.readFileSync(path.join(srv.data, 'pages', 'hq', `${mine}.versions.json`), 'utf8'));
+  assert.deepEqual((kept.boards ?? kept.data?.boards).map((v: { board: { pages: { shapes: Record<string, { text: string }> }[] } }) => v.board.pages[0].shapes.a.text), ['one']);
+  assert.ok(errorIn(await t.ask({ t: 'pageGet', id: `${mine}.versions` }, 200)), 'not a page anyone can open');
+  await t.ask({ t: 'pageTrash', id: mine }, 200);
+  await t.ask({ t: 'pageDelete', id: mine }, 400);
+  assert.deepEqual(files(), []);
+  t.ws.close();
 });

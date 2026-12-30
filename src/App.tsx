@@ -814,7 +814,7 @@ export default function App() {
           {!connected && <div className="banner" role="status">Reconnecting…</div>}
           {error && <div className="banner error" role="alert"><span>{error}</span><button className="icon-btn" aria-label="Dismiss" onClick={clearError}><Icon n="close" size={14} /></button></div>}
           {view === 'page' && place.page ? (snap.pages.find((n) => n.id === place.page)?.kind === 'board'
-            ? <WhiteboardView key={place.page} pageId={place.page} />
+            ? <WhiteboardView key={place.page} pageId={place.page} onOpen={openPage} />
             : <PageView key={place.page} pageId={place.page} onOpen={openPage} onGone={() => go({ view: 'channel' })} />)
             : view === 'home' ? <HomeView onOpen={openPage} onNew={(db) => createPage(null, null, db ? { db: true } : {})} onLibrary={() => showView('library')} onCalendar={() => showView('calendar')} onInbox={() => showView('activity')} onTasks={() => showView('tasks')} />
             : view === 'calendar' ? <CalendarApp onOpen={openPage} onPipelineItem={openPipelineItem} />

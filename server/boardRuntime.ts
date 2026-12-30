@@ -48,18 +48,21 @@ export function createBoardRuntime(core: Core): Handler {
   };
 
   // Keeps a board as it was. Over the limits, the oldest go first, those kept by name last.
-  function keep(body: PageBody, board: BoardDoc, by: string, name?: string): boolean {
+  const versionsOf = (id: string): Promise<PageBody> => core.bodyOf(`${id}.versions`);
+  function keep(old: PageBody, o: Open, board: BoardDoc, by: string, name?: string): boolean {
+    o.body.keptAt = core.now();
     const size = JSON.stringify(board).length;
     if (size > VERSIONS.bytes) return false;
-    const list = body.boards ?? (body.boards = []);
+    const list = old.boards ?? (old.boards = []);
     list.push({ id: core.newId(), at: core.now(), by, size, board, ...(name ? { name } : {}) });
     while (list.length > VERSIONS.count || list.reduce((n, v) => n + v.size, 0) > VERSIONS.bytes) {
       const unnamed = list.findIndex((v) => !v.name);
       list.splice(unnamed >= 0 && unnamed < list.length - 1 ? unnamed : 0, 1);
     }
+    core.touchBody(old.id);
     return true;
   }
-  const versionDue = (body: PageBody, board: BoardDoc): boolean => core.now() - (body.boards?.at(-1)?.at ?? 0) >= VERSIONS.everyMs && board.pages.some((p) => Object.keys(p.shapes).length > 0);
+  const versionDue = (body: PageBody, board: BoardDoc): boolean => core.now() - (body.keptAt ?? 0) >= VERSIONS.everyMs && board.pages.some((p) => Object.keys(p.shapes).length > 0);
 
   const boardData = (o: Open, userId: string, restored = false) => ({
     t: 'boardData' as const, id: o.page.id, page: core.metaOf(o.page, userId), level: core.levelOf(o.page, userId), board: o.board, version: o.body.version,
@@ -131,6 +134,8 @@ export function createBoardRuntime(core: Core): Handler {
         core.openTabs(o.page.id).add(ws);
         core.deps.send(ws, boardData(o, userId));
         sayWhoIsHere(o.page.id);
+        // Back after a dropped connection, or in another tab: whoever follows them still does.
+        if ([...following.values()].some((f) => f.board === o.page.id && f.leader === userId)) tellLeader(o.page.id, userId);
         return true;
       }
       case 'boardClose': {
@@ -146,10 +151,12 @@ export function createBoardRuntime(core: Core): Handler {
         const was = versionDue(o.body, o.board) ? { board: structuredClone(o.board), by: o.page.editedBy } : null;
         const done = applyOps(o.board, ev.ops);
         if (!done.length) return true;
-        if (was) keep(o.body, was.board, was.by);
+        // Said before the versions are loaded, so that a second change in the meantime doesn't keep another.
+        if (was) o.body.keptAt = core.now();
         changed(o, userId);
         // The sender already shows its own change; sending it back could undo a newer one of theirs.
         core.broadcastToOpen(o.page.id, { t: 'boardDelta', id: o.page.id, ops: done, by: userId, version: o.body.version }, ws);
+        if (was) keep(await versionsOf(o.page.id), o, was.board, was.by);
         return true;
       }
       case 'boardCursor': {
@@ -209,7 +216,7 @@ export function createBoardRuntime(core: Core): Handler {
       case 'boardHistory': {
         const o = await openBoard(ws, userId, ev.id, 'edit');
         if (!o) return true;
-        const versions = [...(o.body.boards ?? [])].reverse();
+        const versions = [...((await versionsOf(o.page.id)).boards ?? [])].reverse();
         const v = typeof ev.versionId === 'string' ? versions.find((x) => x.id === ev.versionId) : undefined;
         core.deps.send(ws, { t: 'boardHistory', id: o.page.id, versions: versions.map(({ id, at, by, name }) => ({ id, at, by, ...(name ? { name } : {}) })), ...(v ? { preview: { id: v.id, board: v.board } } : {}) });
         return true;
@@ -218,22 +225,24 @@ export function createBoardRuntime(core: Core): Handler {
         const o = await openBoard(ws, userId, ev.id, 'edit');
         if (!o) return true;
         const name = typeof ev.name === 'string' ? ev.name.trim().slice(0, 80) : '';
-        if (!keep(o.body, structuredClone(o.board), userId, name || 'Kept version')) {
+        const old = await versionsOf(o.page.id);
+        if (!keep(old, o, structuredClone(o.board), userId, name || 'Kept version')) {
           core.deps.send(ws, { t: 'error', message: 'This board is too large to keep a version of.' });
           return true;
         }
         core.touchBody(o.page.id);
-        core.deps.send(ws, { t: 'boardHistory', id: o.page.id, versions: [...o.body.boards!].reverse().map(({ id, at, by, name: n }) => ({ id, at, by, ...(n ? { name: n } : {}) })) });
+        core.deps.send(ws, { t: 'boardHistory', id: o.page.id, versions: [...old.boards!].reverse().map(({ id, at, by, name: n }) => ({ id, at, by, ...(n ? { name: n } : {}) })) });
         return true;
       }
       case 'boardRestore': {
         const o = await openBoard(ws, userId, ev.id, 'edit');
         if (!o || !unlocked(ws, o.page)) return true;
-        const v = o.body.boards?.find((x) => x.id === ev.versionId);
+        const old = await versionsOf(o.page.id);
+        const v = old.boards?.find((x) => x.id === ev.versionId);
         if (!v) return true;
         const back = cleanBoard(v.board);
         // What is there now is kept first, so a restore can be undone.
-        if (!keep(o.body, o.board, userId)) {
+        if (!keep(old, o, o.board, userId)) {
           core.deps.send(ws, { t: 'error', message: 'This board is too large to restore over: what is on it now could not be kept.' });
           return true;
         }
@@ -301,7 +310,7 @@ export function createBoardRuntime(core: Core): Handler {
           return true;
         }
         // The answer takes a while; the tab's other messages don't wait for it.
-        void core.deps.ai.ask(userId, { title: o.page.title, name: at.name, shapes: structuredClone(at.shapes) }, ev.ask).then(
+        void core.deps.ai.ask(userId, { title: o.page.title, name: at.name, shapes: structuredClone(at.shapes), pages: structuredClone(o.board.pages) }, ev.ask).then(
           (answer) => core.deps.send(ws, typeof answer === 'string' ? { t: 'boardAi', id, req, error: answer } : { t: 'boardAi', id, req, answer }),
         );
         return true;

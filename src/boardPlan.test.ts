@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { besideBox, clearSpot, sectionsFor, stickyGrid } from './boardLayout.ts';
 import { BOARD_TEMPLATES, fromTemplate, templatesFor, templateSize } from './boardTemplates.ts';
+import { embedFor, oneLink } from './boardEmbeds.ts';
 import { layoutMind, mindBranch, mindLines, mindRoot, mindSide, mindSpot } from './mindmap.ts';
 import { applyOps, BOARD_LIMITS, cleanShape, defaults, emptyBoard, intersects, type Shape } from './whiteboard.ts';
 
@@ -74,4 +75,15 @@ test('the next step of a flowchart lands beside the last, not on another shape',
   assert.deepEqual(besideBox(s, 'right', []), { x: 180, y: 0, w: 100, h: 60 });
   assert.deepEqual(besideBox(s, 'right', [{ x: 180, y: 0, w: 100, h: 60 }]), { x: 180, y: 84, w: 100, h: 60 });
   assert.deepEqual(besideBox(s, 'top', []), { x: 0, y: -140, w: 100, h: 60 });
+});
+
+test('links that play in a card, and those that stay a link', () => {
+  const src = (l: string) => embedFor(l)?.src;
+  assert.equal(src('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=3'), 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ');
+  assert.equal(src('https://youtu.be/dQw4w9WgXcQ'), 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ');
+  assert.equal(src('https://vimeo.com/123456789'), 'https://player.vimeo.com/video/123456789');
+  assert.equal(src('https://www.figma.com/file/AbCdEfGhIjKl/Name?node-id=1-2'), 'https://embed.figma.com/design/AbCdEfGhIjKl?embed-host=relay&node-id=1-2');
+  for (const l of ['https://youtube.com.evil.test/watch?v=dQw4w9WgXcQ', 'https://www.youtube.com/watch?v="><script>', 'https://example.com/', 'javascript:alert(1)', 'nope', '']) assert.equal(embedFor(l), null, l);
+  assert.equal(oneLink(' https://a.test/x '), 'https://a.test/x');
+  for (const l of ['see https://a.test', 'https://', 'ftp://a.test']) assert.equal(oneLink(l), null, l);
 });

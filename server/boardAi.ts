@@ -7,7 +7,8 @@ import { betaJSONSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/beta/json-
 import { AI_LIMITS, type AiAnswer, type AiAsk, type AiTask } from '../src/boardAi.ts';
 import type { Shape, ShapeKind } from '../src/whiteboard.ts';
 
-export interface BoardAiPage { title: string; name: string; shapes: Record<string, Shape> }
+// The canvas page someone asked from, and all of the board's pages for a summary of the whole of it.
+export interface BoardAiPage { title: string; name: string; shapes: Record<string, Shape>; pages?: { name: string; shapes: Record<string, Shape> }[] }
 export interface BoardAi { ask: (userId: string, page: BoardAiPage, ask: AiAsk) => Promise<AiAnswer | string> }
 
 const list = (items: object) => ({ type: 'array', items }) as const;
@@ -61,8 +62,11 @@ async function answer(page: BoardAiPage, ask: AiAsk, complete: Complete): Promis
     return { kind: 'ideas', notes };
   }
   if (ask.kind === 'summary') {
-    if (!worded.length) throw new Said('There is nothing written on this page yet.');
-    const raw = await complete(SYSTEM, `${describe(page, worded).board}\n\nSummarise this page for someone who wasn't there: two or three sentences on what it is about and where it stands, up to 6 main points, and up to 4 questions it leaves open (none if there are none).`, 'summary') as { summary?: unknown; points?: unknown; questions?: unknown };
+    const parts = (page.pages ?? [page]).map((p) => ({ name: p.name, list: Object.values(p.shapes).filter((s) => WORDED.includes(s.kind) && s.text.trim()) })).filter((p) => p.list.length);
+    if (!parts.length) throw new Said('There is nothing written on this board yet.');
+    const boards = parts.map((p) => describe({ ...page, name: p.name }, p.list).board).join('\n');
+    if (boards.length > MAX_CHARS) throw new Said('There is too much text on this board to summarise in one go.');
+    const raw = await complete(SYSTEM, `${boards}\n\nSummarise this board, all of its pages together, for someone who wasn't there: two or three sentences on what it is about and where it stands, up to 6 main points, and up to 4 questions it leaves open (none if there are none).`, 'summary') as { summary?: unknown; points?: unknown; questions?: unknown };
     const summary = clean(raw?.summary, 1200);
     if (!summary) throw new Said('No summary came back. Try again.');
     return { kind: 'summary', text: summary, points: cleanList(raw.points, 6, 300), questions: cleanList(raw.questions, 4, 300) };

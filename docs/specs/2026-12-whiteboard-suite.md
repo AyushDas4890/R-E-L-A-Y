@@ -33,7 +33,7 @@ have. Chose (b).
 - **Comments** are the page comments that exist. Their `blockId` holds the shape's id, or `@page:x:y` for a spot.
 - **History** keeps whole boards: one before an edit when the last is over ten minutes old, and one when someone
   asks. At most
-  25, and at most 2 MB together.
+  25, and at most 2 MB together, stored apart from the board so that a stroke doesn't rewrite them.
 - **Following** sends views only while someone follows: the server tells a leader that they have followers.
 - **Embeds** load nothing until pressed, since the other site then learns who is reading. Only YouTube, Vimeo, Loom and
   Figma may be framed (`frame-src`), each in a sandbox. Everything else is a link card.

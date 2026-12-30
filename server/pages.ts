@@ -39,8 +39,11 @@ export interface PageBody {
   db?: DbData;
   // Present when the page is a whiteboard: its canvas pages and shapes (src/whiteboard.ts).
   board?: BoardDoc;
-  // A whiteboard's reactions, vote and timer (src/boardSession.ts), and its earlier states.
+  // A whiteboard's reactions, vote and timer (src/boardSession.ts), and when a version of it was last kept.
   session?: SessionDoc;
+  keptAt?: number;
+  // A whiteboard's earlier states. These are in a body of their own (`<board>.versions`): up to 2 MB that would
+  // otherwise be written again with every stroke.
   boards?: StoredBoard[];
   comments?: PageComment[];
   suggestions?: Suggestion[];
