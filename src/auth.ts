@@ -6,9 +6,10 @@ import type { createAuthClient as CreateAuthClient } from 'better-auth/client';
 export type AuthResult = { ok: true; needsVerification?: boolean } | { ok: false; message: string };
 export type Provider = 'google' | 'github' | 'microsoft';
 
-// Off while Relay has no verified sending domain: confirmation emails don't arrive, so email accounts can't be
-// finished. Turning it back on takes RELAY_EMAIL_SIGN_IN=1 on the server too, which refuses these in production.
-export const EMAIL_SIGN_IN: boolean = false;
+// Only under `npm run dev`, where the confirmation link is printed in the terminal. Off in every build while Relay has
+// no verified sending domain: confirmation emails don't arrive, so email accounts can't be finished. Turning it back on
+// there takes RELAY_EMAIL_SIGN_IN=1 on the server too, which refuses these in production.
+export const EMAIL_SIGN_IN: boolean = import.meta.env?.DEV === true;
 
 // Window event that tells useAuthToken the session changed (signed in or out), so it looks again.
 export const SESSION_EVENT = 'relay:session';
