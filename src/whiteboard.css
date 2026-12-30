@@ -43,14 +43,14 @@
 .wb-top > * { pointer-events: auto; }
 .wb-top-left, .wb-top-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .wb-title {
-  font: inherit; font-size: 15px; font-weight: 650; color: var(--wb-bar-ink); background: transparent; border: 1px solid transparent;
+  font: inherit; font-size: 15px; font-weight: 650; color: var(--wb-bar-ink); background: color-mix(in srgb, var(--wb-bg) 82%, transparent); border: 1px solid transparent;
   border-radius: 8px; padding: 5px 8px; min-width: 60px; width: min(32ch, 40vw);
 }
 @supports (field-sizing: content) { .wb-title { field-sizing: content; width: auto; max-width: min(48ch, 40vw); } }
 .wb-title:hover:not(:disabled), .wb-title:focus { background: var(--wb-bar); border-color: var(--wb-bar-line); outline: none; }
 .wb-pages { position: relative; }
 .wb-page-btn, .wb-share {
-  display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 14px; color: var(--wb-bar-ink); background: transparent;
+  display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 14px; color: var(--wb-bar-ink); background: color-mix(in srgb, var(--wb-bg) 82%, transparent);
   border: 0; border-radius: 8px; padding: 6px 10px; cursor: pointer;
 }
 .wb-page-btn:hover, .wb-share:hover { background: var(--wb-hover); }
@@ -167,7 +167,8 @@
 .wb-btn.ending { background: color-mix(in srgb, #e5484d 18%, transparent); color: #e5484d; }
 @container stage (max-width: 860px) { .wb-zoom { bottom: 74px; } }
 .wb-zoom { right: 14px; bottom: 14px; }
-.wb-style { transform: translate(-50%, -100%); white-space: nowrap; }
+/* Over the main bar, whose place its menus may need. */
+.wb-style { z-index: 5; transform: translate(-50%, -100%); white-space: nowrap; }
 .wb-btn {
   display: inline-grid; place-items: center; min-width: 36px; height: 36px; padding: 0 8px; border: 0; border-radius: 10px; background: transparent;
   color: var(--wb-bar-ink); font: inherit; font-size: 13px; cursor: pointer;

@@ -63,7 +63,7 @@ export function BoardAiPanel({ boardId, page, canEdit, selected, textOf, onIdeas
   return (
     <aside className="side-panel" aria-label="Relay AI">
       <header><h2>Relay AI</h2><button type="button" className="icon-btn" aria-label="Close Relay AI" title="Close" onClick={onClose}>✕</button></header>
-      <p className="muted db-note">The words on this page are sent to Claude, by Anthropic, when you ask. Nothing is added until you say so.</p>
+      <p className="muted db-note">The words on this board are sent to Claude, by Anthropic, when you ask. Nothing is added until you say so.</p>
       {canEdit && (
         <form className="cm-form" onSubmit={(e) => { e.preventDefault(); if (prompt.trim()) ask({ kind: 'ideas', prompt, count: 8 }); }}>
           <textarea rows={2} aria-label="What should the ideas be about?" placeholder="Ideas for… a launch event, a shorter sign-up" maxLength={500} value={prompt} onChange={(e) => setPrompt(e.target.value)}
@@ -72,7 +72,7 @@ export function BoardAiPanel({ boardId, page, canEdit, selected, textOf, onIdeas
         </form>
       )}
       <div className="ai-actions">
-        <button type="button" className="ghost-btn" disabled={off1} onClick={() => ask({ kind: 'summary' })}>Summarise this page</button>
+        <button type="button" className="ghost-btn" disabled={off1} onClick={() => ask({ kind: 'summary' })}>Summarise the whole board</button>
         {canEdit && <button type="button" className="ghost-btn" disabled={off1} onClick={() => ask({ kind: 'group', ids: selected })}>Group {selected.length ? 'the selected notes' : 'all notes'}</button>}
         {canEdit && <button type="button" className="ghost-btn" disabled={off1} onClick={() => ask({ kind: 'plan', ids: selected })}>Turn {some} into a plan</button>}
       </div>

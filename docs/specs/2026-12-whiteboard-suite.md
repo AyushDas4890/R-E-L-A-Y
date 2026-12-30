@@ -57,9 +57,9 @@ A locked board takes no drawing, restoring or new tasks; comments, reactions, vo
 
 ## Order of work
 
-- [ ] 1. Shapes and ops (`src/whiteboard.ts`), mind map layout (`src/mindmap.ts`), templates (`src/boardTemplates.ts`)
-- [ ] 2. Session rules (`src/boardSession.ts`) and server events: session, presence, follow, history, tasks
-- [ ] 3. AI on the server (`server/boardAi.ts`)
-- [ ] 4. Canvas: new tools and kinds
-- [ ] 5. Panels: comments, history, AI, session bar, presenting
-- [ ] 6. Checked in a browser with two people; README, progress log and the public site's words
+- [x] 1. Shapes and ops (`src/whiteboard.ts`), mind map layout (`src/mindmap.ts`), templates (`src/boardTemplates.ts`)
+- [x] 2. Session rules (`src/boardSession.ts`) and server events: session, presence, follow, history, tasks
+- [x] 3. AI on the server (`server/boardAi.ts`)
+- [x] 4. Canvas: new tools and kinds
+- [x] 5. Panels: comments, history, AI, session bar, presenting
+- [x] 6. Checked in a browser with two people; README, progress log and the public site's words

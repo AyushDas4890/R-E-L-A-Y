@@ -37,6 +37,7 @@ type Drag =
   | { kind: 'move'; start: Pt; before: BoardDoc; orig: Record<string, Shape>; moved: boolean }
   | { kind: 'resize'; id: string; handle: Handle; before: BoardDoc; orig: Box }
   | { kind: 'marquee'; start: Pt; base: string[] }
+  | { kind: 'comment' }
   | { kind: 'create'; tool: Tool; start: Pt }
   // `side`: started on a shape's dot, where a press without a drag makes the next step.
   | { kind: 'arrow'; from: End; start: Pt; side?: Side }
@@ -588,8 +589,9 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
       return;
     }
     if (tool === 'comment' && canTalk) {
-      const s = shapeAt(p);
-      return commentOn(s && !isContainer(s.kind) ? s.id : spotAnchor(page.id, p.x, p.y));
+      // Placed on release: the press itself still moves the focus to the board, away from the comment box.
+      drag.current = { kind: 'comment' };
+      return;
     }
     if (!editable) {
       const id = target?.getAttribute('data-shape');
@@ -746,6 +748,11 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
     // The system took the pointer away (a notification, a gesture): nothing new is placed.
     if (e.type === 'pointercancel' && (d.kind === 'draw' || d.kind === 'create' || d.kind === 'arrow' || d.kind === 'erase')) return;
     const p = toWorld(e.clientX, e.clientY);
+    if (d.kind === 'comment') {
+      if (e.type === 'pointercancel') return;
+      const s = shapeAt(p);
+      return commentOn(s && !isContainer(s.kind) ? s.id : spotAnchor(page.id, p.x, p.y));
+    }
     if (d.kind === 'erase') return op(d.ids.size ? [{ op: 'remove', page: page.id, ids: [...d.ids] }] : []);
     if (d.kind === 'draw') {
       if (d.points.length < 2) return;
@@ -1213,7 +1220,9 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
                 onPointerDown={(e) => e.stopPropagation()}
                 onBlur={commitEdit}
                 onKeyDown={(e) => {
-                  // Ideas are one thought each: Enter is done with it, so Tab or Enter can make the next.
+                  // Ideas are one thought each: Enter is done with it (once more makes one beside it), Tab goes on to
+                  // one that hangs from it. An idea left empty goes away, so nothing can hang from that.
+                  if (e.key === 'Tab' && !e.shiftKey && editingShape.kind === 'mind' && draft.trim() && !e.nativeEvent.isComposing) { e.preventDefault(); commitEdit(); addIdea(editingShape); return; }
                   const idea = editingShape.kind === 'mind' && !e.shiftKey && !e.nativeEvent.isComposing && (e.key === 'Enter' || e.key === 'Tab');
                   if (e.key === 'Escape' || idea || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) { e.preventDefault(); commitEdit(); wrapRef.current?.focus(); }
                 }} /></div>}
