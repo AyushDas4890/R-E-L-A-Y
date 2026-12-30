@@ -446,7 +446,7 @@ export function Composer({
           )}
           <button className="icon-btn" title="Emoji" aria-label="Emoji" aria-expanded={picker} onClick={() => setPicker(!picker)}><Icon n="smile" /></button>
           {!threadId && <button className="icon-btn" title="Create a poll" aria-label="Create a poll" onClick={() => setPolling('')}><Icon n="poll" /></button>}
-          <button className="icon-btn" title="Mention someone" aria-label="Mention someone" onClick={() => insert(/(^|\s)$/.test(text.slice(0, ref.current?.selectionStart)) ? '@' : ' @')}>@</button>
+          <button className="icon-btn" title="Mention someone" aria-label="Mention someone" onClick={() => insert(/(^|\s)$/.test(text.slice(0, ref.current?.selectionStart)) ? '@' : ' @')}><Icon n="at" /></button>
           {recording ? (
             <span className="clip-live" role="status" aria-live="off">
               <span className="clip-dot" aria-hidden="true" />

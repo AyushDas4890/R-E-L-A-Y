@@ -74,6 +74,7 @@ const FA_CLASS_MAP = {
   gavel: 'fa-solid fa-gavel',
   reply: 'fa-solid fa-reply',
   forward: 'fa-solid fa-share',
+  at: 'fa-solid fa-at',
   link: 'fa-solid fa-link',
   archive: 'fa-solid fa-box-archive',
   unread: 'fa-solid fa-envelope',
@@ -155,6 +156,7 @@ const PATHS = {
   userPlus: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM19 8v6M22 11h-6',
   gavel: 'm14 13-7.5 7.5a2.12 2.12 0 0 1-3-3L11 10M16 16l6-6M8 8l6-6M9 7l8 8M21 11l-8-8',
   reply: 'M9 14 4 9l5-5M4 9h10a6 6 0 0 1 6 6v5',
+  at: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8',
   forward: 'm15 14 5-5-5-5M20 9H10a6 6 0 0 0-6 6v5',
   link: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7',
   archive: 'M3 4h18v4H3zM5 8v12h14V8M10 12h4',
@@ -164,6 +166,10 @@ const PATHS = {
 } as const;
 
 export type IconName = keyof typeof PATHS;
+
+// Next to text, an icon is centred on the capitals. `middle` would centre it on the small letters, 1.5 to 2px lower.
+// A browser without the cap unit falls back to .icon in styles.css.
+const beside = (size: number) => `calc((1cap - ${size}px) / 2)`;
 
 export function Icon({ n, size = 16, fill }: { n: IconName; size?: number; fill?: boolean }) {
   const d = PATHS[n];
@@ -182,7 +188,7 @@ export function Icon({ n, size = 16, fill }: { n: IconName; size?: number; fill?
         aria-hidden="true"
         style={{
           display: 'inline-block',
-          verticalAlign: 'middle',
+          verticalAlign: beside(size),
           flexShrink: 0,
         }}
       >
@@ -203,7 +209,7 @@ export function Icon({ n, size = 16, fill }: { n: IconName; size?: number; fill?
           alignItems: 'center',
           justifyContent: 'center',
           lineHeight: 1,
-          verticalAlign: 'middle',
+          verticalAlign: beside(size),
         }}
         aria-hidden="true"
       />

@@ -50,7 +50,7 @@
 .poll-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .poll-count { font-variant-numeric: tabular-nums; font-weight: 600; }
 .poll-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 10px 0 0; font-size: 13px; color: var(--muted); }
-.poll-form { display: grid; gap: 6px; margin: 0 0 12px; padding: 0; border: 0; }
+.poll-form { display: grid; gap: 6px; margin: 14px 0 12px; padding: 0; border: 0; }
 .poll-form ~ .ask-actions { margin-top: 14px; }
 .poll-form legend { margin-bottom: 6px; padding: 0; }
 .poll-form > div { display: flex; gap: 6px; align-items: center; }

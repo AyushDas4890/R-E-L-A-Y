@@ -81,6 +81,7 @@
 .cal-app .db-cal-day.sel { box-shadow: inset 0 0 0 2px var(--accent); }
 .cal-app .db-cal-num { background: none; }
 .cal-app .db-cal-day.today .db-cal-num { background: var(--accent); }
+.cal-day > .ghost-btn { margin-top: 10px; }
 .cal-day h2 { margin-top: 0; color: var(--text); }
 .cal-row { display: contents; } /* a week for screen readers; the cells sit in the grid */
 .cal-app .db-cal-num { border-radius: 50%; }
