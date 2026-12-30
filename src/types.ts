@@ -1,6 +1,8 @@
 import type { Permission, RoleDef } from './roles.ts';
 import type { PipelineEvent, PipelineNewsKind, PipelineState } from './pipelines.ts';
 import type { Decision, DecisionEvent } from './decisions.ts';
+import type { AiAnswer, AiAsk } from './boardAi.ts';
+import type { SessionOp, SessionView } from './boardSession.ts';
 import type { BoardDoc, BoardOp } from './whiteboard.ts';
 export interface UserStatus {
   emoji: string;
@@ -612,6 +614,8 @@ export interface Suggestion {
 }
 
 export interface PageVersion { id: string; at: number; by: string; title: string }
+// An earlier state of a whiteboard; `name` when someone kept it on purpose.
+export interface BoardVersion { id: string; at: number; by: string; name?: string }
 
 export interface Teamspace {
   id: string;
@@ -778,6 +782,18 @@ export type ClientEvent =
   | { t: 'boardClose'; id: string }
   | { t: 'boardOps'; id: string; ops: BoardOp[] }
   | { t: 'boardCursor'; id: string; page: string; x: number; y: number }
+  // Reactions, votes and the timer (src/boardSession.ts).
+  | { t: 'boardSession'; id: string; op: SessionOp }
+  // Follow someone who has the board open (null stops); what this tab is looking at, for its followers; bring everyone here.
+  | { t: 'boardFollow'; id: string; userId: string | null }
+  | { t: 'boardView'; id: string; page: string; x: number; y: number; w: number; h: number }
+  | { t: 'boardSummon'; id: string }
+  | { t: 'boardHistory'; id: string; versionId?: string }
+  | { t: 'boardKeep'; id: string; name: string }
+  | { t: 'boardRestore'; id: string; versionId: string }
+  // Rows in a database (null makes one under the board). An item made from a shape leaves its mark on it.
+  | { t: 'boardTasks'; id: string; page: string; dbId: string | null; items: { title: string; shape?: string; priority?: string }[] }
+  | { t: 'boardAi'; id: string; page: string; req: string; ask: AiAsk }
   | { t: 'dbClose'; id: string }
   | { t: 'dbSchema'; id: string; ops: SchemaOp[] }
   | { t: 'dbView'; id: string; op: ViewOp }
@@ -896,7 +912,17 @@ export type ServerEvent =
   | { t: 'pageRevoked'; id: string }
   | { t: 'pageFavorites'; list: string[] }
   | { t: 'dbData'; id: string; page: PageMeta; level: PageLevel; db: DbData; version: number }
-  | { t: 'boardData'; id: string; page: PageMeta; level: PageLevel; board: BoardDoc; version: number }
+  | { t: 'boardData'; id: string; page: PageMeta; level: PageLevel; board: BoardDoc; version: number; comments: PageComment[]; session: SessionView; now: number; ai: boolean; restored?: boolean }
+  | { t: 'boardSession'; id: string; session: SessionView; now: number }
+  // Who has the board open.
+  | { t: 'boardHere'; id: string; people: { id: string; name: string }[] }
+  // To someone who is followed: by whom. To followers: what they are looking at. To the others: come here.
+  | { t: 'boardFollowers'; id: string; people: string[] }
+  | { t: 'boardView'; id: string; userId: string; page: string; x: number; y: number; w: number; h: number }
+  | { t: 'boardSummon'; id: string; userId: string; name: string }
+  | { t: 'boardHistory'; id: string; versions: BoardVersion[]; preview?: { id: string; board: BoardDoc } }
+  | { t: 'boardTasks'; id: string; dbId: string; count: number }
+  | { t: 'boardAi'; id: string; req: string; answer?: AiAnswer; error?: string }
   | { t: 'boardDelta'; id: string; ops: BoardOp[]; by: string; version: number }
   | { t: 'boardCursor'; id: string; userId: string; name: string; page: string; x: number; y: number }
   | { t: 'dbDelta'; id: string; delta: DbDelta; by: string }
