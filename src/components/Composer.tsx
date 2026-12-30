@@ -13,7 +13,7 @@ import { useDismiss } from '../dismiss.ts';
 import { Avatar } from './Avatar.tsx';
 import { Icon } from './Icon.tsx';
 import { useFileDrop } from '../dnd.ts';
-import { readDraft, saveDraft } from '../unsent.ts';
+import { onDraftReplaced, readDraft, saveDraft } from '../unsent.ts';
 import { CLIP_AUDIO_BITS, SCREEN_VIDEO_BITS, baseType, clipClock, clipName, clipStopReason, pickClipType } from '../clip.ts';
 import { personLabel } from '../sidebar.ts';
 import '../dnd.css';
@@ -65,14 +65,25 @@ export function Composer({
 }) {
   const { snap, send, online } = useRelayCtx();
   // Each channel and thread has its own draft, so text meant for one is never sent to another.
-  const [text, setText] = useState(() => readDraft(channelId, threadId).text);
-  const [files, setFiles] = useState<FileAttachment[]>(() => readDraft(channelId, threadId).files);
-  const [mentions, setMentions] = useState<Mention[]>(() => readDraft(channelId, threadId).mentions ?? []);
-  useEffect(() => saveDraft(channelId, threadId, { text, files, mentions }), [channelId, threadId, text, files, mentions]);
+  const ws = snap.workspace.id;
+  const [text, setText] = useState(() => readDraft(ws, channelId, threadId).text);
+  const [files, setFiles] = useState<FileAttachment[]>(() => readDraft(ws, channelId, threadId).files);
+  const [mentions, setMentions] = useState<Mention[]>(() => readDraft(ws, channelId, threadId).mentions ?? []);
+  // Texts that came from the Drafts page or another tab. They are saved already, and saving one again could undo the
+  // next key pressed over there.
+  const echo = useRef(new Set<string>());
+  useEffect(() => {
+    if (echo.current.has(text) && (!files.length || files === readDraft(ws, channelId, threadId).files)) return;
+    saveDraft(ws, channelId, threadId, { text, files, mentions });
+  }, [ws, channelId, threadId, text, files, mentions]);
+  useEffect(() => onDraftReplaced(ws, channelId, threadId, (d) => { echo.current.add(d.text); setText(d.text); setFiles(d.files); setMentions(d.mentions ?? []); }), [ws, channelId, threadId]);
   const [picker, setPicker] = useState(false);
   const pickerRef = useRef<HTMLDivElement>(null);
   useDismiss(pickerRef, picker, () => setPicker(false));
-  const [fileError, setFileError] = useState('');
+  const [fileError, setFileError] = useState(() => {
+    const lost = readDraft(ws, channelId, threadId).lost;
+    return lost?.length ? `Attachments aren’t kept when Relay reloads. Attach again: ${lost.join(', ')}.` : '';
+  });
   // The question the poll form starts with; null while it is closed.
   const [polling, setPolling] = useState<string | null>(null);
   const [alsoChannel, setAlsoChannel] = useState(false);
@@ -300,6 +311,7 @@ export function Composer({
   };
 
   const onChange = (value: string) => {
+    echo.current.clear();
     setText(value);
     setAsking(false);
     const now = Date.now();

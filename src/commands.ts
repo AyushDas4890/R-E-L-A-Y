@@ -21,6 +21,7 @@ export const COMMANDS: Command[] = [
   { id: 'go-people', label: 'Go to People', keywords: ['directory', 'members', 'team'], group: 'Navigate' },
   { id: 'go-calendar', label: 'Go to Calendar', keywords: ['events', 'schedule', 'meetings'], group: 'Navigate' },
   { id: 'go-huddles', label: 'Go to Huddles', keywords: ['calls', 'audio', 'meetings'], group: 'Navigate' },
+  { id: 'go-drafts', label: 'Go to Drafts', keywords: ['unsent', 'scheduled', 'send later'], group: 'Navigate' },
   { id: 'go-saved', label: 'Go to Later', keywords: ['bookmarks', 'saved', 'reminders'], group: 'Navigate' },
   { id: 'go-workflows', label: 'Go to Workflows', keywords: ['automation', 'standup', 'templates'], group: 'Navigate' },
   { id: 'go-pipelines', label: 'Go to Pipelines', keywords: ['handoffs', 'stages', 'work items'], group: 'Navigate' },

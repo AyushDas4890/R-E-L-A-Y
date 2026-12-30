@@ -138,25 +138,6 @@ export function PlanModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-export function ScheduledModal({ onClose }: { onClose: () => void }) {
-  const { snap, send } = useRelayCtx();
-  return (
-    <Modal title="Scheduled messages" onClose={onClose}>
-      {snap.scheduled.length === 0 && <p className="muted">Nothing scheduled. Use Schedule in the composer.</p>}
-      {snap.scheduled.map((s) => (
-        <div key={s.id} className="sched-item">
-          <div>
-            <strong>{new Date(s.at).toLocaleString()}</strong>
-            <small>{channelLabel(snap.channels[s.channelId], snap.users, snap.me)}</small>
-            <p>{s.text}</p>
-          </div>
-          <button className="ghost-btn danger" onClick={() => send({ t: 'unschedule', id: s.id })}>Cancel</button>
-        </div>
-      ))}
-    </Modal>
-  );
-}
-
 export function SchedulePicker({ text, channelId, onScheduled, onClose }: { text: string; channelId: string; onScheduled: () => void; onClose: () => void }) {
   const { send, online } = useRelayCtx();
   const [minutes, setMinutes] = useState(30);

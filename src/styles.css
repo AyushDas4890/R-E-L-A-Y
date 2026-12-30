@@ -414,9 +414,6 @@ kbd { font: 11px var(--font); border: 1px solid var(--line); border-radius: 5px;
 .feature-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
 .feature-list li { padding: 8px 12px; background: var(--raised); border-radius: 9px; }
 .workflow { border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 8px; background: var(--raised); }
-.sched-item { display: flex; justify-content: space-between; gap: 12px; padding: 10px 12px; background: var(--raised); border-radius: 10px; }
-.sched-item small { display: block; color: var(--muted); }
-.sched-item p { margin: 4px 0 0; }
 .quote-box { margin: 0; padding: 10px 12px; border-left: 3px solid var(--accent); background: var(--raised); border-radius: 8px; }
 
 @media (max-width: 900px) {

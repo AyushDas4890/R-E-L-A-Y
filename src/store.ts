@@ -7,7 +7,7 @@ import { currentSession, SESSION_EVENT, signOutHere } from './auth.ts';
 import { dropWorkspaceLink, readWorkspaceLink, subjectOf } from './session.ts';
 import { TAB, outbox } from './outbox.ts';
 import { homeScreen, shell, useGate, warmViews } from './loads.ts';
-import { forgetUnsent, sendParked, takeDrafts } from './unsent.ts';
+import { eraseDrafts, forgetUnsent, sendParked, takeDrafts } from './unsent.ts';
 import { pictures } from './pictures.ts';
 import type { Analytics, ClientEvent, ConnectionsState, HomeItem, PersonHit, ServerEvent, Snapshot, WorkspaceSummary } from './types.ts';
 import { toast } from './dialogs.ts';
@@ -265,6 +265,7 @@ export function useAuthToken(): { token: string | null; ready: boolean; signOut:
   const signOut = useCallback(async () => {
     await endPushOnSignOut();
     await signOutHere();
+    eraseDrafts();
     forgetPlaces();
     setToken(null);
   }, []);

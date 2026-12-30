@@ -45,7 +45,7 @@ test('no match returns nothing', () => {
 });
 
 test('the brief command ids are all present', () => {
-  const ids = ['go-tasks', 'go-huddles', 'go-workflows', 'go-pipelines', 'go-decisions', 'go-library', 'go-home', 'go-dms', 'go-activity', 'go-threads', 'go-saved', 'go-people', 'go-calendar', 'go-pages', 'new-channel', 'new-dm', 'set-status', 'toggle-density', 'theme-dark', 'theme-light', 'shortcuts', 'admin-console', 'invite-people'];
+  const ids = ['go-tasks', 'go-huddles', 'go-workflows', 'go-pipelines', 'go-decisions', 'go-library', 'go-home', 'go-dms', 'go-activity', 'go-threads', 'go-saved', 'go-drafts', 'go-people', 'go-calendar', 'go-pages', 'new-channel', 'new-dm', 'set-status', 'toggle-density', 'theme-dark', 'theme-light', 'shortcuts', 'admin-console', 'invite-people'];
   assert.deepEqual(COMMANDS.map((c) => c.id).sort(), [...ids].sort());
 });
 
@@ -94,7 +94,7 @@ test('trimRecent caps the whole list', () => {
 
 test('the palette names places the way the sidebar does', () => {
   const label = (id: string) => COMMANDS.find((c) => c.id === id)!.label;
-  const places = { 'go-pages': 'home', 'go-tasks': 'tasks', 'go-activity': 'activity', 'go-threads': 'threads', 'go-dms': 'dms', 'go-people': 'directory', 'go-calendar': 'calendar', 'go-huddles': 'huddles', 'go-saved': 'saved', 'go-workflows': 'workflows', 'go-pipelines': 'pipelines', 'go-decisions': 'decisions', 'go-library': 'library' } as const;
+  const places = { 'go-pages': 'home', 'go-tasks': 'tasks', 'go-activity': 'activity', 'go-threads': 'threads', 'go-dms': 'dms', 'go-people': 'directory', 'go-calendar': 'calendar', 'go-huddles': 'huddles', 'go-saved': 'saved', 'go-drafts': 'drafts', 'go-workflows': 'workflows', 'go-pipelines': 'pipelines', 'go-decisions': 'decisions', 'go-library': 'library' } as const;
   for (const [id, place] of Object.entries(places)) assert.equal(label(id), `Go to ${PLACE_NAME[place]}`);
 });
 

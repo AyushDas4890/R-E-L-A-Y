@@ -2,7 +2,7 @@
 // spaces show before "Show N more", the color behind each space icon, and the role line on the user card.
 import type { Role } from './types.ts';
 
-export type CompanyRow = 'home' | 'tasks' | 'activity' | 'threads' | 'dms' | 'directory' | 'huddles' | 'saved' | 'calendar' | 'workflows' | 'pipelines' | 'decisions' | 'analytics';
+export type CompanyRow = 'home' | 'tasks' | 'activity' | 'threads' | 'dms' | 'directory' | 'huddles' | 'saved' | 'drafts' | 'calendar' | 'workflows' | 'pipelines' | 'decisions' | 'analytics';
 
 export interface CompanyRowInfo {
   id: CompanyRow;
@@ -18,6 +18,8 @@ export interface CompanyCounts {
   updates: number;
   // Followed threads with replies you haven't seen (src/threads.ts).
   threads: number;
+  // Messages written and not sent, except where you are writing right now (src/unsent.ts).
+  drafts: number;
   directMessages: number;
   liveHuddles: number;
   flagged: number;
@@ -30,7 +32,7 @@ export interface CompanyCounts {
 // The one name of each place, used by the sidebar, the tab bar, the crumbs, the palette and the tab title.
 export const PLACE_NAME: Record<CompanyRow | 'library', string> = {
   home: 'Overview', tasks: 'My tasks', activity: 'Inbox', threads: 'Threads', dms: 'Messages', directory: 'People', huddles: 'Huddles', calendar: 'Calendar',
-  saved: 'Later', workflows: 'Workflows', pipelines: 'Pipelines', decisions: 'Decisions', analytics: 'Analytics', library: 'Templates',
+  saved: 'Later', drafts: 'Drafts', workflows: 'Workflows', pipelines: 'Pipelines', decisions: 'Decisions', analytics: 'Analytics', library: 'Templates',
 };
 
 /** The Company section, in order. Analytics only for admins, because only they can open the admin console. */
@@ -45,6 +47,7 @@ export function companyRows(c: CompanyCounts): CompanyRowInfo[] {
     { id: 'huddles', icon: 'headphones', badge: c.liveHuddles, live: true },
     { id: 'calendar', icon: 'calendar', badge: 0 },
     { id: 'saved', icon: 'bookmark', badge: 0 },
+    { id: 'drafts', icon: 'pencil', badge: c.drafts },
     { id: 'workflows', icon: 'zap', badge: 0 },
     { id: 'pipelines', icon: 'route', badge: c.handoffs },
     { id: 'decisions', icon: 'gavel', badge: c.decisionsDue },
