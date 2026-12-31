@@ -304,6 +304,25 @@ export function inverseOps(before: BoardDoc, ops: BoardOp[]): BoardOp[] {
 export interface Box { x: number; y: number; w: number; h: number }
 export const center = (b: Box) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
 
+// Where a shape can be pulled to resize it: a corner changes both sizes, a side only its own.
+export type Handle = 'n' | 'e' | 's' | 'w' | 'nw' | 'ne' | 'sw' | 'se';
+const MIN_SIDE = 16;
+
+// A box after its handle was pulled by (dx, dy). The opposite side stays put. `keep` holds the proportions, which
+// only a corner can do.
+export function resizeBox(o: Box, handle: Handle, dx: number, dy: number, keep = false): Box {
+  let x1 = o.x, y1 = o.y, x2 = o.x + o.w, y2 = o.y + o.h;
+  if (handle.includes('w')) x1 = Math.min(x1 + dx, x2 - MIN_SIDE);
+  if (handle.includes('e')) x2 = Math.max(x2 + dx, x1 + MIN_SIDE);
+  if (handle.includes('n')) y1 = Math.min(y1 + dy, y2 - MIN_SIDE);
+  if (handle.includes('s')) y2 = Math.max(y2 + dy, y1 + MIN_SIDE);
+  if (keep && handle.length === 2) {
+    const h = ((x2 - x1) * Math.max(1, o.h)) / Math.max(1, o.w);
+    if (handle.includes('n')) y1 = y2 - h; else y2 = y1 + h;
+  }
+  return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+}
+
 // Where a line from a shape's centre towards (tx, ty) leaves its outline, so arrows meet edges, not centres.
 export function edgePoint(s: Shape, tx: number, ty: number): { x: number; y: number } {
   const c = center(s);

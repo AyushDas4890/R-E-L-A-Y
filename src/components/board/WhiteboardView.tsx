@@ -21,6 +21,7 @@ import { Avatar } from '../Avatar.tsx';
 import {
   applyOps, arrowPoints, arrowRoute, bounds, carried, center, cleanShape, defaults, intersects, isContainer, routeMiddle, slides, strokeNear,
   type BoardDoc, type BoardOp, type Box, type Color, type End, type Font, type Shape, type ShapeKind, type Size,
+  resizeBox, type Handle,
 } from '../../whiteboard.ts';
 import { BoardBadges } from './BoardBadges.tsx';
 import { MainBar, SecondBar, SHAPE_TOOLS, TemplateList, TimeUp, TOOL_BY_KEY, VoteBanner, type LiveKind, type Open, type ShapeTool, type Tool } from './BoardBars.tsx';
@@ -31,11 +32,10 @@ import '../../whiteboard.css';
 
 type Cam = { x: number; y: number; z: number };
 type Pt = { x: number; y: number };
-type Handle = 'nw' | 'ne' | 'sw' | 'se';
 type Drag =
   | { kind: 'pan'; sx: number; sy: number; cam: Cam }
   | { kind: 'move'; start: Pt; before: BoardDoc; orig: Record<string, Shape>; moved: boolean }
-  | { kind: 'resize'; id: string; handle: Handle; before: BoardDoc; orig: Box }
+  | { kind: 'resize'; id: string; handle: Handle; start: Pt; before: BoardDoc; orig: Box }
   | { kind: 'marquee'; start: Pt; base: string[] }
   | { kind: 'comment' }
   | { kind: 'create'; tool: Tool; start: Pt }
@@ -626,7 +626,7 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
     // Select tool.
     const handle = target?.getAttribute('data-handle') as Handle | null;
     if (handle && sel.length === 1) {
-      drag.current = { kind: 'resize', id: sel[0], handle, before: structuredClone(b.docRef.current!), orig: { x: shapes[sel[0]].x, y: shapes[sel[0]].y, w: shapes[sel[0]].w, h: shapes[sel[0]].h } };
+      drag.current = { kind: 'resize', id: sel[0], handle, start: p, before: structuredClone(b.docRef.current!), orig: { x: shapes[sel[0]].x, y: shapes[sel[0]].y, w: shapes[sel[0]].w, h: shapes[sel[0]].h } };
       return;
     }
     const dot = target?.getAttribute('data-dot');
@@ -710,19 +710,8 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
       return;
     }
     if (d.kind === 'resize') {
-      const o = d.orig;
-      let x1 = o.x, y1 = o.y, x2 = o.x + o.w, y2 = o.y + o.h;
-      if (d.handle.includes('w')) x1 = Math.min(p.x, x2 - 16);
-      if (d.handle.includes('e')) x2 = Math.max(p.x, x1 + 16);
-      if (d.handle.includes('n')) y1 = Math.min(p.y, y2 - 16);
-      if (d.handle.includes('s')) y2 = Math.max(p.y, y1 + 16);
-      if (e.shiftKey !== FIXED(shapes[d.id]?.kind)) {
-        const ratio = o.w / Math.max(1, o.h);
-        const w = x2 - x1;
-        const h = w / ratio;
-        if (d.handle.includes('n')) y1 = y2 - h; else y2 = y1 + h;
-      }
-      b.preview([{ op: 'patch', page: page.id, id: d.id, patch: { x: x1, y: y1, w: x2 - x1, h: y2 - y1 } }]);
+      const box = resizeBox(d.orig, d.handle, p.x - d.start.x, p.y - d.start.y, e.shiftKey !== FIXED(shapes[d.id]?.kind));
+      b.preview([{ op: 'patch', page: page.id, id: d.id, patch: { ...box } }]);
     }
   };
 
@@ -1096,7 +1085,8 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
   const dotsFor = (s: Shape) => {
     if (!editable || s.locked || s.kind === 'arrow' || s.kind === 'draw' || s.kind === 'stamp' || isContainer(s.kind)) return null;
     const r = 5 / z;
-    const gap = 14 / z;
+    // A selected box has its resize handles at the edge, so its dots stand further out.
+    const gap = (one?.id === s.id ? 24 : 14) / z;
     const pts: [Side, number, number][] = [['top', s.x + s.w / 2, s.y - gap], ['right', s.x + s.w + gap, s.y + s.h / 2], ['bottom', s.x + s.w / 2, s.y + s.h + gap], ['left', s.x - gap, s.y + s.h / 2]];
     return pts.filter(([side]) => s.kind !== 'mind' || side === 'left' || side === 'right').map(([side, x, y]) => (
       <circle key={side} data-dot={s.id} data-side={side} cx={x} cy={y} r={r} className="wb-dot" strokeWidth={10 / z}><title>{s.kind === 'mind' ? 'Press for a new idea' : 'Press for the next step, or drag to connect'}</title></circle>
@@ -1111,8 +1101,8 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
     const half = Math.min(styleW, W - 16) / 2 + 8;
     // Clear of the bar down the left side.
     const least = Math.min(half + (W > 640 ? 56 : 0), W / 2);
-    const above = box.y * z + cam.y - 28;
-    const below = (box.y + box.h) * z + cam.y + 28 + 48;
+    const above = box.y * z + cam.y - 38;
+    const below = (box.y + box.h) * z + cam.y + 38 + 48;
     return { left: Math.max(least, Math.min(W - half, (box.x + box.w / 2) * z + cam.x)), top: above >= 112 ? Math.min(above, H - 76) : below <= H - 76 ? Math.max(112, below) : 112 };
   };
 
@@ -1187,6 +1177,20 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
               <rect x={selBox.x - 4 / z} y={selBox.y - 4 / z} width={selBox.w + 8 / z} height={selBox.h + 8 / z} strokeWidth={1.5 / z} />
             </g>
           )}
+          {/* Pull a side to change only the width or the height. Pictures and stamps keep their proportions, so they have corners only. */}
+          {one && one.kind !== 'arrow' && one.kind !== 'draw' && !FIXED(one.kind) && !one.locked && editable && !editing && (['n', 'e', 's', 'w'] as Handle[]).map((h) => {
+            const flat = h === 'n' || h === 's';
+            const cx = h === 'w' ? one.x - 4 / z : h === 'e' ? one.x + one.w + 4 / z : one.x + one.w / 2;
+            const cy = h === 'n' ? one.y - 4 / z : h === 's' ? one.y + one.h + 4 / z : one.y + one.h / 2;
+            const long = flat ? one.w : one.h;
+            const bar = 22 / z;
+            return (
+              <g key={h} data-handle={h} className={`wb-side ${flat ? 'flat' : ''}`}>
+                <rect className="wb-side-hit" x={cx - (flat ? long / 2 : 5 / z)} y={cy - (flat ? 5 / z : long / 2)} width={flat ? long : 10 / z} height={flat ? 10 / z : long} />
+                {long * z >= 56 && <rect className="wb-side-bar" x={cx - (flat ? bar / 2 : 3 / z)} y={cy - (flat ? 3 / z : bar / 2)} width={flat ? bar : 6 / z} height={flat ? 6 / z : bar} rx={3 / z} strokeWidth={1.5 / z} />}
+              </g>
+            );
+          })}
           {one && one.kind !== 'arrow' && one.kind !== 'draw' && !one.locked && editable && !editing && (['nw', 'ne', 'sw', 'se'] as Handle[]).map((h) => (
             <rect key={h} data-handle={h} className={`wb-handle h-${h}`} width={10 / z} height={10 / z} strokeWidth={1.5 / z}
               x={(h.includes('w') ? one.x - 4 / z : one.x + one.w + 4 / z) - 5 / z} y={(h.includes('n') ? one.y - 4 / z : one.y + one.h + 4 / z) - 5 / z} />

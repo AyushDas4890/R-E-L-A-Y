@@ -5,7 +5,7 @@ import { DB_PRESETS } from '../../templates.ts';
 import { Icon } from '../Icon.tsx';
 import { Popover, usePopover } from '../ui/Popover.tsx';
 import { SPACES_SHOWN, pageLabel, spaceHue, visibleSpaceIds } from '../../sidebar.ts';
-import { confirmDialog, toast } from '../../dialogs.ts';
+import { confirmDialog, promptDialog, toast } from '../../dialogs.ts';
 import { optionKeys } from '../db/Cell.tsx';
 
 const loadOpen = (): Record<string, boolean> => {
@@ -24,6 +24,8 @@ interface Props {
   favorites: string[];
   teamspaces: Teamspace[];
   me: string;
+  // A workspace admin: may rename and delete the spaces that aren't private.
+  admin: boolean;
   current: string | null;
   send: (ev: ClientEvent) => void;
   onOpen: (id: string) => void;
@@ -93,13 +95,35 @@ function RowMenu({ node: n, anchor, onClose, favorite, mine, moves, send, onRena
             {moves.out && item('Move out of its parent', moves.out)}
           </>
         )}
-        {(canEdit(n) || mine) && <><hr className="pt-menu-line" />{item('Move to trash', () => send({ t: 'pageTrash', id: n.id }), true)}</>}
+        {(canEdit(n) || mine) && <><hr className="pt-menu-line" />{item('Delete (move to trash)', () => send({ t: 'pageTrash', id: n.id }), true)}</>}
       </div>
     </Popover>
   );
 }
 
-export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOpen, onCreate, onLibrary, onManageSpaces, between, extraSpaceRows }: Props) {
+// The menu of a space, for the people who may manage it.
+function SpaceMenu({ space: s, anchor, onClose, hasPages, send }: { space: Teamspace; anchor: HTMLElement | null; onClose: () => void; hasPages: boolean; send: (ev: ClientEvent) => void }) {
+  const rename = async () => {
+    onClose();
+    const name = (await promptDialog({ title: 'Rename space', label: 'Name', defaultValue: s.name, confirmLabel: 'Rename' }))?.trim();
+    if (name && name !== s.name) send({ t: 'teamspace', op: 'update', id: s.id, name });
+  };
+  const remove = async () => {
+    onClose();
+    if (hasPages) return toast(`Move or delete the pages in ${s.name} first. Pages in the trash count too.`, 'error');
+    if (await confirmDialog({ title: `Delete the space “${s.name}”?`, message: 'This can’t be undone.', confirmLabel: 'Delete', danger: true })) send({ t: 'teamspace', op: 'delete', id: s.id });
+  };
+  return (
+    <Popover anchor={anchor} onClose={onClose} width={200} label={`Options for ${s.name}`}>
+      <div onKeyDown={optionKeys}>
+        <button className="db-opt" onClick={rename}><span className="pt-menu-label">Rename</span></button>
+        <button className="db-opt danger" onClick={remove}><span className="pt-menu-label">Delete space</span></button>
+      </div>
+    </Popover>
+  );
+}
+
+export function PageTree({ nodes, favorites, teamspaces, me, admin, current, send, onOpen, onCreate, onLibrary, onManageSpaces, between, extraSpaceRows }: Props) {
   const [moreSpaces, setMoreSpaces] = useState(false);
   // Spaces start folded, like the Figma sidebar; the one holding the open page unfolds itself.
   const [openSpaces, setOpenSpaces] = useState<Record<string, boolean>>({});
@@ -107,6 +131,10 @@ export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOp
   const [sections, setSections] = useState<Record<string, boolean>>({});
   const menu = usePopover();
   const [menuFor, setMenuFor] = useState<string | null>(null);
+  const spaceMenu = usePopover();
+  const [spaceMenuFor, setSpaceMenuFor] = useState<string | null>(null);
+  // The same rule as the server's: owners, and admins unless the space is private. The default space is fixed.
+  const manages = (s: Teamspace) => s.kind !== 'default' && (s.members[me] === 'owner' || (admin && s.kind !== 'private'));
   const [renaming, setRenaming] = useState<string | null>(null);
   const [drag, setDrag] = useState<string | null>(null);
   const [drop, setDrop] = useState<Drop>(null);
@@ -204,6 +232,7 @@ export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOp
           className={`side-item pt-row ${current === n.id ? 'active' : ''} ${drop?.id === n.id ? `drop-${drop.where}` : ''}`}
           style={{ paddingLeft: `${indent}px` }}
           draggable={n.level === 'full'}
+          onContextMenu={(e) => { if (renaming === n.id) return; e.preventDefault(); setMenuFor(n.id); menu.openAt(e.currentTarget); }}
           onDragStart={(e) => { setDrag(n.id); e.dataTransfer.setData('text/plain', n.id); e.dataTransfer.effectAllowed = 'move'; }}
           onDragEnd={() => { setDrag(null); setDrop(null); }}
           onDragOver={(e) => {
@@ -256,7 +285,7 @@ export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOp
             </button>
           )}
           <span className="pt-tools">
-            <button type="button" className="icon-btn" aria-label={`Options for ${pageLabel(n)}`} title="Page options" aria-haspopup="menu" aria-expanded={menu.isOpen && menuFor === n.id} onClick={(e) => { setMenuFor(n.id); menu.toggle(e); }}><Icon n="more" size={14} /></button>
+            <button type="button" className="icon-btn" aria-label={`Options for ${pageLabel(n)}`} title="Rename, delete and more" aria-haspopup="menu" aria-expanded={menu.isOpen && menuFor === n.id} onClick={(e) => { setMenuFor(n.id); menu.toggle(e); }}><Icon n="more" size={14} /></button>
             {canEdit(n) && (
               <button
                 type="button"
@@ -337,8 +366,9 @@ export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOp
               return (
                 <div key={sp.id} className="sb-space">
                   <div
-                    className={`side-item sb-space-row ${isOpen ? 'open' : ''} ${currentSpace === sp.id ? 'here' : ''}`}
+                    className={`side-item sb-space-row ${manages(sp) ? 'managed' : ''} ${isOpen ? 'open' : ''} ${currentSpace === sp.id ? 'here' : ''}`}
                     style={{ '--sb-hue': String(spaceHue(sp.id)) } as CSSProperties}
+                    onContextMenu={(e) => { if (!manages(sp)) return; e.preventDefault(); setSpaceMenuFor(sp.id); spaceMenu.openAt(e.currentTarget); }}
                     onDragOver={(e) => { if (drag) e.preventDefault(); }}
                     onDrop={(e) => { e.preventDefault(); if (drag) send({ t: 'pageMove', id: drag, parentId: null, teamspaceId: sp.id, shared: true, after: null }); setDrag(null); }}
                   >
@@ -348,6 +378,7 @@ export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOp
                       <span className="label" title={sp.name}>{sp.name}</span>
                     </button>
                     <span className="pt-tools">
+                      {manages(sp) && <button type="button" className="icon-btn" aria-label={`Options for ${sp.name}`} title="Rename or delete" aria-haspopup="menu" aria-expanded={spaceMenu.isOpen && spaceMenuFor === sp.id} onClick={(e) => { setSpaceMenuFor(sp.id); spaceMenu.toggle(e); }}><Icon n="more" size={14} /></button>}
                       <button type="button" className="icon-btn" aria-label={`New page in ${sp.name}`} title={`New page in ${sp.name}`} onClick={(e) => { setOpenSpaces((o) => ({ ...o, [sp.id]: true })); openPlus(null, sp.id)(e.currentTarget); }}><Icon n="plus" size={13} /></button>
                     </span>
                   </div>
@@ -446,6 +477,7 @@ export function PageTree({ nodes, favorites, teamspaces, me, current, send, onOp
         </>
       )}
       {menu.isOpen && menuFor && byId.has(menuFor) && <RowMenu node={byId.get(menuFor)!} anchor={menu.anchor} onClose={menu.close} favorite={favorites.includes(menuFor)} mine={byId.get(menuFor)!.createdBy === me} moves={moves(byId.get(menuFor)!)} send={send} onRename={() => setRenaming(menuFor)} />}
+      {spaceMenu.isOpen && teamspaces.filter((s) => s.id === spaceMenuFor).map((s) => <SpaceMenu key={s.id} space={s} anchor={spaceMenu.anchor} onClose={spaceMenu.close} hasPages={nodes.some((n) => n.teamspaceId === s.id)} send={send} />)}
       {plus.isOpen && plusFor && (
         <NewMenu
           anchor={plus.anchor}

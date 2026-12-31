@@ -17,7 +17,8 @@
 /* The name gives way to the buttons instead of showing through them. */
 .pt-row:hover .pt-main, .pt-row:focus-within .pt-main { padding-right: 44px; }
 .sb-space-row:hover .sb-space-main, .sb-space-row:focus-within .sb-space-main { padding-right: 24px; }
-.pt-tools .icon-btn { width: 20px; height: 20px; min-width: 20px; min-height: 20px; border-radius: 4px; display: inline-grid; place-items: center; background: transparent; border: none; color: var(--side-muted); cursor: pointer; transition: background 0.15s, color 0.15s; }
+.sb-space-row.managed:hover .sb-space-main, .sb-space-row.managed:focus-within .sb-space-main { padding-right: 46px; }
+.pt-tools .icon-btn { width: 20px; height: 20px; min-width: 20px; min-height: 20px; border-radius: 4px; display: inline-grid; place-items: center; background: transparent; border: none; color: inherit; cursor: pointer; transition: background 0.15s, color 0.15s; }
 .pt-tools .icon-btn:hover { background: var(--hover, rgba(255, 255, 255, 0.12)); color: var(--text); }
 .pt-row.drop-inside { box-shadow: inset 0 0 0 2px var(--accent); }
 .pt-row.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
@@ -33,6 +34,7 @@
   .pt-tools .icon-btn { width: 36px; height: 34px; }
   .pt-row .pt-main, .pt-row:hover .pt-main, .pt-row:focus-within .pt-main { padding-right: 74px; }
   .sb-space-row .sb-space-main, .sb-space-row:hover .sb-space-main { padding-right: 38px; }
+  .sb-space-row.managed .sb-space-main, .sb-space-row.managed:hover .sb-space-main { padding-right: 74px; }
 }
 
 /* ---- Page ---- */

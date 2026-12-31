@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyOps, arrowPoints, arrowRoute, BOARD_LIMITS, boardText, carried, cleanBoard, cleanShape, defaults, edgePoint, emptyBoard, inverseOps, routeMiddle, slides, strokeNear, type BoardDoc, type Shape } from './whiteboard.ts';
+import { applyOps, arrowPoints, arrowRoute, BOARD_LIMITS, boardText, carried, cleanBoard, cleanShape, defaults, edgePoint, emptyBoard, inverseOps, resizeBox, routeMiddle, slides, strokeNear, type BoardDoc, type Shape } from './whiteboard.ts';
 
 const shape = (id: string, over: Partial<Shape> = {}): Shape => ({ id, x: 0, y: 0, z: 0, ...defaults('rect'), ...over }) as Shape;
 
@@ -151,4 +151,16 @@ test('frames and sections carry what is inside; slides go row by row', () => {
   ].map((s) => [s.id, s]));
   assert.deepEqual(slides(shapes).map((s) => s.id), ['f1', 'f2', 'f3']);
   assert.deepEqual(carried(['f1'], shapes).sort(), ['f1', 'in', 'note']);
+});
+
+test('resizing: a side changes one size, a corner both, and the opposite side stays put', () => {
+  const o = { x: 100, y: 100, w: 200, h: 100 };
+  assert.deepEqual(resizeBox(o, 'e', 50, 70), { x: 100, y: 100, w: 250, h: 100 });
+  assert.deepEqual(resizeBox(o, 'w', 50, 70), { x: 150, y: 100, w: 150, h: 100 });
+  assert.deepEqual(resizeBox(o, 's', 50, 70), { x: 100, y: 100, w: 200, h: 170 });
+  assert.deepEqual(resizeBox(o, 'n', 50, -70), { x: 100, y: 30, w: 200, h: 170 });
+  assert.deepEqual(resizeBox(o, 'se', 50, 70), { x: 100, y: 100, w: 250, h: 170 });
+  assert.deepEqual(resizeBox(o, 'nw', 500, 500), { x: 284, y: 184, w: 16, h: 16 }, 'it never turns inside out');
+  assert.deepEqual(resizeBox(o, 'se', 100, 0, true), { x: 100, y: 100, w: 300, h: 150 }, 'a corner can keep the proportions');
+  assert.deepEqual(resizeBox(o, 'e', 100, 0, true), { x: 100, y: 100, w: 300, h: 100 }, 'a side never does');
 });

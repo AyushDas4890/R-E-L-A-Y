@@ -110,6 +110,10 @@
 .wb-selection rect { fill: none; stroke: var(--wb-accent); }
 .wb-handle { fill: #fff; stroke: var(--wb-accent); cursor: nwse-resize; }
 .wb-handle.h-ne, .wb-handle.h-sw { cursor: nesw-resize; }
+.wb-side { cursor: ew-resize; }
+.wb-side.flat { cursor: ns-resize; }
+.wb-side-hit { fill: transparent; }
+.wb-side-bar { fill: #fff; stroke: var(--wb-accent); }
 .wb-handle.round { cursor: crosshair; }
 .wb-dot { fill: color-mix(in srgb, var(--wb-accent) 55%, #8a7bd6); stroke: transparent; opacity: 0.85; cursor: crosshair; }
 .wb-dot:hover { opacity: 1; }

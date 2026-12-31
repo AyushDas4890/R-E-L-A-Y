@@ -797,7 +797,7 @@ export default function App() {
             {rail ? (
               <RailSpaces spaces={snap.teamspaces} onNew={() => setModal('spaces')} onPick={() => setSideCollapsed(false)} />
             ) : (
-            <PageTree nodes={snap.pages} favorites={snap.pageFavorites} teamspaces={snap.teamspaces} me={snap.me} current={view === 'page' ? place.page ?? null : null} send={send} onOpen={openPage} onCreate={createPage} onLibrary={() => showView('library')} onManageSpaces={() => setModal('spaces')} between={<>
+            <PageTree nodes={snap.pages} favorites={snap.pageFavorites} teamspaces={snap.teamspaces} me={snap.me} admin={admin} current={view === 'page' ? place.page ?? null : null} send={send} onOpen={openPage} onCreate={createPage} onLibrary={() => showView('library')} onManageSpaces={() => setModal('spaces')} between={<>
 
             <div className="side-filter"><button type="button" aria-pressed={onlyUnread} onClick={() => setOnlyUnread((v) => !v)}>{onlyUnread ? 'Showing unread only' : 'Show unread only'}</button></div>
             {section('starred', 'Favorites')}
