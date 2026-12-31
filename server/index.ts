@@ -62,7 +62,8 @@ import { customName, type CustomEmoji } from '../src/customEmoji.ts';
 import type { Votes } from '../src/polls.ts';
 import { generateCode, inviteLabel, validateInvite, decideRole } from './invites.ts';
 import { decideSignup, normalizeDomains, type SignupVerdict } from './signup.ts';
-import { cleanUpload, createFiles } from './files.ts';
+import { cleanPicture, cleanUpload, createFiles } from './files.ts';
+import { cleanProfile } from '../src/profile.ts';
 import { createPipelines } from './pipelineRuntime.ts';
 import { cleanItems, cleanPipelines, type Pipeline, type WorkItem } from '../src/pipelines.ts';
 import { cleanDecisions, type Decision } from '../src/decisions.ts';
@@ -1418,6 +1419,31 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         if (typeof ev.name === 'string') user.name = ev.name.trim().slice(0, 40) || user.name;
         if (typeof ev.title === 'string') user.title = ev.title.slice(0, 80);
         if (ev.status && typeof ev.status.emoji === 'string' && typeof ev.status.text === 'string') user.status = { emoji: ev.status.emoji.slice(0, 8), text: ev.status.text.slice(0, 80) };
+        Object.assign(user, cleanProfile(ev));
+        broadcastUser(user);
+        persist();
+        return;
+      }
+      case 'profilePicture': {
+        const kind = ev.kind === 'cover' || ev.kind === 'photo' ? ev.kind : null;
+        if (!kind) return;
+        let url = '';
+        if (ev.file) {
+          if (!allowed(userId, 'uploadFiles')) return deny(ws, 'upload files');
+          const upload = cleanPicture(ev.file, kind);
+          if (!upload) {
+            send(ws, { t: 'error', message: 'That picture can’t be used. Choose a JPG, PNG or WebP under 3 MB.' });
+            return;
+          }
+          const stored = await files.offload(upload);
+          url = stored.url ?? stored.dataUrl ?? '';
+        }
+        // They may have left while the picture was being stored.
+        const user = db.users[userId];
+        if (!user || user.inactive) return;
+        if (kind === 'cover') user.cover = url;
+        else if (url) user.photo = { url };
+        else delete user.photo;
         broadcastUser(user);
         persist();
         return;

@@ -351,18 +351,18 @@ kbd { font: 11px var(--font); border: 1px solid var(--line); border-radius: 5px;
 .modal-body { padding: 14px 20px 20px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .modal.tall .modal-body { flex: 1; min-height: 0; overflow-y: auto; padding-top: 0; align-content: start; grid-auto-rows: max-content; }
 .modal.tall .tabs { position: sticky; top: 0; z-index: 2; padding-top: 10px; background: var(--menu-bg, var(--panel)); }
-:is(.modal, .discord-settings-layer) :is(input, select, textarea) { font-size: 14px; }
+:is(.modal, .st-layer) :is(input, select, textarea) { font-size: 14px; }
 /* Touch: finger-sized controls, and 16px fields so iOS doesn't zoom the page in on focus. */
 @media (pointer: coarse) {
-  :is(.modal, .discord-settings-layer) :is(input, select, textarea) { font-size: 16px; }
-  .modal :is(.tabs button, .send-btn, .ghost-btn, .ask-ok, .chip.toggle), .discord-settings-layer .ghost-btn { min-height: 40px; }
+  :is(.modal, .st-layer) :is(input, select, textarea) { font-size: 16px; }
+  .modal :is(.tabs button, .send-btn, .ghost-btn, .ask-ok, .chip.toggle), .st-layer .ghost-btn { min-height: 40px; }
   .modal > header .icon-btn { width: 40px; height: 40px; }
 }
 .modal .row > .ghost-btn { flex: none; }
 /* On dark the panel is already the raised grey, so cards inside it need the next step up. */
 [data-theme='apple-dark'] .modal { --raised: #3a3a3c; --line: #48484a; }
 /* The browser's own select arrow sits against the edge and ignores the theme. */
-:is(.modal, .discord-settings-layer) select { appearance: none; padding-right: 32px; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(-45deg, transparent 50%, var(--muted) 50%); background-size: 5px 5px; background-position: right 17px center, right 12px center; background-repeat: no-repeat; }
+:is(.modal, .st-layer) select { appearance: none; padding-right: 32px; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(-45deg, transparent 50%, var(--muted) 50%); background-size: 5px 5px; background-position: right 17px center, right 12px center; background-repeat: no-repeat; }
 .modal label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
 .modal label.check { display: flex; align-items: center; gap: 8px; }
 .modal label.check input { width: auto; }
@@ -1305,23 +1305,7 @@ input[type='checkbox'].fit { width: auto; }
 .main-bg { background-color: var(--bg); background-position: center; background-size: cover; }
 .main-bg::after { background: color-mix(in srgb, var(--bg) var(--bg-dim, 78%), transparent); }
 
-/* ===== Appearance settings ===== */
-.appearance { display: grid; gap: 10px; }
-.appearance-label { font-size: 13px; color: var(--muted); }
-.appearance label { display: grid; gap: 6px; }
-.appearance input[type='range'] { padding: 0; accent-color: var(--accent); }
-.bg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
-.bg-tile { display: grid; gap: 5px; padding: 4px; border-radius: 12px; border: 2px solid transparent; font-size: 12px; color: var(--muted); text-align: center; transition: border-color .2s, transform .3s var(--spring-pop); }
-.bg-tile:hover { transform: translateY(-2px); color: var(--text); }
-.bg-tile.on { border-color: var(--accent); color: var(--text); }
-.bg-thumb { display: grid; place-items: center; aspect-ratio: 4 / 3; border-radius: 8px; background: var(--raised) center / cover; color: var(--muted); font: 400 18px var(--display); box-shadow: inset 0 0 0 1px var(--line); }
-.bg-thumb.upload { font-size: 22px; }
 .link-btn.small { justify-self: start; font-size: 13px; color: var(--accent); }
-.accent-row { display: flex; flex-wrap: wrap; gap: 10px; }
-.accent-dot { width: 30px; height: 30px; border-radius: 50%; box-shadow: inset 0 0 0 2px rgba(255,255,255,.25); transition: transform .3s var(--spring-pop); }
-.accent-dot:hover { transform: scale(1.12); }
-.accent-dot.on { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--text); }
-.accent-dot.theme { background: conic-gradient(#9a6bff, #4f8cff, #1fb5a3, #4caf2e, #f0a020, #e8578a, #9a6bff); }
 
 .alert-banner { background: var(--side-bg); color: var(--side-text); }
 .alert-banner .link-btn { color: var(--accent-2); }
@@ -1350,106 +1334,6 @@ input[type='checkbox'].fit { width: auto; }
 .shortcut-row dt { flex: none; }
 .shortcut-row dd { margin: 0; color: var(--muted); font-size: 13px; text-align: right; }
 
-/* ===== Settings: a full-screen page with its tabs on the left (src/components/UserSettings.tsx) =====
-   Every colour is a theme token, so light, dark and Notebook all read. */
-.discord-settings-layer { position: fixed; inset: 0; z-index: 100; display: flex; background: var(--surface, var(--bg)); color: var(--text); overflow: hidden; animation: discord-settings-fade .15s ease-out; overscroll-behavior: contain; }
-@keyframes discord-settings-fade { from { opacity: 0; } }
-.discord-settings-sidebar-region { flex: 1 0 240px; display: flex; justify-content: flex-end; background: var(--rail-bg); border-right: 1px solid var(--line); user-select: none; }
-.discord-settings-sidebar { width: 240px; padding: 56px 12px 40px; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; scrollbar-width: thin; }
-.discord-settings-group { display: grid; gap: 2px; }
-.discord-settings-header { padding: 4px 10px; font-size: 12px; font-weight: 600; color: var(--muted); }
-.discord-settings-tab { display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 10px; border-radius: 8px; font-size: 14px; font-weight: 500; color: var(--text); text-align: left; white-space: nowrap; }
-.discord-settings-tab .icon { color: var(--muted); }
-.discord-settings-tab:hover { background: var(--hover); }
-.discord-settings-tab.active { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent-2, var(--accent)); font-weight: 600; }
-.discord-settings-tab.active .icon, .discord-settings-tab.logout .icon { color: inherit; }
-.discord-settings-tab.logout { color: var(--danger); }
-.discord-settings-tab.logout:hover { background: color-mix(in srgb, var(--danger) 10%, transparent); }
-.discord-settings-sep { flex: none; height: 1px; background: var(--line); }
-.discord-settings-content-region { flex: 1 1 840px; min-width: 0; position: relative; overflow-y: auto; scrollbar-width: thin; }
-.discord-settings-content-inner { max-width: 760px; padding: 56px 40px 120px; }
-.discord-settings-title { margin: 0 0 4px; font-size: 22px; line-height: 28px; font-weight: 650; }
-.discord-settings-subtitle { margin: 0; font-size: 14px; line-height: 20px; color: var(--muted); }
-.discord-settings-section > :nth-child(n + 2):not(.discord-settings-subtitle) { margin-top: 20px; }
-
-/* Account and the profile preview: the person's colour, their picture, then what others see. */
-.discord-account-card, .discord-profile-preview-card { border-radius: 14px; border: 1px solid var(--line); overflow: hidden; }
-.discord-account-banner { height: 88px; }
-.discord-account-header { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-top: -40px; padding: 0 20px 12px; }
-.discord-account-avatar-wrap, .discord-preview-avatar { position: relative; display: inline-flex; border-radius: 22%; box-shadow: 0 0 0 4px var(--surface, var(--bg)); background: var(--surface, var(--bg)); }
-:is(.discord-account-avatar-wrap, .discord-preview-avatar) .discord-status-dot { width: 16px; height: 16px; right: -4px; bottom: -4px; border: 3px solid var(--surface, var(--bg)); }
-.discord-account-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 56px; padding: 10px 20px; border-top: 1px solid var(--line); }
-.discord-account-field-label, .discord-field-label { font-size: 13px; font-weight: 500; color: var(--muted); }
-.discord-account-field-value { font-size: 15px; line-height: 20px; overflow-wrap: anywhere; }
-.discord-form-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(220px, 1fr); gap: 32px; align-items: start; }
-.discord-form-col { display: grid; gap: 20px; }
-.discord-field { display: grid; gap: 6px; }
-.discord-status-inputs { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 8px; }
-.discord-status-inputs .emoji-input { text-align: center; padding-inline: 4px; }
-.discord-status-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
-.discord-preset-pill { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border-radius: 99px; border: 1px solid var(--line); font-size: 13px; color: var(--text); }
-.discord-preset-pill:hover { background: var(--hover); }
-.discord-preview-col { display: grid; gap: 6px; }
-.discord-preview-banner { height: 64px; }
-.discord-preview-avatar-row { margin-top: -32px; padding: 0 16px; }
-.discord-preview-details { display: grid; gap: 4px; padding: 12px 16px 16px; overflow-wrap: anywhere; }
-.discord-preview-name { font-size: 17px; line-height: 22px; font-weight: 650; }
-.discord-preview-handle { font-size: 13px; color: var(--muted); }
-.discord-preview-title { font-size: 14px; }
-.discord-preview-status { display: flex; gap: 6px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
-
-/* Notifications and shortcuts: one card of rows, a hairline between them. */
-.discord-card-group, .discord-keybind-list { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
-.discord-setting-row, .discord-keybind-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 12px 20px; }
-:is(.discord-setting-row, .discord-keybind-row) + :is(.discord-setting-row, .discord-keybind-row) { border-top: 1px solid var(--line); }
-.discord-setting-label { font-size: 15px; line-height: 20px; font-weight: 600; }
-.discord-setting-desc { margin-top: 2px; max-width: 520px; font-size: 13px; line-height: 18px; color: var(--muted); }
-.discord-switch { position: relative; display: inline-block; flex: none; width: 44px; height: 26px; }
-/* Over the whole switch, so it takes the click and the focus ring lands on it. */
-.discord-switch input { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
-.discord-switch input:disabled { cursor: not-allowed; }
-.discord-slider { position: absolute; inset: 0; border-radius: 99px; background: color-mix(in srgb, var(--text) 34%, transparent); transition: background-color .2s; }
-.discord-slider::before { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .3); transition: transform .2s; }
-.discord-switch input:checked + .discord-slider { background: #1f9d55; }
-.discord-switch input:checked + .discord-slider::before { transform: translateX(18px); }
-.discord-switch input:focus-visible + .discord-slider { outline: 2px solid var(--accent); outline-offset: 2px; }
-.discord-switch input:disabled + .discord-slider { opacity: .5; }
-.discord-search-box { position: relative; }
-.discord-search-box .icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
-.discord-search-box input { padding-left: 36px; }
-.discord-search-box + .discord-keybind-list { margin-top: 12px !important; }
-.discord-keybind-row { min-height: 44px; padding-block: 8px; }
-.discord-keybind-info { display: grid; min-width: 0; }
-.discord-keybind-desc { font-size: 14px; line-height: 20px; }
-.discord-keybind-cat { font-size: 12px; line-height: 16px; color: var(--muted); }
-.discord-kbd { flex: none; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--raised); color: var(--text); font: 500 12px/18px var(--font); white-space: nowrap; }
-.discord-empty-msg { padding: 24px; text-align: center; color: var(--muted); font-size: 14px; }
-
-.discord-esc-btn { position: absolute; top: 20px; right: 20px; z-index: 20; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; color: var(--text); background: var(--raised); }
-.discord-esc-btn:hover { background: var(--hover); }
-.discord-save-bar { position: fixed; bottom: max(24px, env(safe-area-inset-bottom)); left: 50%; z-index: 30; transform: translateX(-50%); width: min(560px, calc(100vw - 32px)); display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px 10px 18px; border-radius: 14px; background: var(--menu-bg, var(--panel)); box-shadow: var(--pop, 0 12px 32px rgba(0, 0, 0, .3)); animation: discord-save-pop .2s ease-out; }
-/* Centred on the content, not on the window. */
-@media (min-width: 769px) { .discord-save-bar { left: calc(50% + 120px); } }
-@keyframes discord-save-pop { from { opacity: 0; transform: translate(-50%, 12px); } }
-.discord-save-text { font-size: 14px; font-weight: 500; }
-.discord-save-actions { display: flex; gap: 8px; }
-@media (prefers-reduced-motion: reduce) { .discord-settings-layer, .discord-save-bar { animation: none; } }
-
-/* Phone: the tabs become one scrolling row across the top, clear of the close button. */
-@media (max-width: 768px) {
-  .discord-settings-layer { flex-direction: column; }
-  .discord-settings-sidebar-region { flex: none; width: 100%; padding-right: 60px; border-right: 0; border-bottom: 1px solid var(--line); }
-  .discord-settings-sidebar { flex: 1; min-width: 0; width: 100%; padding: 8px 12px; flex-direction: row; gap: 4px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); }
-  .discord-settings-group { display: contents; }
-  .discord-settings-header, .discord-settings-sep { display: none; }
-  .discord-settings-tab { flex: none; width: auto; height: 44px; }
-  .discord-settings-content-inner { padding: 24px 16px 100px; }
-  .discord-form-grid { grid-template-columns: 1fr; gap: 24px; }
-  .discord-esc-btn { top: 10px; right: 10px; }
-  .discord-preset-pill { min-height: 40px; }
-  .discord-keybind-row { padding-inline: 16px; }
-}
-
 /* Huddle participant menu (src/components/HuddleMenu.tsx). Fixed, so it can open anywhere a tile is. */
 .menu.hm { position: fixed; right: auto; min-width: 240px; max-height: min(80vh, 520px); overflow-y: auto; z-index: 95; }
 .menu.hm hr { border: 0; border-top: 1px solid var(--line); margin: 4px; }
@@ -1458,10 +1342,7 @@ input[type='checkbox'].fit { width: auto; }
 .hm-volume > span { display: flex; justify-content: space-between; }
 .hm-volume output { color: var(--text); font-variant-numeric: tabular-nums; }
 .hm-volume input[type='range'] { width: 100%; accent-color: var(--accent); }
-.hm-profile { display: flex; gap: 16px; align-items: flex-start; }
-.hm-profile dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 14px; }
-.hm-profile dt { color: var(--muted); }
-.hm-profile dd { margin: 0; }
+.hm-profile { margin: 0 20px 20px; border-radius: 16px; box-shadow: 0 0 0 1px var(--line); overflow: hidden; }
 .huddle-avatar:focus-visible, .call-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* A group DM's mark in the DM list, where a one-to-one DM shows the other person's avatar. */

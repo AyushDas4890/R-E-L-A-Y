@@ -1,0 +1,126 @@
+// Editing your profile, with the card others open right beside it. Banner and photo are saved as they are picked; the
+// words wait for "Save changes".
+import { BANNERS, cleanLink, linkName, PROFILE_LIMITS } from '../../profile.ts';
+import { toast } from '../../dialogs.ts';
+import { useRelayCtx } from '../../ctx.ts';
+import type { User } from '../../types.ts';
+import { Avatar } from '../Avatar.tsx';
+import { Banner } from '../Banner.tsx';
+import { Icon } from '../Icon.tsx';
+import { ProfileCard } from '../ProfileCard.tsx';
+import { Popover, usePopover } from '../ui/Popover.tsx';
+import { EmojiPicker } from '../../views.tsx';
+import type { PictureTools } from './AccountTab.tsx';
+
+export interface Draft { name: string; title: string; emoji: string; text: string; bio: string; pronouns: string; place: string; tz: string; links: string[] }
+
+const PRESETS = [
+  { emoji: '🎯', text: 'Focusing' },
+  { emoji: '💻', text: 'Working remotely' },
+  { emoji: '📅', text: 'In a meeting' },
+  { emoji: '☕', text: 'Grabbing coffee' },
+  { emoji: '🌴', text: 'On vacation' },
+  { emoji: '🤒', text: 'Out sick' },
+];
+const here = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+export function ProfileTab({ me, draft: d, set, pictures }: { me: User; draft: Draft; set: (patch: Partial<Draft>) => void; pictures: PictureTools }) {
+  const { snap, send } = useRelayCtx();
+  const emoji = usePopover();
+  const uploaded = !!me.cover && !me.cover.startsWith('preset:');
+  const links = [...d.links, ...(d.links.length < PROFILE_LIMITS.links ? [''] : [])];
+  const seen: User = { ...me, name: d.name.trim() || me.name, title: d.title, status: { emoji: d.emoji, text: d.text }, bio: d.bio, pronouns: d.pronouns, place: d.place, tz: d.tz, links: d.links.map(cleanLink).filter(Boolean).map((href) => ({ href })) };
+  const setLink = (i: number, v: string) => { const next = [...d.links]; next[i] = v; set({ links: next }); };
+  return (
+    <section className="st-page">
+      <h2 className="st-title">Profile</h2>
+      <p className="st-lead">How people in {snap.workspace.name} see you. They open it from your name in a chat.</p>
+
+      <div className="st-split">
+        <div className="st-form">
+          <fieldset>
+            <legend id="pf-banner" tabIndex={-1}>Banner</legend>
+            <div className="st-banners" role="radiogroup" aria-labelledby="pf-banner">
+              {pictures.can && (
+                <button type="button" className={`st-banner upload ${uploaded ? 'on' : ''}`} role="radio" aria-checked={uploaded} disabled={pictures.busy === 'cover'} onClick={() => pictures.pick('cover')}>
+                  {uploaded ? <Banner cover={me.cover} color={me.color} /> : <span className="st-banner-plus"><Icon n="image" size={18} /></span>}
+                  <span>{pictures.busy === 'cover' ? 'Saving…' : uploaded ? 'Replace yours' : 'Upload'}</span>
+                </button>
+              )}
+              {BANNERS.map((b) => {
+                const cover = b.id ? `preset:${b.id}` : '';
+                const on = (me.cover ?? '') === cover;
+                return <button key={b.id} type="button" className={`st-banner ${on ? 'on' : ''}`} role="radio" aria-checked={on} onClick={() => send({ t: 'profile', cover })}><Banner cover={cover} color={me.color} /><span>{b.label}</span></button>;
+              })}
+            </div>
+          </fieldset>
+
+          <fieldset className="st-photo-row">
+            <legend className="sr-only">Photo</legend>
+            <Avatar user={me} size={64} />
+            <div>
+              <div className="st-row">
+                <button type="button" className="ghost-btn" id="pf-photo" disabled={!pictures.can || pictures.busy === 'photo'} onClick={() => pictures.pick('photo')}>{pictures.busy === 'photo' ? 'Saving…' : 'Upload a photo'}</button>
+                {me.photo && <button type="button" className="ghost-btn" onClick={() => pictures.remove('photo')}>{me.avatarUrl ? 'Use my account’s photo' : 'Remove'}</button>}
+              </div>
+              <p className="st-hint">{pictures.can ? 'JPG, PNG or WebP. You can place it before it is saved.' : 'Your role here can’t upload files.'}</p>
+            </div>
+          </fieldset>
+
+          <label className="st-field"><span>Display name</span><input value={d.name} maxLength={PROFILE_LIMITS.name} autoComplete="name" onChange={(e) => set({ name: e.target.value })} placeholder={me.name} /></label>
+          <div className="st-two">
+            <label className="st-field"><span>What you do</span><input id="pf-title" value={d.title} maxLength={60} onChange={(e) => set({ title: e.target.value })} placeholder="Product designer" /></label>
+            <label className="st-field"><span>Pronouns</span><input value={d.pronouns} maxLength={PROFILE_LIMITS.pronouns} onChange={(e) => set({ pronouns: e.target.value })} placeholder="they/them" /></label>
+          </div>
+
+          <div className="st-field" role="group" aria-label="Status">
+            <span>Status</span>
+            <div className="st-status">
+              <button type="button" className="st-emoji" aria-label={d.emoji ? `Status emoji ${d.emoji}, change it` : 'Pick a status emoji'} aria-haspopup="dialog" aria-expanded={emoji.isOpen} onClick={emoji.toggle}>{d.emoji || <Icon n="smile" size={18} />}</button>
+              <input id="pf-status" value={d.text} maxLength={80} onChange={(e) => set({ text: e.target.value })} aria-label="Status text" placeholder="What are you up to?" />
+              {(d.emoji || d.text) && <button type="button" className="ghost-btn" onClick={() => set({ emoji: '', text: '' })}>Clear</button>}
+            </div>
+            <div className="st-chips">{PRESETS.map((p) => <button key={p.text} type="button" className="st-chip" aria-pressed={d.emoji === p.emoji && d.text === p.text} onClick={() => set(p)}><span aria-hidden>{p.emoji}</span> {p.text}</button>)}</div>
+          </div>
+
+          <label className="st-field">
+            <span>Bio <small className={d.bio.length > PROFILE_LIMITS.bio - 20 ? 'near' : ''}>{PROFILE_LIMITS.bio - d.bio.length} left</small></span>
+            <textarea id="pf-bio" rows={3} value={d.bio} maxLength={PROFILE_LIMITS.bio} onChange={(e) => set({ bio: e.target.value })} placeholder="What you work on, and what people can ask you about." />
+          </label>
+
+          <label className="st-field"><span>Where you are</span><input id="pf-place" value={d.place} maxLength={PROFILE_LIMITS.place} onChange={(e) => set({ place: e.target.value })} placeholder="City, or office" /></label>
+          <label className="st-switch-row">
+            <span><b>Show my local time</b><small>{d.tz ? `Uses ${d.tz.replace(/_/g, ' ')}. Teammates see how far ahead or behind you are.` : 'Helps teammates in other time zones pick a good moment.'}</small></span>
+            <input type="checkbox" role="switch" className="st-switch" checked={!!d.tz} onChange={(e) => set({ tz: e.target.checked ? here() : '' })} />
+          </label>
+          {d.tz && d.tz !== here() && <button type="button" className="link-btn" onClick={() => set({ tz: here() })}>Change it to {here().replace(/_/g, ' ')}, where this device is</button>}
+
+          <div className="st-field" role="group" aria-label="Links">
+            <span>Links</span>
+            {links.map((v, i) => {
+              const bad = !!v.trim() && !cleanLink(v);
+              return (
+                <div key={i} className="st-link">
+                  <Icon n="link" size={14} />
+                  <input id={i === 0 ? 'pf-links' : undefined} type="url" inputMode="url" value={v} maxLength={PROFILE_LIMITS.link} aria-label={`Link ${i + 1}`} aria-invalid={bad} placeholder={i === 0 ? 'github.com/you' : 'Add another'} onChange={(e) => setLink(i, e.target.value)} />
+                  {v && <button type="button" className="icon-btn" aria-label={`Remove link ${i + 1}`} onClick={() => set({ links: d.links.filter((_, k) => k !== i) })}><Icon n="close" size={14} /></button>}
+                  {bad ? <small className="field-error">Not a web address yet, so it won’t be saved.</small> : v.trim() ? <small>Shows as {linkName(cleanLink(v))}</small> : null}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <aside className="st-preview" aria-label="Preview">
+          <p className="st-preview-label">What others see</p>
+          <div className="st-preview-card"><ProfileCard user={seen} online={snap.online.includes(snap.me)} self /></div>
+        </aside>
+      </div>
+      {emoji.isOpen && (
+        <Popover anchor={emoji.anchor} onClose={emoji.close} width={340} label="Status emoji">
+          <EmojiPicker onPick={(e) => { if (e.startsWith(':')) return toast('A status takes one of the standard emoji.'); set({ emoji: e }); emoji.close(); }} />
+        </Popover>
+      )}
+    </section>
+  );
+}

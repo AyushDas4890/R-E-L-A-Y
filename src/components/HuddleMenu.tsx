@@ -10,6 +10,7 @@ import { MAX_VOLUME, volumeLabel } from '../huddleVolume.ts';
 import { canModerateHuddles } from '../premium.ts';
 import { Avatar } from './Avatar.tsx';
 import { Icon } from './Icon.tsx';
+import { ProfileCard } from './ProfileCard.tsx';
 import { Modal } from './Modals.tsx';
 
 export interface MenuAt { userId: string; x: number; y: number }
@@ -121,15 +122,7 @@ export function HuddleMenu({ at, channelId, onClose }: { at: MenuAt; channelId: 
   if (profile && user) {
     return (
       <Modal title={user.name} onClose={onClose}>
-        <div className="hm-profile">
-          <Avatar user={user} size={64} />
-          <dl>
-            {user.title && <><dt>Title</dt><dd>{user.title}</dd></>}
-            <dt>Role</dt><dd>{user.role ?? 'member'}</dd>
-            {user.status.text && <><dt>Status</dt><dd>{user.status.emoji} {user.status.text}</dd></>}
-            {user.email && <><dt>Email</dt><dd>{user.email}</dd></>}
-          </dl>
-        </div>
+        <div className="hm-profile"><ProfileCard user={user} online={snap.online.includes(user.id)} self={self} /></div>
       </Modal>
     );
   }

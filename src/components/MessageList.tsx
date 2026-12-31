@@ -12,6 +12,7 @@ import { pictures } from '../pictures.ts';
 import { gistOf, isAdmin } from '../premium.ts';
 import { Avatar } from './Avatar.tsx';
 import { Icon } from './Icon.tsx';
+import { PersonButton } from './ProfileCard.tsx';
 import { confirmDialog, promptDialog, toast } from '../dialogs.ts';
 import { canStillEdit, editClosesAt, editedTitle } from '../editWindow.ts';
 import { actorFromSnapshot } from '../pipelineView.ts';
@@ -185,12 +186,12 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
   return (
     <div className={`msg ${compact ? 'compact' : ''} ${m.pinned ? 'pinned' : ''} ${Date.now() - m.ts < 8000 ? 'fresh' : ''}`} {...(editing ? {} : press)}>
       <div className="gutter">
-        {compact ? <><time className="hover-time" dateTime={new Date(m.ts).toISOString()} title={fullTime(m.ts)}>{timeLabel(m.ts)}</time>{m.pinned && <span className="gutter-pin" title="Pinned"><Icon n="pin" size={12} /></span>}</> : <Avatar user={user} />}
+        {compact ? <><time className="hover-time" dateTime={new Date(m.ts).toISOString()} title={fullTime(m.ts)}>{timeLabel(m.ts)}</time>{m.pinned && <span className="gutter-pin" title="Pinned"><Icon n="pin" size={12} /></span>}</> : <PersonButton user={user} quiet><Avatar user={user} /></PersonButton>}
       </div>
       <div className="body">
         {!compact && (
           <div className="meta">
-            <strong>{user?.name ?? 'Unknown'}</strong>
+            <PersonButton user={user}><strong>{user?.name ?? 'Unknown'}</strong></PersonButton>
             {user?.status.emoji && <span title={user.status.text}>{user.status.emoji}</span>}
             <time dateTime={new Date(m.ts).toISOString()} title={fullTime(m.ts)}>{timeLabel(m.ts)}</time>
             {m.pinned && <span className="badge"><Icon n="pin" size={12} /> Pinned</span>}

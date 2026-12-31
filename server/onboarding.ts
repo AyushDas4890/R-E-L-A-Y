@@ -19,7 +19,7 @@ export function factsFor(userId: string, db: Doc, spaces: Teamspace[]): Workspac
   const defaults = new Set(db.settings.defaultChannels);
   return {
     member: true,
-    profile: !!user.title.trim() || !!user.avatarUrl,
+    profile: !!user.title.trim() || !!user.avatarUrl || !!user.photo,
     space: spaces.some((s) => Object.hasOwn(s.members, userId)) || Object.values(db.channels).some((c) => c.kind !== 'dm' && !defaults.has(c.id) && c.members.includes(userId)),
     message: db.messages.some((m) => m.userId === userId),
   };

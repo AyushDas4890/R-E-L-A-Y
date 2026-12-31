@@ -1,0 +1,35 @@
+/* A person's profile (src/components/ProfileCard.tsx) and its banner. Theme tokens only, so every look reads. */
+.pf-banner { position: relative; overflow: hidden; aspect-ratio: 4 / 1; background: var(--raised); }
+.pf-banner > :is(svg, img) { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: cover; }
+
+/* A step away from the card's own ground, which in a dark theme is already the raised grey. */
+.pf-card { --raised: color-mix(in srgb, var(--text) 7%, var(--menu-bg, var(--surface))); overflow: hidden; border-radius: inherit; background: var(--menu-bg, var(--surface)); color: var(--text); text-align: start; }
+.pf-card-top { position: relative; display: flex; align-items: flex-start; gap: 12px; height: 48px; padding: 0 16px; }
+.pf-photo { position: relative; flex: none; display: inline-flex; align-self: flex-end; border-radius: 30%; background: var(--menu-bg, var(--surface)); box-shadow: 0 0 0 4px var(--menu-bg, var(--surface)); }
+.pf-photo .avatar { border-radius: 30%; }
+.pf-dot { position: absolute; right: -4px; bottom: -4px; width: 14px; height: 14px; border-radius: 50%; border: 3px solid var(--menu-bg, var(--surface)); background: #80848e; }
+.pf-dot.on { background: #23a55a; }
+/* What they are up to, said by the photo. */
+.pf-note { position: relative; display: flex; gap: 6px; max-width: 100%; margin: 10px 0 0; padding: 5px 10px; border-radius: 12px; background: var(--raised); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+.pf-card-top .pf-note { min-width: 0; }
+.pf-note span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-note::before { content: ''; position: absolute; left: -7px; bottom: 1px; width: 7px; height: 7px; border-radius: 35%; background: inherit; }
+.pf-card-body { display: grid; gap: 10px; padding: 14px 16px 16px; overflow-wrap: anywhere; }
+.pf-card-body > * { margin: 0; }
+.pf-card-body h3 { font-size: 20px; line-height: 24px; }
+.pf-sub { margin-top: -8px !important; font-size: 13px; line-height: 18px; color: var(--muted); }
+.pf-title { font-size: 14px; line-height: 20px; font-weight: 600; }
+.pf-bio { font-size: 14px; line-height: 21px; white-space: pre-wrap; }
+.pf-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; line-height: 18px; }
+.pf-fact { display: inline-flex; align-items: center; gap: 6px; }
+.pf-fact .icon { color: var(--muted); }
+.pf-links { display: flex; flex-wrap: wrap; gap: 6px; }
+.pf-links a { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border-radius: 8px; background: var(--raised); color: var(--text); font-size: 13px; font-weight: 500; text-decoration: none; }
+.pf-links a:hover { background: var(--hover); text-decoration: underline; }
+.pf-card-actions { display: grid; padding-top: 4px; }
+
+/* From a name or photo in a chat */
+.pf-person { display: inline-flex; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; border-radius: 6px; }
+.meta .pf-person:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+.pf-pop.popover[data-popover] { padding: 0; overflow: hidden auto; border-radius: 16px; }
+.pf-pop .send-btn { padding: 8px 16px; }

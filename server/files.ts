@@ -3,6 +3,7 @@
 // be private. Without Supabase, files stay inline as data URLs.
 import { randomUUID } from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { PROFILE_LIMITS } from '../src/profile.ts';
 import type { FileAttachment } from '../src/types.ts';
 
 export const BUCKET = 'relay-files';
@@ -48,6 +49,13 @@ export function cleanUpload(raw: unknown): FileAttachment | null {
   if (size > MAX_FILE_BYTES) return null;
   const type = typeof f.type === 'string' ? f.type.slice(0, 100) : '';
   return { name: String(f.name ?? 'file').slice(0, 200) || 'file', type, size, dataUrl: f.dataUrl };
+}
+
+// A banner or photo for a profile: a picture browsers can only show, never run (so no SVG), under a plain name.
+export function cleanPicture(raw: unknown, name: string): FileAttachment | null {
+  const file = cleanUpload(raw);
+  const kind = /^data:image\/(png|jpeg|webp);base64,/i.exec(file?.dataUrl ?? '')?.[1].toLowerCase();
+  return file && kind && file.size > 0 && file.size <= PROFILE_LIMITS.pictureBytes ? { ...file, type: `image/${kind}`, name: `${name}.${kind === 'jpeg' ? 'jpg' : kind}` } : null;
 }
 
 export const inlineFiles: FileStore = {

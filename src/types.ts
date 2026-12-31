@@ -12,6 +12,9 @@ export interface UserStatus {
 
 export type Role = 'owner' | 'admin' | 'member' | 'guest';
 
+// `href`, not `link`: an address in a field named link is treated as a stored file of ours (server/links.ts).
+export interface ProfileLink { href: string }
+
 export interface User {
   id: string;
   name: string;
@@ -20,7 +23,18 @@ export interface User {
   status: UserStatus;
   bot?: boolean;
   role?: Role;
+  // From the sign-in provider, read again at every sign-in. `photo` is their own choice and wins over it.
   avatarUrl?: string;
+  // Kept as `url` and `cover`, so that links to uploads are renewed on the way out (server/links.ts).
+  photo?: { url: string };
+  // The banner on their profile: `preset:<id>` (src/profile.ts) or an uploaded picture.
+  cover?: string;
+  bio?: string;
+  pronouns?: string;
+  place?: string;
+  // Their time zone, only when they chose to show their local time.
+  tz?: string;
+  links?: ProfileLink[];
   email?: string;
   // Left or was removed. Kept so old messages still show a name; hidden from people lists.
   inactive?: boolean;
@@ -791,7 +805,9 @@ export type ClientEvent =
   | { t: 'leave'; channelId: string }
   | { t: 'openDM'; userId: string }
   | { t: 'typing'; channelId: string }
-  | { t: 'profile'; name?: string; title?: string; status?: UserStatus }
+  | { t: 'profile'; name?: string; title?: string; status?: UserStatus; bio?: string; pronouns?: string; place?: string; tz?: string; cover?: string; links?: string[] }
+  // A banner or photo, already cut to size; null takes it away.
+  | { t: 'profilePicture'; kind: 'cover' | 'photo'; file: { name: string; type: string; size: number; dataUrl: string } | null }
   | { t: 'canvas'; channelId: string; content: string }
   | { t: 'workflows'; list: Workflow[] }
   | { t: 'schedule'; channelId: string; text: string; at: number }
