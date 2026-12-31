@@ -8,6 +8,7 @@ import { RoleLimit } from './RolesTab.tsx';
 import { Composer } from './Composer.tsx';
 import { MessageList, MessageRow } from './MessageList.tsx';
 import { Avatar } from './Avatar.tsx';
+import { PersonButton } from './ProfileCard.tsx';
 import { Icon } from './Icon.tsx';
 
 // The frame every side panel shares: a title with where it belongs, its actions, and close. Focus moves in when it
@@ -206,7 +207,7 @@ export function DetailsPanel({ channelId, onClose }: { channelId: string; onClos
         <h4>Members <span>{ch.members.length}</span></h4>
         {ch.members.map((id) => (
           <div key={id} className="member">
-            <Avatar user={snap.users[id]} size={24} online={snap.online.includes(id)} /> <span className="member-name">{personLabel(snap.users[id], snap.users)}</span>
+            <Avatar user={snap.users[id]} size={24} online={snap.online.includes(id)} /> <PersonButton user={snap.users[id]} className="member-name">{personLabel(snap.users[id], snap.users)}</PersonButton>
             {snap.users[id]?.role === 'guest' && <span className="badge">guest</span>}
             <small>{snap.users[id]?.title}</small>
           </div>

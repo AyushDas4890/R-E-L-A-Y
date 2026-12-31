@@ -7,7 +7,7 @@ import type { User } from '../../types.ts';
 import { Avatar } from '../Avatar.tsx';
 import { Banner } from '../Banner.tsx';
 import { Icon } from '../Icon.tsx';
-import { ProfileLinks, StatusNote, Whereabouts } from '../ProfileCard.tsx';
+import { Background, hasBackground, ProfileLinks, StatusNote, Whereabouts } from '../ProfileCard.tsx';
 
 export interface PictureTools { can: boolean; busy: PictureKind | null; pick: (kind: PictureKind) => void; edit: (kind: PictureKind, file: File) => void; remove: (kind: PictureKind) => void }
 
@@ -37,13 +37,16 @@ export function AccountTab({ me, pictures, onEdit }: { me: User; pictures: Pictu
       <div className={`st-hero ${over ? 'over' : ''}`} onDragOver={(e) => { if (pictures.can && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true); } }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false); }} onDrop={pictures.can ? drop : undefined}>
         <div className="st-hero-banner">
           <Banner cover={me.cover} color={me.color} />
-          <button type="button" className="st-hero-change" onClick={() => onEdit('banner')}><Icon n="pencil" size={14} /> {pictures.busy === 'cover' ? 'Saving…' : 'Change banner'}</button>
+          <div className="st-hero-change">
+            {pictures.can && <button type="button" disabled={pictures.busy === 'cover'} onClick={() => pictures.pick('cover')}><Icon n="image" size={14} /> {pictures.busy === 'cover' ? 'Saving…' : 'Upload a banner'}</button>}
+            <button type="button" onClick={() => onEdit('banner')}><Icon n="grid" size={14} /> Choose one</button>
+          </div>
           {over && <p className="st-drop">Drop it to make it your banner</p>}
         </div>
         <div className="st-hero-row">
           <button type="button" className="pf-photo st-hero-photo" disabled={!pictures.can} aria-label="Change your photo" title={pictures.can ? 'Change your photo' : undefined} onClick={() => pictures.pick('photo')}>
             <Avatar user={me} size={124} />
-            {pictures.can && <span className="st-photo-veil"><Icon n="pencil" size={20} /></span>}
+            {pictures.can && <span className="st-photo-veil">{pictures.busy === 'photo' ? 'Saving…' : 'Change'}</span>}
             <i className={`pf-dot ${snap.online.includes(snap.me) ? 'on' : ''}`} />
           </button>
           <StatusNote user={me} />
@@ -56,6 +59,7 @@ export function AccountTab({ me, pictures, onEdit }: { me: User; pictures: Pictu
           {(me.place || me.tz) && <p className="pf-facts"><Whereabouts user={me} self /></p>}
           <ProfileLinks user={me} />
         </div>
+        {hasBackground(me) && <div className="st-hero-more"><Background user={me} /></div>}
         <dl className="st-counts">{counts.map((c) => <div key={c.many}><dt>{c.n === 1 ? c.one : c.many}</dt><dd>{c.n}</dd></div>)}</dl>
       </div>
 

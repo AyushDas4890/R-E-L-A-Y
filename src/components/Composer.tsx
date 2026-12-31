@@ -1,3 +1,4 @@
+import { usePersonal } from '../personal.ts';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ClipboardEvent, KeyboardEvent } from 'react';
 import type { FileAttachment } from '../types.ts';
@@ -169,6 +170,7 @@ export function Composer({
   const at = Math.min(chosen, options.length - 1);
   const listId = `composer-menu-${threadId ?? channelId}`;
 
+  const { enterSends } = usePersonal();
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     // Still choosing a character in an input method: every key belongs to it.
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -191,7 +193,7 @@ export function Composer({
         return;
       }
     }
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey || (enterSends && !e.shiftKey))) {
       e.preventDefault();
       submit();
     }
@@ -461,7 +463,7 @@ export function Composer({
             </>
           )}
           <span className="spacer" />
-          <span className="composer-hint" aria-hidden="true"><kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span>
+          <span className="composer-hint" aria-hidden="true">{enterSends ? <><kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd></> : <><kbd>Ctrl</kbd>+<kbd>Enter</kbd> to send · <kbd>Enter</kbd></>} new line</span>
           {onSchedule && (
             <button className="ghost-btn" aria-label="Schedule" title="Schedule" disabled={!text.trim()} onClick={() => { const why = problem(); setFileError(why); if (!why) onSchedule(written(), () => { setText(''); setMentions([]); }); }}>
               <Icon n="clock" /> <span className="btn-label">Schedule</span>

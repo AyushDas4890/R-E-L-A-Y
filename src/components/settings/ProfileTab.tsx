@@ -1,18 +1,21 @@
 // Editing your profile, with the card others open right beside it. Banner and photo are saved as they are picked; the
 // words wait for "Save changes".
-import { BANNERS, cleanLink, linkName, PROFILE_LIMITS } from '../../profile.ts';
+import { useState } from 'react';
+import { BANNERS, cleanLink, cleanStints, linkName, PROFILE_LIMITS, type BannerKind } from '../../profile.ts';
 import { toast } from '../../dialogs.ts';
 import { useRelayCtx } from '../../ctx.ts';
-import type { User } from '../../types.ts';
+import type { Stint, User } from '../../types.ts';
 import { Avatar } from '../Avatar.tsx';
 import { Banner } from '../Banner.tsx';
 import { Icon } from '../Icon.tsx';
 import { ProfileCard } from '../ProfileCard.tsx';
 import { Popover, usePopover } from '../ui/Popover.tsx';
 import { EmojiPicker } from '../../views.tsx';
+import { Pick } from './parts.tsx';
+import { SkillsEditor, StintsEditor } from './BackgroundEditor.tsx';
 import type { PictureTools } from './AccountTab.tsx';
 
-export interface Draft { name: string; title: string; emoji: string; text: string; bio: string; pronouns: string; place: string; tz: string; links: string[] }
+export interface Draft { name: string; title: string; emoji: string; text: string; bio: string; pronouns: string; place: string; tz: string; links: string[]; work: Stint[]; study: Stint[]; skills: string[] }
 
 const PRESETS = [
   { emoji: '🎯', text: 'Focusing' },
@@ -27,9 +30,12 @@ const here = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 export function ProfileTab({ me, draft: d, set, pictures }: { me: User; draft: Draft; set: (patch: Partial<Draft>) => void; pictures: PictureTools }) {
   const { snap, send } = useRelayCtx();
   const emoji = usePopover();
+  const [kind, setKind] = useState<BannerKind>(() => BANNERS.find((b) => `preset:${b.id}` === me.cover)?.kind ?? 'drawn');
+  const current = BANNERS.find((b) => `preset:${b.id}` === me.cover);
+  const credit = current && 'by' in current ? `${current.label}: ${current.by}.` : '';
   const uploaded = !!me.cover && !me.cover.startsWith('preset:');
   const links = [...d.links, ...(d.links.length < PROFILE_LIMITS.links ? [''] : [])];
-  const seen: User = { ...me, name: d.name.trim() || me.name, title: d.title, status: { emoji: d.emoji, text: d.text }, bio: d.bio, pronouns: d.pronouns, place: d.place, tz: d.tz, links: d.links.map(cleanLink).filter(Boolean).map((href) => ({ href })) };
+  const seen: User = { ...me, name: d.name.trim() || me.name, title: d.title, status: { emoji: d.emoji, text: d.text }, bio: d.bio, pronouns: d.pronouns, place: d.place, tz: d.tz, links: d.links.map(cleanLink).filter(Boolean).map((href) => ({ href })), work: cleanStints(d.work, PROFILE_LIMITS.work), study: cleanStints(d.study, PROFILE_LIMITS.study), skills: d.skills };
   const setLink = (i: number, v: string) => { const next = [...d.links]; next[i] = v; set({ links: next }); };
   return (
     <section className="st-page">
@@ -40,19 +46,21 @@ export function ProfileTab({ me, draft: d, set, pictures }: { me: User; draft: D
         <div className="st-form">
           <fieldset>
             <legend id="pf-banner" tabIndex={-1}>Banner</legend>
+            <Pick label="Kind of banner" value={kind} list={[['drawn', 'Drawn'], ['art', 'Art'], ['space', 'Space']]} onPick={setKind} />
             <div className="st-banners" role="radiogroup" aria-labelledby="pf-banner">
               {pictures.can && (
                 <button type="button" className={`st-banner upload ${uploaded ? 'on' : ''}`} role="radio" aria-checked={uploaded} disabled={pictures.busy === 'cover'} onClick={() => pictures.pick('cover')}>
                   {uploaded ? <Banner cover={me.cover} color={me.color} /> : <span className="st-banner-plus"><Icon n="image" size={18} /></span>}
-                  <span>{pictures.busy === 'cover' ? 'Saving…' : uploaded ? 'Replace yours' : 'Upload'}</span>
+                  <span>{pictures.busy === 'cover' ? 'Saving…' : uploaded ? 'Replace yours' : 'Upload your own'}</span>
                 </button>
               )}
-              {BANNERS.map((b) => {
+              {BANNERS.filter((b) => b.kind === kind).map((b) => {
                 const cover = b.id ? `preset:${b.id}` : '';
                 const on = (me.cover ?? '') === cover;
-                return <button key={b.id} type="button" className={`st-banner ${on ? 'on' : ''}`} role="radio" aria-checked={on} onClick={() => send({ t: 'profile', cover })}><Banner cover={cover} color={me.color} /><span>{b.label}</span></button>;
+                return <button key={b.id} type="button" className={`st-banner ${on ? 'on' : ''}`} title={'by' in b ? b.by : undefined} role="radio" aria-checked={on} onClick={() => send({ t: 'profile', cover })}><Banner cover={cover} color={me.color} /><span>{b.label}</span></button>;
               })}
             </div>
+            {credit && <p className="st-hint st-credit">{credit}</p>}
           </fieldset>
 
           <fieldset className="st-photo-row">
@@ -109,6 +117,11 @@ export function ProfileTab({ me, draft: d, set, pictures }: { me: User; draft: D
               );
             })}
           </div>
+
+          <h3 className="st-part">Background</h3>
+          <StintsEditor id="pf-work" title="Experience" add="Add a job" what="Role" where="Company" examples={['ML Engineer', 'Northwind Labs']} max={PROFILE_LIMITS.work} list={d.work} onChange={(work) => set({ work })} />
+          <StintsEditor title="Education" add="Add a school" what="What you studied" where="School" examples={['BSc Computer Science', 'University']} max={PROFILE_LIMITS.study} list={d.study} onChange={(study) => set({ study })} />
+          <SkillsEditor list={d.skills} onChange={(skills) => set({ skills })} />
         </div>
 
         <aside className="st-preview" aria-label="Preview">

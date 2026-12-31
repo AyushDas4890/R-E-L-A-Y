@@ -1,5 +1,6 @@
 // What someone wrote but hasn't sent: drafts, which wait in this browser (src/unsent.ts), and messages that go out
 // later, which wait on the server.
+import { clockOptions } from '../personal.ts';
 import { useSyncExternalStore } from 'react';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Heading } from '@astryxdesign/core/Heading';
@@ -19,7 +20,7 @@ import { Icon } from './Icon.tsx';
 import { PageFrame } from './ui/PageHeader.tsx';
 import { Rows, When } from './ui/Rows.tsx';
 
-const later = (at: number) => new Date(at).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const later = (at: number) => new Date(at).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', ...clockOptions() });
 
 export function DraftsView() {
   const { snap, send, openChannel, loadThread } = useRelayCtx();

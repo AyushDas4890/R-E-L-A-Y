@@ -24,6 +24,13 @@ test('what one person writes on their profile, the others see', async () => {
   assert.deepEqual([seen().title, seen().bio, seen().cover], ['ML Engineer', 'I train models.', 'preset:code'], 'the rest stays');
 });
 
+test('experience, education and skills reach the others, cleaned', async () => {
+  await ann.ask({ t: 'profile', work: [{ what: 'ML Engineer', where: 'Northwind', from: 2023, to: null }, { what: '', where: '', from: 2020, to: null }], study: [{ what: 'BSc', where: 'Chalmers', from: 2018, to: 2021 }], skills: ['PyTorch', 'pytorch', 'SQL'] }, 200);
+  assert.deepEqual([seen().work.length, seen().study[0].where, seen().skills], [1, 'Chalmers', ['PyTorch', 'SQL']]);
+  await ann.ask({ t: 'profile', work: [] }, 200);
+  assert.deepEqual([seen().work, seen().skills.length], [[], 2]);
+});
+
 test('a banner and a photo can be uploaded and taken away', async () => {
   await ann.ask({ t: 'profilePicture', kind: 'cover', file: file(PNG) }, 200);
   await ann.ask({ t: 'profilePicture', kind: 'photo', file: file(PNG) }, 200);

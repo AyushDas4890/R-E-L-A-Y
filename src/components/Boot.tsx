@@ -1,3 +1,4 @@
+import { calm } from '../personal.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { LogoMark } from './LogoIntro.tsx';
 import { Robot } from './Robot.tsx';
@@ -17,7 +18,7 @@ interface Props {
 }
 
 const OPEN_MS = 850;
-const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const still = calm;
 
 // React has let go of the screen. Put it back on top for a moment and play the opening (boot.css, .is-leaving).
 function playOpening(el: HTMLElement): void {

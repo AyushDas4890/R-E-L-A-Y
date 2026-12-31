@@ -4,39 +4,62 @@ import { useEffect, useRef, useState } from 'react';
 import { useRelayCtx } from '../ctx.ts';
 import type { Appearance } from '../appearance.ts';
 import { confirmDialog, toast } from '../dialogs.ts';
-import { cleanLink, type PictureKind } from '../profile.ts';
+import { cleanLink, cleanSkills, cleanStints, PROFILE_LIMITS, type PictureKind } from '../profile.ts';
 import { trapTab } from '../trapTab.ts';
 import type { User } from '../types.ts';
 import { AppearanceSettings } from './Appearance.tsx';
 import { Avatar } from './Avatar.tsx';
 import { Icon, type IconName } from './Icon.tsx';
 import { AccountTab, type PictureTools } from './settings/AccountTab.tsx';
+import { AccessibilityTab, MessagesTab, PrivacyTab, WorkspaceTab, type Place } from './settings/MoreTabs.tsx';
 import { NotificationsTab } from './settings/NotificationsTab.tsx';
 import { PictureEditor } from './settings/PictureEditor.tsx';
 import { ProfileTab, type Draft } from './settings/ProfileTab.tsx';
 import { ShortcutsTab } from './settings/ShortcutsTab.tsx';
+import { SoundTab } from './settings/SoundTab.tsx';
+import { landingUrl } from '../landing.ts';
 import '../settings.css';
 
-export type SettingsTab = 'account' | 'profile' | 'appearance' | 'notifications' | 'keybinds';
+export type SettingsTab = 'account' | 'profile' | 'privacy' | 'appearance' | 'messages' | 'sound' | 'notifications' | 'accessibility' | 'keybinds' | 'workspace';
 
 const TABS: { group: string; tabs: { id: SettingsTab; label: string; icon: IconName }[] }[] = [
-  { group: 'You', tabs: [{ id: 'account', label: 'Account', icon: 'user' }, { id: 'profile', label: 'Profile', icon: 'pencil' }] },
-  { group: 'This app', tabs: [{ id: 'appearance', label: 'Appearance', icon: 'moon' }, { id: 'notifications', label: 'Notifications', icon: 'bell' }, { id: 'keybinds', label: 'Shortcuts', icon: 'command' }] },
+  { group: 'You', tabs: [{ id: 'account', label: 'Account', icon: 'user' }, { id: 'profile', label: 'Profile', icon: 'pencil' }, { id: 'privacy', label: 'Privacy', icon: 'lock' }] },
+  { group: 'This app', tabs: [
+    { id: 'appearance', label: 'Appearance', icon: 'moon' }, { id: 'messages', label: 'Messages', icon: 'message' }, { id: 'notifications', label: 'Notifications', icon: 'bell' }, { id: 'sound', label: 'Sound and video', icon: 'mic' },
+    { id: 'accessibility', label: 'Accessibility', icon: 'smile' }, { id: 'keybinds', label: 'Shortcuts', icon: 'command' },
+  ] },
+  { group: 'Your team', tabs: [{ id: 'workspace', label: 'Workspace', icon: 'building' }] },
 ];
+// What "Find a setting" knows: the words on a page, the page, and the field to go to on Profile.
+const FIND: [string, SettingsTab, string?][] = [
+  ['Handle', 'account'], ['Email address', 'account'], ['Your role', 'account'],
+  ['Banner, cover picture', 'profile', 'banner'], ['Photo, profile picture, avatar', 'profile', 'photo'], ['Display name', 'profile'], ['Job title', 'profile', 'title'], ['Pronouns', 'profile'], ['Status', 'profile', 'status'], ['Bio', 'profile', 'bio'], ['Location', 'profile', 'place'], ['Links', 'profile', 'links'], ['Experience', 'profile', 'work'], ['Education', 'profile', 'work'], ['Skills', 'profile', 'skills'],
+  ['Local time, time zone', 'privacy'], ['Blocked people', 'privacy'], ['Clear recent searches', 'privacy'], ['Delete my account', 'privacy'],
+  ['Theme, dark mode', 'appearance'], ['Accent colour', 'appearance'], ['Background image', 'appearance'], ['Density, compact', 'appearance'], ['Window frame', 'appearance'],
+  ['Enter key sends', 'messages'], ['Clock, 24-hour time', 'messages'], ['Link previews', 'messages'],
+  ['Pause notifications, do not disturb', 'notifications'], ['Email notifications', 'notifications'], ['Desktop alerts', 'notifications'], ['Channel alerts, mute', 'notifications'],
+  ['Microphone', 'sound'], ['Speaker', 'sound'], ['Camera', 'sound'],
+  ['Text size', 'accessibility'], ['Underline links', 'accessibility'], ['Less motion, animations', 'accessibility'],
+  ['Keyboard shortcuts', 'keybinds'],
+  ['Invite people', 'workspace'], ['Members', 'workspace'], ['Roles and permissions', 'workspace'], ['Spaces', 'workspace'], ['Plan', 'workspace'], ['Leave workspace', 'workspace'],
+];
+const labelOf = (id: SettingsTab) => TABS.flatMap((g) => g.tabs).find((t) => t.id === id)!;
 const NOBODY: User = { id: '', name: 'User', title: '', color: '#5865F2', status: { emoji: '', text: '' } };
 
-const saved = (u: User): Draft => ({ name: u.name, title: u.title, emoji: u.status?.emoji ?? '', text: u.status?.text ?? '', bio: u.bio ?? '', pronouns: u.pronouns ?? '', place: u.place ?? '', tz: u.tz ?? '', links: (u.links ?? []).map((l) => l.href) });
+const saved = (u: User): Draft => ({ name: u.name, title: u.title, emoji: u.status?.emoji ?? '', text: u.status?.text ?? '', bio: u.bio ?? '', pronouns: u.pronouns ?? '', place: u.place ?? '', tz: u.tz ?? '', links: (u.links ?? []).map((l) => l.href), work: u.work ?? [], study: u.study ?? [], skills: u.skills ?? [] });
 // As the server will keep it, so that a stray space or a half-typed link doesn't count as a change.
-const tidy = (d: Draft, me: User): Draft => ({ ...d, name: d.name.trim() || me.name, title: d.title.trim(), text: d.text.trim(), bio: d.bio.trim(), pronouns: d.pronouns.trim(), place: d.place.trim(), links: [...new Set(d.links.map(cleanLink).filter(Boolean))] });
+const tidy = (d: Draft, me: User): Draft => ({ ...d, name: d.name.trim() || me.name, title: d.title.trim(), text: d.text.trim(), bio: d.bio.trim(), pronouns: d.pronouns.trim(), place: d.place.trim(), links: [...new Set(d.links.map(cleanLink).filter(Boolean))], work: cleanStints(d.work, PROFILE_LIMITS.work), study: cleanStints(d.study, PROFILE_LIMITS.study), skills: cleanSkills(d.skills) });
 
 interface Props {
   onClose: () => void;
   appearance: Appearance;
   onSignOut?: () => void;
+  // Opens another window of the app in place of settings.
+  onGo: (to: Place) => void;
   initialTab?: SettingsTab;
 }
 
-export function UserSettings({ onClose, appearance, onSignOut, initialTab = 'account' }: Props) {
+export function UserSettings({ onClose, appearance, onSignOut, onGo, initialTab = 'account' }: Props) {
   const { snap, send, online } = useRelayCtx();
   const me = snap.users[snap.me] ?? NOBODY;
   const [tab, setTab] = useState<SettingsTab>(initialTab);
@@ -47,7 +70,7 @@ export function UserSettings({ onClose, appearance, onSignOut, initialTab = 'acc
   const next = tidy(draft, me);
   const hasChanges = JSON.stringify(next) !== JSON.stringify(tidy(saved(me), me));
   const save = () => {
-    send({ t: 'profile', name: next.name, title: next.title, status: { emoji: next.emoji, text: next.text }, bio: next.bio, pronouns: next.pronouns, place: next.place, tz: next.tz, links: next.links });
+    send({ t: 'profile', name: next.name, title: next.title, status: { emoji: next.emoji, text: next.text }, bio: next.bio, pronouns: next.pronouns, place: next.place, tz: next.tz, links: next.links, work: next.work, study: next.study, skills: next.skills });
     setEdits(next);
   };
 
@@ -75,10 +98,12 @@ export function UserSettings({ onClose, appearance, onSignOut, initialTab = 'acc
   }, [busy]);
 
   // Leaving with edits asks first: Escape is easy to press by accident.
-  const close = async () => {
-    if (hasChanges && !(await confirmDialog({ title: 'Leave without saving?', message: 'Your profile changes will be lost.', confirmLabel: 'Leave', danger: true }))) return;
-    onClose();
-  };
+  const mayLeave = async () => !hasChanges || confirmDialog({ title: 'Leave without saving?', message: 'Your profile changes will be lost.', confirmLabel: 'Leave', danger: true });
+  const close = async () => { if (await mayLeave()) onClose(); };
+  const go = async (to: Place) => { if (await mayLeave()) onGo(to); };
+  const [query, setQuery] = useState('');
+  const words = query.trim().toLowerCase();
+  const found = words ? FIND.filter(([name, id]) => `${name} ${labelOf(id).label}`.toLowerCase().includes(words)).slice(0, 9) : [];
   const signOut = async () => {
     if (await confirmDialog({ title: 'Sign out of Relay?', message: 'You can sign back in with the same account at any time.', confirmLabel: 'Sign out', danger: true })) onSignOut?.();
   };
@@ -123,13 +148,31 @@ export function UserSettings({ onClose, appearance, onSignOut, initialTab = 'acc
     el?.scrollIntoView({ block: 'center' });
   }, [tab]);
   const editProfile = (at?: string) => { field.current = at ?? null; setTab('profile'); };
+  const open = (id: SettingsTab, at?: string) => {
+    setQuery('');
+    if (id === tab && at) { const el = document.getElementById(`pf-${at}`); el?.focus({ preventScroll: true }); el?.scrollIntoView({ block: 'center' }); } else { field.current = at ?? null; setTab(id); }
+  };
 
   return (
     <div ref={layer} className="st-layer" role="dialog" aria-modal="true" aria-label="Settings" onKeyDown={trapTab}>
       <aside className="st-side">
         <nav className="st-nav" aria-label="Settings">
           <div className="st-me"><Avatar user={me} size={40} /><div><b>{me.name}</b><small>{snap.workspace.name}</small></div></div>
-          {TABS.map((g) => (
+          <div className="st-search st-find">
+            <Icon n="search" size={15} />
+            <input type="text" aria-label="Find a setting" placeholder="Find a setting" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => {
+              if (e.key === 'Enter' && found[0]) open(found[0][1], found[0][2]);
+              // Escape empties the box first, and closes settings only after that.
+              else if (e.key === 'Escape' && query) { e.preventDefault(); e.stopPropagation(); setQuery(''); }
+            }} />
+          </div>
+          {words && (
+            <div className="st-group" role="group" aria-label="Results">
+              {found.map(([name, id, at]) => <button key={name} type="button" className="st-tab" onClick={() => open(id, at)}><Icon n={labelOf(id).icon} size={18} /><span>{name.split(',')[0]}<small>{labelOf(id).label}</small></span></button>)}
+              {!found.length && <p className="st-hint st-nothing">Nothing called “{query.trim()}”.</p>}
+            </div>
+          )}
+          {!words && TABS.map((g) => (
             <div key={g.group} className="st-group" role="group" aria-label={g.group}>
               <div className="st-group-label" aria-hidden>{g.group}</div>
               {g.tabs.map((t) => (
@@ -140,7 +183,10 @@ export function UserSettings({ onClose, appearance, onSignOut, initialTab = 'acc
               ))}
             </div>
           ))}
-          {onSignOut && <div className="st-group st-out"><button type="button" className="st-tab logout" onClick={() => void signOut()}><Icon n="logout" size={18} /><span>Sign out</span></button></div>}
+          <div className="st-group st-out">
+            <a className="st-tab" href={landingUrl('/help')} target="_blank" rel="noopener"><Icon n="globe" size={18} /><span>Help center</span><Icon n="external" size={13} /></a>
+            {onSignOut && <button type="button" className="st-tab logout" onClick={() => void signOut()}><Icon n="logout" size={18} /><span>Sign out</span></button>}
+          </div>
         </nav>
       </aside>
 
@@ -150,6 +196,11 @@ export function UserSettings({ onClose, appearance, onSignOut, initialTab = 'acc
           {tab === 'profile' && <ProfileTab me={me} draft={draft} set={(p) => setEdits((e) => ({ ...e, ...p }))} pictures={pictures} />}
           {tab === 'appearance' && <AppearanceSettings a={appearance} />}
           {tab === 'notifications' && <NotificationsTab />}
+          {tab === 'privacy' && <PrivacyTab me={me} />}
+          {tab === 'messages' && <MessagesTab />}
+          {tab === 'sound' && <SoundTab />}
+          {tab === 'accessibility' && <AccessibilityTab />}
+          {tab === 'workspace' && <WorkspaceTab me={me} onGo={(to) => void go(to)} />}
           {tab === 'keybinds' && <ShortcutsTab />}
         </div>
         {hasChanges && (

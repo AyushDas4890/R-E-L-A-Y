@@ -1,4 +1,5 @@
 // What a message can carry besides its text: a forwarded message, a poll, and a preview of a message it links to.
+import { clockOptions } from '../personal.ts';
 import { useEffect, useReducer } from 'react';
 import { useRelayCtx } from '../ctx.ts';
 import { channelLabel, fileSize, RichText, safeUrl, timeLabel } from '../format.tsx';
@@ -7,7 +8,7 @@ import type { Forwarded, Message, Snapshot } from '../types.ts';
 import { Avatar } from './Avatar.tsx';
 import { Icon } from './Icon.tsx';
 
-const when = (ts: number) => new Date(ts).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const when = (ts: number) => new Date(ts).toLocaleString([], { month: 'short', day: 'numeric', ...clockOptions() });
 // Only named when this person can see the channel.
 const place = (snap: Snapshot, channelId: string) => {
   const ch = snap.channels[channelId];

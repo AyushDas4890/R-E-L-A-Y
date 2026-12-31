@@ -6,6 +6,7 @@ import type { Channel, User, UserGroup } from './types.ts';
 import { personLabel } from './sidebar.ts';
 import { customName, emojiUrl } from './customEmoji.ts';
 import { messageLinkId } from './messageLink.ts';
+import { clockOptions, personal } from './personal.ts';
 
 export const EMOJI = ['👍', '❤️', '😂', '🎉', '🙏', '👀', '🔥', '✅', '🚀', '😮', '😢', '💯'];
 
@@ -23,9 +24,11 @@ export function Emoji({ value }: { value: string }) {
 }
 
 // Kept, because making a formatter is slow and every message on screen asks for a time.
-const clock = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' });
+let clock: { of: string; f: Intl.DateTimeFormat } | null = null;
 export function timeLabel(ts: number): string {
-  return clock.format(ts);
+  const of = personal().clock;
+  if (clock?.of !== of) clock = { of, f: new Intl.DateTimeFormat([], clockOptions()) };
+  return clock.f.format(ts);
 }
 
 export const fileSize = (bytes: number): string => (bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);

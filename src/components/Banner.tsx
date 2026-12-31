@@ -2,7 +2,7 @@
 // drawings are made of plain shapes here, so they are sharp at any size and nothing has to be fetched for them. Their
 // weight sits to the right: the photo covers the lower left.
 import { memo, useId, type ReactNode } from 'react';
-import type { BannerId } from '../profile.ts';
+import { BANNERS, type BannerId } from '../profile.ts';
 import { pictures } from '../pictures.ts';
 
 // The same scatter every time, so that a banner doesn't change between two drawings of it.
@@ -174,6 +174,107 @@ function scene(id: BannerId, g: string, color: string): ReactNode {
           ))}
         </>
       );
+    case 'desert':
+      return (
+        <>
+          <defs><linearGradient id={g} x2="0" y2="1"><stop stopColor="#2b5d73" /><stop offset=".6" stopColor="#e9a178" /><stop offset="1" stopColor="#ffd9a0" /></linearGradient></defs>
+          <rect width="1600" height="400" fill={`url(#${g})`} />
+          <circle cx="1080" cy="206" r="70" fill="#fff0cf" />
+          <path d="M0 250 h170 l24 -86 h120 l30 86 h250 l16 -40 h76 l20 40 h410 l28 -112 h150 l26 112 h280 V400 H0Z" fill="#a8483a" />
+          <path d="M0 300 Q360 232 760 296 T1600 272 V400 H0Z" fill="#d97a4a" />
+          <path d="M0 354 Q420 292 900 352 T1600 330 V400 H0Z" fill="#f2b06a" />
+          {([[720, 356, 1.15], [1330, 348, 1.5], [1490, 362, .9]] as const).map(([x, y, s]) => <path key={x} transform={`translate(${x} ${y}) scale(${s})`} d="M0 0 V-96 M0 -34 h-24 v-30 M0 -48 h26 v-34" fill="none" stroke="#1f4a3e" strokeWidth="13" strokeLinecap="round" strokeLinejoin="round" />)}
+        </>
+      );
+    case 'metro': {
+      const lines: [string, string, [number, number][]][] = [
+        ['#e4472e', 'M-20 90 H420 L560 230 H1010 L1130 110 H1620', [[240, 90], [420, 90], [560, 230], [800, 230], [1010, 230], [1290, 110], [1470, 110]]],
+        ['#1f6fb2', 'M-20 310 H300 L460 150 H880 L1080 350 H1620', [[140, 310], [460, 150], [680, 150], [1080, 350], [1300, 350], [1500, 350]]],
+        ['#2b8a5f', 'M640 -20 V130 L740 230 V420', [[640, 60], [740, 330]]],
+        ['#f2a71b', 'M1220 -20 V210 L1120 310 H860 L770 400', [[1220, 40], [960, 310]]],
+        ['#7b4fb0', 'M1400 420 V220 L1500 120 V-20', [[1400, 280]]],
+      ];
+      return (
+        <>
+          <rect width="1600" height="400" fill="#f7f3ea" />
+          {lines.map(([c, d]) => <path key={c} d={d} fill="none" stroke={c} strokeWidth="17" strokeLinejoin="round" />)}
+          {lines.flatMap(([c, , stops]) => stops.map(([x, y]) => <circle key={`${c}${x}`} cx={x} cy={y} r="13" fill="#fff" stroke="#1d1210" strokeWidth="6" />))}
+        </>
+      );
+    }
+    case 'arcade': {
+      // A small game, in 20-unit pixels.
+      const px = (rows: string[], x: number, y: number, c: string) => rows.flatMap((row, j) => [...row].map((v, i) => v === '#' && <rect key={`${x}-${i}-${j}`} x={x + i * 12} y={y + j * 12} width="12.5" height="12.5" fill={c} />));
+      const bug = ['..#.....#..', '...#...#...', '..#######..', '.##.###.##.', '###########', '#.#######.#', '#.#.....#.#', '...##.##...'];
+      const squid = ['...##...', '..####..', '.######.', '##.##.##', '########', '..#..#..', '.#.##.#.', '#.#..#.#'];
+      return (
+        <>
+          <rect width="1600" height="400" fill="#15112e" />
+          {times(60, (i) => <rect key={i} x={Math.floor(r() * 160) * 10} y={Math.floor(r() * 34) * 10} width="5" height="5" fill="#fff" opacity={.25 + r() * .6} />)}
+          {times(6, (i) => px(bug, 470 + i * 180, 48, ['#ff5d73', '#ffc145', '#5ee6a8'][i % 3]))}
+          {times(6, (i) => px(squid, 490 + i * 180, 176, ['#6fc3ff', '#c792ff'][i % 2]))}
+          {px(['.....#.....', '....###....', '.#########.', '###########', '###########'], 890, 322, '#5ee6a8')}
+          <rect x="950" y="278" width="10" height="30" fill="#fff" />
+          <rect y="388" width="1600" height="12" fill="#5ee6a8" />
+        </>
+      );
+    }
+    case 'books': {
+      let x = 0;
+      const c = ['#c8452f', '#1f5c7a', '#e9b44c', '#3b7d5e', '#7a3b56', '#efe3cf', '#d97b4a', '#2c2a4a'];
+      return (
+        <>
+          <rect width="1600" height="400" fill="#3a2119" />
+          {times(46, (i) => {
+            const w = 24 + r() * 34;
+            const h = 210 + r() * 130;
+            const left = x;
+            const lean = r() > .92;
+            x += w + (lean ? 26 : 1.5);
+            const f = c[Math.floor(r() * 8)];
+            const ink = f === '#efe3cf' || f === '#e9b44c' ? '#3a2119' : '#f7e7c8';
+            return (
+              <g key={i} transform={lean ? `rotate(7 ${left} 376)` : undefined}>
+                <rect x={left} y={376 - h} width={w} height={h} rx="3" fill={f} />
+                <rect x={left} y={376 - h + 22} width={w} height="7" fill={ink} opacity=".7" />
+                <rect x={left} y={376 - 40} width={w} height="7" fill={ink} opacity=".7" />
+                {w > 38 && <rect x={left + w / 2 - 4} y={376 - h + 54} width="8" height={h * .35} rx="4" fill={ink} opacity=".55" />}
+              </g>
+            );
+          })}
+          <rect y="376" width="1600" height="24" fill="#6b4030" />
+        </>
+      );
+    }
+    case 'citrus':
+      return (
+        <>
+          <rect width="1600" height="400" fill="#ffe08a" />
+          {([[150, 60, 92, 0], [420, 300, 120, 1], [690, 90, 84, 2], [930, 290, 104, 0], [1190, 96, 124, 1], [1450, 300, 110, 2]] as const).map(([x, y, s, k]) => {
+            const [rind, flesh, pith] = ([['#f28c28', '#ffb347', '#fff1d6'], ['#e4573d', '#ff8b72', '#ffeadf'], ['#7fae3a', '#b9d96a', '#f4fbdc']] as const)[k];
+            return (
+              <g key={x} transform={`translate(${x} ${y}) rotate(${x % 70})`}>
+                <circle r={s} fill={rind} /><circle r={s * .9} fill={pith} />
+                {times(9, (i) => <path key={i} transform={`rotate(${i * 40})`} d={`M0 ${-s * .1} L${s * .24} ${-s * .72} Q0 ${-s * .92} ${-s * .24} ${-s * .72}Z`} fill={flesh} stroke={flesh} strokeWidth={s * .06} strokeLinejoin="round" />)}
+              </g>
+            );
+          })}
+        </>
+      );
+    case 'confetti':
+      return (
+        <>
+          <rect width="1600" height="400" fill="#fff6ec" />
+          {times(170, (i) => {
+            const x = r() * 1600;
+            const y = r() * 400;
+            const f = ['#fa5f31', '#de3762', '#ffb880', '#3e7bfa', '#2b8a5f', '#7b4fb0', '#f2b134'][Math.floor(r() * 7)];
+            const turn = `rotate(${Math.floor(r() * 180)} ${x} ${y})`;
+            const k = Math.floor(r() * 4);
+            return k === 0 ? <circle key={i} cx={x} cy={y} r="8" fill={f} /> : k === 1 ? <rect key={i} x={x} y={y} width="30" height="10" rx="3" fill={f} transform={turn} /> : k === 2 ? <path key={i} d={`M${x} ${y} q9 -16 18 0 t18 0 t18 0`} fill="none" stroke={f} strokeWidth="6" strokeLinecap="round" transform={turn} /> : <rect key={i} x={x} y={y} width="15" height="15" rx="4" fill={f} transform={turn} />;
+          })}
+        </>
+      );
     default:
       // Their own colour, with the same pixels as the mark.
       return (
@@ -187,11 +288,12 @@ function scene(id: BannerId, g: string, color: string): ReactNode {
 
 export const Banner = memo(function Banner({ cover, color, className = '' }: { cover?: string; color: string; className?: string }) {
   const g = `bn${useId().replace(/\W/g, '')}`;
-  const own = cover && !cover.startsWith('preset:') ? pictures.src(cover) : undefined;
-  if (own) return <div className={`pf-banner ${className}`}><img src={own} alt="" draggable={false} decoding="async" /></div>;
+  const preset = cover?.startsWith('preset:') ? BANNERS.find((b) => b.id === cover.slice(7)) : undefined;
+  const own = preset && preset.kind !== 'drawn' ? `/banners/${preset.id}.jpg` : cover && !preset ? pictures.src(cover) : undefined;
+  if (own) return <div className={`pf-banner ${className}`}><img src={own} alt="" draggable={false} decoding="async" loading="lazy" /></div>;
   return (
     <div className={`pf-banner ${className}`}>
-      <svg viewBox="0 0 1600 400" preserveAspectRatio="xMidYMid slice" aria-hidden>{scene((cover?.startsWith('preset:') ? cover.slice(7) : '') as BannerId, g, color)}</svg>
+      <svg viewBox="0 0 1600 400" preserveAspectRatio="xMidYMid slice" aria-hidden>{scene(preset?.id ?? '', g, color)}</svg>
     </div>
   );
 });

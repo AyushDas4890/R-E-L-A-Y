@@ -1,4 +1,5 @@
 // When and how Relay may interrupt: a pause for now, the ways it can reach you, and how loud each channel is.
+import { clockOptions } from '../../personal.ts';
 import { useEffect, useState } from 'react';
 import { useRelayCtx } from '../../ctx.ts';
 import { toast } from '../../dialogs.ts';
@@ -8,7 +9,7 @@ import { Icon, type IconName } from '../Icon.tsx';
 
 const LEVELS: [ChannelLevel, string][] = [['all', 'Everything'], ['mentions', 'Mentions'], ['mute', 'Nothing']];
 const FEW = 6;
-const when = (ts: number) => new Date(ts).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+const when = (ts: number) => new Date(ts).toLocaleString([], { weekday: 'short', ...clockOptions() });
 
 function Way({ icon, label, hint, children }: { icon: IconName; label: string; hint: string; children?: React.ReactNode }) {
   return <div className="st-way"><span className="st-way-icon"><Icon n={icon} size={18} /></span><div><b>{label}</b><small>{hint}</small></div>{children}</div>;

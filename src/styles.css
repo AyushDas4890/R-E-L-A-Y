@@ -1347,3 +1347,10 @@ input[type='checkbox'].fit { width: auto; }
 
 /* A group DM's mark in the DM list, where a one-to-one DM shows the other person's avatar. */
 .group-dm-mark { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 50%; background: var(--raised); color: var(--muted); }
+
+/* ===== Accessibility settings (src/personal.ts), set on the page itself ===== */
+:root[data-text-size='s'] .msg .text { font-size: 13.5px; }
+:root[data-text-size='l'] .msg .text { font-size: 17.5px; }
+:root[data-text-size='xl'] .msg .text { font-size: 21px; }
+:root[data-underline='on'] :is(.text, .pg-page, .panel) a { text-decoration: underline; text-underline-offset: 3px; }
+:root[data-motion='less'] :is(*, *::before, *::after) { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }

@@ -33,3 +33,48 @@
 .meta .pf-person:hover strong { text-decoration: underline; text-underline-offset: 3px; }
 .pf-pop.popover[data-popover] { padding: 0; overflow: hidden auto; border-radius: 16px; }
 .pf-pop .send-btn { padding: 8px 16px; }
+
+/* Experience, education and skills */
+.pf-part { display: grid; align-content: start; gap: 10px; min-width: 0; }
+.pf-part h4 { margin: 0; font-size: 15px; line-height: 20px; font-weight: 600; }
+.pf-part ul { list-style: none; display: grid; gap: 12px; margin: 0; padding: 0; }
+.pf-stints { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 22px 28px; }
+.pf-stint { display: flex; gap: 12px; min-width: 0; }
+.pf-stint-mark { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 30%; background: var(--raised); font: 600 16px/1 var(--display, var(--font)); }
+.pf-stint > div { min-width: 0; overflow-wrap: anywhere; }
+.pf-stint b { display: block; font-size: 14px; line-height: 19px; font-weight: 600; }
+.pf-stint small { display: block; font-size: 13px; line-height: 18px; color: var(--muted); }
+.pf-skills { display: flex; flex-wrap: wrap; gap: 6px; }
+.pf-skills > * { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 0 9px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line); font-size: 13px; color: var(--text); }
+.pf-skills > button { min-height: 32px; padding: 0 11px; cursor: pointer; }
+.pf-skills > button:hover { background: var(--hover); }
+.pf-skills > button[aria-pressed='true'] { box-shadow: inset 0 0 0 2px var(--accent); font-weight: 600; }
+.pf-also { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.pf-also button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px 0 5px; border-radius: 10px; background: var(--raised); font-size: 13px; font-weight: 500; }
+.pf-also button:hover { text-decoration: underline; }
+.pf-card-actions:has(.send-btn) { grid-template-columns: 1fr 1fr; gap: 8px; }
+
+/* The full profile */
+.pf-scrim { position: fixed; inset: 0; z-index: 130; display: grid; place-items: center; padding: 20px; background: var(--scrim, rgba(0, 0, 0, .5)); animation: pf-in .15s ease-out; }
+@keyframes pf-in { from { opacity: 0; } }
+.pf-full { --raised: color-mix(in srgb, var(--text) 7%, var(--menu-bg, var(--surface))); position: relative; width: min(620px, 100%); max-height: min(86vh, 860px); overflow-y: auto; box-sizing: border-box; border-radius: 20px; background: var(--menu-bg, var(--surface)); color: var(--text); box-shadow: var(--pop, 0 20px 60px rgba(0, 0, 0, .4)); outline: none; scrollbar-width: thin; }
+.pf-full:focus-visible { outline: none !important; }
+.pf-full-close { position: absolute; top: 12px; right: 12px; width: 36px; height: 36px; border-radius: 10px; background: rgba(20, 14, 12, .72); color: #fff; }
+.pf-full-close:hover { background: rgba(20, 14, 12, .92); color: #fff; }
+.pf-full-top { display: flex; align-items: flex-start; gap: 14px; height: 58px; padding: 0 24px; }
+.pf-full-top .pf-photo { align-self: flex-end; }
+.pf-full-top .pf-note { min-width: 0; margin-top: 14px; }
+.pf-full-top .pf-note span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-full-top > .send-btn { flex: none; margin: 14px 0 0 auto; }
+.pf-full-body { display: grid; gap: 12px; padding: 16px 24px 28px; overflow-wrap: anywhere; }
+.pf-full-body > * { margin: 0; }
+.pf-full-body h3 { font-size: 28px; line-height: 32px; }
+.pf-full-body > .pf-title { margin-top: -6px; font-size: 15px; font-weight: 500; }
+.pf-full-body > :is(.pf-part, .pf-stints) { margin-top: 6px; padding-top: 18px; border-top: 1px solid var(--line); }
+@media (prefers-reduced-motion: reduce) { .pf-scrim { animation: none; } }
+@media (max-width: 640px) {
+  .pf-scrim { padding: 0; place-items: end stretch; }
+  .pf-full { width: 100%; max-height: 92dvh; border-radius: 20px 20px 0 0; }
+  .pf-full-top, .pf-full-body { padding-inline: 16px; }
+  .pf-stints { grid-template-columns: minmax(0, 1fr); }
+}

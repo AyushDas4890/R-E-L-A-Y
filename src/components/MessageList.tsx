@@ -1,3 +1,4 @@
+import { calm, clockOptions, usePersonal } from '../personal.ts';
 import { gsap } from 'gsap';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type UIEvent } from 'react';
@@ -68,7 +69,7 @@ function useLongPress(open: () => void) {
 
 const fullTime = (ts: number) => new Date(ts).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 // A time alone reads as today, so an older reply gets its day.
-const lastReply = (ts: number) => (new Date(ts).toDateString() === new Date().toDateString() ? timeLabel(ts) : new Date(ts).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
+const lastReply = (ts: number) => (new Date(ts).toDateString() === new Date().toDateString() ? timeLabel(ts) : new Date(ts).toLocaleString([], { month: 'short', day: 'numeric', ...clockOptions() }));
 
 export function MessageRow({ m, compact, inThread }: { m: Message; compact: boolean; inThread?: boolean }) {
   const { snap, send, openThread, openPipelineItem, openDecision, openMessage, markUnread } = useRelayCtx();
@@ -90,6 +91,8 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
   useDismiss(moreRef, more, () => setMore(false));
   const [sheet, setSheet] = useState(false);
   const press = useLongPress(() => setSheet(true));
+  // Subscribed here, so that a change in settings shows on the messages behind it.
+  const { previews } = usePersonal();
   const [adding, setAdding] = useState(false);
   const [deciding, setDeciding] = useState(false);
   const [forwarding, setForwarding] = useState(false);
@@ -236,7 +239,7 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
             </div>
           );
         })}
-        {m.preview && (
+        {m.preview && previews && (
           <a className="link-card" href={safeUrl(m.preview.url)} target="_blank" rel="noopener noreferrer">
             <div>
               <small>{m.preview.site}</small>
@@ -408,7 +411,7 @@ function RowView({ row, inThread }: { row: Row; inThread?: boolean }) {
 }
 
 const NEAR_BOTTOM = 120;
-const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const reducedMotion = calm;
 
 function VirtualList({ rows, messages, onOlder, onReadingBack, jumpTo }: { rows: Row[]; messages: Message[]; onOlder?: () => void; onReadingBack?: (back: boolean) => void; jumpTo?: { id: string } | null }) {
   const { snap } = useRelayCtx();

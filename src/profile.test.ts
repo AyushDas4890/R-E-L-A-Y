@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BANNERS, cleanLink, cleanProfile, linkName, localTime, PROFILE_LIMITS, profileSteps } from './profile.ts';
+import { alsoKnow, BANNERS, cleanLink, cleanProfile, cleanSkills, cleanStints, linkName, localTime, PROFILE_LIMITS, profileSteps, skillIdeas, yearsOf } from './profile.ts';
 import type { User } from './types.ts';
 
 test('links: https is added, and anything that is not a web address is dropped', () => {
@@ -40,5 +40,27 @@ test('local time says how far away someone is', () => {
 test('the steps count what is there', () => {
   const u: User = { id: 'u', name: 'U', color: '#fff', title: '', status: { emoji: '', text: '' } };
   assert.equal(profileSteps(u).filter((s) => s.done).length, 0);
-  assert.equal(profileSteps({ ...u, title: 'Eng', avatarUrl: 'https://x/y.png', cover: 'preset:day', bio: 'hi', place: 'Pune', links: [{ href: 'https://a.com/' }] }).every((s) => s.done), true);
+  assert.equal(profileSteps({ ...u, title: 'Eng', avatarUrl: 'https://x/y.png', cover: 'preset:day', bio: 'hi', place: 'Pune', links: [{ href: 'https://a.com/' }], work: [{ what: 'Eng', where: 'A', from: 2020, to: null }], skills: ['Go'] }).every((s) => s.done), true);
+});
+
+test('experience: empty rows go, years are kept in order, what is running comes first', () => {
+  const list = cleanStints([
+    { what: 'Intern', where: 'Acme', from: 2019, to: 2019 },
+    { what: ' ML  Engineer ', where: 'Northwind', from: 2023, to: null },
+    { what: 'Analyst', where: 'Acme', from: 2020, to: 2018 },
+    { what: '', where: '', from: 2020, to: null }, { what: 'No year', where: 'x' }, { what: 'Old', where: 'x', from: 1200, to: null }, null, 'x',
+  ], 4);
+  assert.deepEqual(list.map((s) => [s.what, yearsOf(s)]), [['ML Engineer', '2023 to now'], ['Analyst', '2020'], ['Intern', '2019']]);
+  assert.equal(cleanStints(Array.from({ length: 9 }, (_, i) => ({ what: `${i}`, where: '', from: 2000 + i, to: null })), 4).length, 4);
+  assert.deepEqual(cleanStints('nope', 4), []);
+});
+
+test('skills: each once, and a team is steered to the same words', () => {
+  assert.deepEqual(cleanSkills(['PyTorch', ' pytorch ', '', 5, 'SQL']), ['PyTorch', 'SQL']);
+  assert.equal(cleanSkills(Array.from({ length: 40 }, (_, i) => `s${i}`)).length, PROFILE_LIMITS.skills);
+  const u = (id: string, skills: string[], over: Partial<User> = {}): User => ({ id, name: id, color: '#fff', title: '', status: { emoji: '', text: '' }, skills, ...over });
+  const users = { a: u('a', ['PyTorch', 'SQL']), b: u('b', ['pytorch']), c: u('c', ['Figma'], { inactive: true }), d: u('d', []) };
+  assert.deepEqual(alsoKnow('PYTORCH', users, 'a').map((x) => x.id), ['b']);
+  assert.deepEqual(alsoKnow('Figma', users, 'a'), [], 'not someone who left');
+  assert.deepEqual(skillIdeas(users, ['sql'], 'to'), ['PyTorch']);
 });

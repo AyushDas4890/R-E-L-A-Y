@@ -6,6 +6,7 @@ import { channelLabel, RichText } from '../format.tsx';
 import { isFor } from '../callouts.ts';
 import { gistOf } from '../premium.ts';
 import { Avatar } from './Avatar.tsx';
+import { ProfileDialog } from './ProfileCard.tsx';
 import { Icon } from './Icon.tsx';
 import { VStack } from '@astryxdesign/core/VStack';
 import { HStack } from '@astryxdesign/core/HStack';
@@ -183,7 +184,8 @@ export function DirectoryView({ onMessage }: { onMessage: (userId: string) => vo
   const [q, setQ] = useState('');
   const everyone = useMemo(() => Object.values(snap.users).filter((u) => !u.bot && !u.inactive).sort((a, b) => a.name.localeCompare(b.name)), [snap.users]);
   const needle = q.trim().toLowerCase().replace(/^@/, '');
-  const people = everyone.filter((u) => `${u.name}\n${u.title}\n${u.handle ?? ''}`.toLowerCase().includes(needle));
+  const people = everyone.filter((u) => `${u.name}\n${u.title}\n${u.handle ?? ''}\n${(u.skills ?? []).join('\n')}`.toLowerCase().includes(needle));
+  const [shown, setShown] = useState<string | null>(null);
   const online = new Set(snap.online);
   // Hundreds of rows at once make the page slow to open; searching covers everyone either way.
   const [limit, setLimit] = useState(PEOPLE_STEP);
@@ -191,10 +193,10 @@ export function DirectoryView({ onMessage }: { onMessage: (userId: string) => vo
     <PageFrame
       title="People"
       description={`${everyone.length} ${everyone.length === 1 ? 'person' : 'people'} in ${snap.workspace.name}, ${everyone.filter((u) => online.has(u.id)).length} online.`}
-      toolbar={<HStack gap={3} vAlign="center" wrap="wrap"><TextInput type="search" label="Search people" isLabelHidden width="min(360px, 100%)" placeholder="Search by name, title or handle" hasClear value={q} onChange={setQ} />{needle && <Text type="supporting" role="status">{people.length} found</Text>}</HStack>}
+      toolbar={<HStack gap={3} vAlign="center" wrap="wrap"><TextInput type="search" label="Search people" isLabelHidden width="min(360px, 100%)" placeholder="Search by name, title or skill" hasClear value={q} onChange={setQ} />{needle && <Text type="supporting" role="status">{people.length} found</Text>}</HStack>}
     >
       {people.length === 0 ? (
-        <EmptyState headingLevel={2} icon={<Icon n="users" size={24} />} title={`Nobody matches “${q.trim()}”`} description="Try part of a name, a job title or a handle." actions={<Button label="Show everyone" onClick={() => setQ('')} />} />
+        <EmptyState headingLevel={2} icon={<Icon n="users" size={24} />} title={`Nobody matches “${q.trim()}”`} description="Try part of a name, a job title or a skill." actions={<Button label="Show everyone" onClick={() => setQ('')} />} />
       ) : (
         <VStack gap={4}>
           <Rows label="People">
@@ -203,12 +205,15 @@ export function DirectoryView({ onMessage }: { onMessage: (userId: string) => vo
               const next = personAction(connections, snap.me, u.id);
               const role = (u.role && ROLE_NAME[u.role]) ?? snap.roles.find((r) => !r.builtIn && r.id === u.customRole)?.name;
               const status = `${u.status.emoji} ${u.status.text}`.trim();
+              // Why they were found, when it wasn't for their name or title.
+              const skills = needle ? (u.skills ?? []).filter((s) => s.toLowerCase().includes(needle)) : [];
               return (
                 <ListItem
                   key={u.id}
                   className="person-row"
+                  onClick={() => setShown(u.id)}
                   label={<HStack gap={2} vAlign="center"><Text weight="medium" maxLines={1}>{u.name}</Text>{u.id === snap.me && <Token size="sm" label="You" />}{role && <Token size="sm" color="gray" label={role} />}</HStack>}
-                  description={<Text type="supporting" maxLines={1}>{[u.title, u.handle && `@${u.handle}`].filter(Boolean).join(' · ')}{status && <span className="person-status-inline"> · {status}</span>}</Text>}
+                  description={<Text type="supporting" maxLines={1}>{[u.title, u.handle && `@${u.handle}`, ...skills].filter(Boolean).join(' · ')}{status && <span className="person-status-inline"> · {status}</span>}</Text>}
                   startContent={<Avatar user={u} size={36} online={online.has(u.id)} />}
                   endContent={(
                     <HStack gap={3} vAlign="center">
@@ -223,6 +228,7 @@ export function DirectoryView({ onMessage }: { onMessage: (userId: string) => vo
           {people.length > limit && <HStack gap={3} hAlign="center" vAlign="center"><Text type="supporting">Showing {limit} of {people.length}</Text><Button size="sm" label="Show more" onClick={() => setLimit(limit + PEOPLE_STEP)} /></HStack>}
         </VStack>
       )}
+      {shown && <ProfileDialog userId={shown} onClose={() => setShown(null)} />}
     </PageFrame>
   );
 }

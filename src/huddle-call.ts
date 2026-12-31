@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { ClientEvent, HuddlePeer, IceServer, RtcSignal, ServerEvent } from './types.ts';
 import { DEFAULT_VOICE, clampVolume, playback, readVoices, writeVoices, type LocalVoice } from './huddleVolume.ts';
 import { toast } from './dialogs.ts';
+import { personal } from './personal.ts';
 
 // Huddle media is a WebRTC mesh: each tab in a huddle holds one RTCPeerConnection per other tab, sends
 // its microphone, camera and screen on each, and plays what comes back. The server only relays the
@@ -138,9 +139,9 @@ export class MeshCall {
 
   // Asks for the microphone. The call does not wait for the answer: until then this tab just listens.
   // The microphone picked in the device menu, or '' for the browser's default.
-  inputId = '';
+  inputId = personal().mic;
   // The speaker picked in the device menu, or '' for the default. Only browsers with setSinkId can switch.
-  outputId = '';
+  outputId = personal().speaker;
 
   async openMic(): Promise<void> {
     this.micError = '';
@@ -157,6 +158,11 @@ export class MeshCall {
     } catch (err) {
       if (this.closed) return;
       const { name, message } = err as Error;
+      // The one picked earlier isn't there any more: any other is better than none.
+      if (this.inputId && (name === 'OverconstrainedError' || name === 'NotFoundError')) {
+        this.inputId = '';
+        return this.openMic();
+      }
       stopAll(this.mic);
       this.mic = null;
       this.micError = `${MIC_HELP[name] ?? `Microphone unavailable (${message}).`} You can still listen.`;
@@ -282,7 +288,7 @@ export class MeshCall {
       if (this.camera || this.openingCamera) return;
       this.openingCamera = true;
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 }, facingMode: 'user' } });
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 }, facingMode: 'user', ...(personal().camera ? { deviceId: { ideal: personal().camera } } : {}) } });
         if (this.closed) return stopAll(stream);
         this.camera = stream;
         const track = firstTrack(stream, 'video');

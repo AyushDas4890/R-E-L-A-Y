@@ -1,3 +1,4 @@
+import { calm, clockOptions } from './personal.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { resendPush } from './pushClient.ts';
 import { Ctx } from './ctx.ts';
@@ -85,7 +86,7 @@ type View = 'channel' | 'activity' | 'threads' | 'dms' | 'saved' | 'drafts' | 'd
 type Menu = null | 'workspace' | 'switcher' | 'dnd' | 'bell' | 'channel' | 'addChannel';
 interface Place { view: View; channel: string; page?: string }
 
-const untilLabel = (ts: number) => new Date(ts).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+const untilLabel = (ts: number) => new Date(ts).toLocaleString([], { weekday: 'short', ...clockOptions() });
 const params = new URLSearchParams(window.location.search);
 const inviteFromUrl = () => params.get('invite') ?? '';
 // ?ws=<id> links open a specific (open) workspace; noted before the socket connects.
@@ -369,7 +370,7 @@ export default function App() {
   // Workspace entrance: chrome slides in once, then each channel switch staggers its messages in.
   const inWorkspace = !!snap && !!session && !authError;
   useEffect(() => {
-    if (!inWorkspace || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!inWorkspace || calm()) return;
     // clearProps hands transforms back to CSS when done; rail buttons and sidebar items have CSS
     // transform transitions that otherwise fight the tween and leave them stuck part-way.
     const tl = gsap.timeline({ defaults: { ease: 'power3.out', clearProps: 'transform,opacity' } });
@@ -381,7 +382,7 @@ export default function App() {
     return () => { tl.revert(); };
   }, [inWorkspace, snap?.workspace.id]);
   useEffect(() => {
-    if (!inWorkspace || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!inWorkspace || calm()) return;
     const rows = gsap.utils.toArray<HTMLElement>('.main .message-list .vrow > *').slice(-30);
     const tween = gsap.fromTo(rows, { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: 0.45, stagger: 0.025, ease: 'power3.out', clearProps: 'transform,opacity' });
     gsap.fromTo('.channel-head', { y: -10, opacity: 0 }, { y: 0, opacity: 1, duration: 0.4, ease: 'power2.out', clearProps: 'transform,opacity' });
@@ -1071,6 +1072,7 @@ export default function App() {
           onClose={() => setModal(null)}
           appearance={appearance}
           onSignOut={leave}
+          onGo={(to) => (to === 'admin' ? openAdmin() : to === 'members' || to === 'roles' ? openAdmin(to) : setModal(to))}
         />
       )}
       {modal === 'shortcuts' && <ShortcutsModal onClose={() => setModal(null)} />}

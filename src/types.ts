@@ -15,6 +15,9 @@ export type Role = 'owner' | 'admin' | 'member' | 'guest';
 // `href`, not `link`: an address in a field named link is treated as a stored file of ours (server/links.ts).
 export interface ProfileLink { href: string }
 
+// A job or a course: what, where, and the years. `to` is null while it lasts.
+export interface Stint { what: string; where: string; from: number; to: number | null }
+
 export interface User {
   id: string;
   name: string;
@@ -35,6 +38,9 @@ export interface User {
   // Their time zone, only when they chose to show their local time.
   tz?: string;
   links?: ProfileLink[];
+  work?: Stint[];
+  study?: Stint[];
+  skills?: string[];
   email?: string;
   // Left or was removed. Kept so old messages still show a name; hidden from people lists.
   inactive?: boolean;
@@ -805,7 +811,7 @@ export type ClientEvent =
   | { t: 'leave'; channelId: string }
   | { t: 'openDM'; userId: string }
   | { t: 'typing'; channelId: string }
-  | { t: 'profile'; name?: string; title?: string; status?: UserStatus; bio?: string; pronouns?: string; place?: string; tz?: string; cover?: string; links?: string[] }
+  | { t: 'profile'; name?: string; title?: string; status?: UserStatus; bio?: string; pronouns?: string; place?: string; tz?: string; cover?: string; links?: string[]; work?: Stint[]; study?: Stint[]; skills?: string[] }
   // A banner or photo, already cut to size; null takes it away.
   | { t: 'profilePicture'; kind: 'cover' | 'photo'; file: { name: string; type: string; size: number; dataUrl: string } | null }
   | { t: 'canvas'; channelId: string; content: string }
