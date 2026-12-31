@@ -72,6 +72,9 @@
 .wb-grid-dot { fill: var(--wb-dot); }
 .wb-shape { cursor: move; }
 .wb-shape.locked { cursor: default; }
+/* The board itself, and the inside of a frame that isn't selected, are taken hold of to move around. */
+.wb-canvas.tool-select, .wb-canvas.tool-select .wb-shape.roam { cursor: grab; }
+.wb-canvas.tool-select:active:not(:has(.wb-shape:active, [data-handle]:active, .wb-dot:active)), .wb-canvas.tool-select .wb-shape.roam:active { cursor: grabbing; }
 .wb-shape:focus { outline: none; } /* focusing a shape selects it, which draws its box */
 .wb-sticky { filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.18)); }
 .wb-frame { stroke-width: 1.5; vector-effect: non-scaling-stroke; }
@@ -117,6 +120,7 @@
 .wb-handle.round { cursor: crosshair; }
 .wb-dot { fill: color-mix(in srgb, var(--wb-accent) 55%, #8a7bd6); stroke: transparent; opacity: 0.85; cursor: crosshair; }
 .wb-dot:hover { opacity: 1; }
+.wb-guide { stroke: #f0356b; pointer-events: none; }
 .wb-marquee { fill: color-mix(in srgb, var(--wb-accent) 10%, transparent); stroke: var(--wb-accent); }
 .wb-ghost { fill: color-mix(in srgb, var(--wb-accent) 8%, transparent); stroke: var(--wb-accent); stroke-dasharray: 6 4; }
 .wb-ghost-line { stroke: currentColor; }
@@ -217,6 +221,32 @@
   flex: 1; font: inherit; font-size: 12px; font-weight: 600; color: inherit; background: var(--wb-hover); border: 0; border-radius: 6px; padding: 6px 0; cursor: pointer;
 }
 .wb-sizes button.on { background: var(--wb-on); color: var(--wb-accent); }
+
+.wb-arrange { display: grid; grid-template-columns: repeat(6, 36px); }
+.wb-context { right: auto; min-width: 220px; max-height: calc(100% - 16px); overflow-y: auto; box-sizing: border-box; z-index: 8; }
+.wb-context > button { padding: 6px 10px; }
+.wb-context > button:focus-visible { outline: none; background: var(--wb-hover); }
+
+/* Finding words: under the title row, on the right, so that what is found stays in view. */
+.wb-find {
+  position: absolute; z-index: 6; top: 58px; right: 14px; width: min(320px, calc(100% - 28px)); box-sizing: border-box; padding: 6px; display: flex; flex-direction: column; gap: 4px;
+  background: var(--wb-bar); color: var(--wb-bar-ink); border: 1px solid var(--wb-bar-line); border-radius: 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2); font-size: 14px;
+}
+.wb-find-row { display: flex; align-items: center; gap: 8px; padding-left: 8px; }
+.wb-find-row > svg { flex: none; opacity: 0.7; }
+.wb .wb-find input { flex: 1; min-width: 0; height: 36px; padding: 0; border: 0; outline: none; box-shadow: none; background: transparent; color: inherit; font: inherit; }
+.wb-find ul { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow-y: auto; }
+.wb-find .wb-choice > span { display: flex; align-items: baseline; gap: 8px; }
+.wb-find small { flex: none; margin-left: auto; }
+.wb-find b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-choice.on { background: var(--wb-on); }
+
+.wb-keys { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px 28px; }
+.wb-keys h4 { margin: 4px 0; font-size: 14px; }
+.wb-keys dl { margin: 0; }
+.wb-keys dl > div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; font-size: 13px; }
+.wb-keys dd { margin: 0; text-align: right; }
+.wb-keys kbd { font: inherit; opacity: 0.7; }
 
 /* What opens from a bar: beside the main one, above the second. */
 .wb-fly {

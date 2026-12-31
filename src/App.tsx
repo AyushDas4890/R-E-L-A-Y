@@ -647,7 +647,9 @@ export default function App() {
     const fieldOutsidePanel = typingInField && !target?.closest('.panel');
     if (e.key === 'Escape' && navOpen && !dialogOpen && !menu && !e.defaultPrevented) return closeNav();
     if (e.key === 'Escape' && panel && !modal && !menu && !fieldOutsidePanel && !e.defaultPrevented) return setPanel(null);
-    if (e.key === '?' && !mod && !e.altKey && !typingInField && !modal) { e.preventDefault(); setModal('shortcuts'); }
+    // A whiteboard has a list of its own.
+    const onBoard = !!(e.target as Element | null)?.closest?.('.wb') || (e.target === document.body && !!document.querySelector('.wb'));
+    if (e.key === '?' && !mod && !e.altKey && !typingInField && !modal && !onBoard) { e.preventDefault(); setModal('shortcuts'); }
   };
   const channelEmpty = channelMessages.filter((m) => !m.system && m.userId !== 'relaybot').length === 0;
 

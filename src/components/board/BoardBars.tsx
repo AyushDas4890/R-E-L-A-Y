@@ -194,6 +194,7 @@ interface SecondProps {
   page: string;
   others: number;
   onSummon: () => void;
+  onFind: () => void;
   onPresent: () => void;
 }
 
@@ -227,6 +228,7 @@ export function SecondBar(p: SecondProps) {
         {p.canEdit && <Btn label="Vote" icon="vote" menu on={id === 'vote' || !!vote?.open} disabled={!!vote} onClick={toggle('vote')} />}
         {p.canEdit && <Btn label="Bring everyone to what I see" icon="summon" disabled={!p.others} onClick={() => { close(); p.onSummon(); }} />}
         <span className="wb-sep" />
+        <Btn label={`Find on this board (${MOD}F)`} icon="search" onClick={() => { close(); p.onFind(); }} />
         <Btn label="Present" icon="present" onClick={() => { close(); p.onPresent(); }} />
         {p.canEdit && <Btn label="Version history" icon="history" on={p.panel === 'history'} onClick={panel('history')} />}
       </nav>

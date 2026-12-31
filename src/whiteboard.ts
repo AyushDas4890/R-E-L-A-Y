@@ -53,6 +53,8 @@ export interface Shape {
   ref?: string;
   // Mind map ideas: the idea this one hangs from.
   parent?: string;
+  // Shapes with the same group are picked and moved together.
+  group?: string;
   // The task this note became: a row of a database.
   task?: { db: string; row: string };
 }
@@ -146,6 +148,7 @@ export function cleanShape(raw: unknown): Shape | null {
   const url = cleanLink(s.url);
   if (url) shape.url = url;
   if (typeof s.note === 'string' && s.note.trim()) shape.note = s.note.trim().slice(0, BOARD_LIMITS.note);
+  if (okId(s.group)) shape.group = s.group;
   const task = cleanTask(s.task);
   if (task) shape.task = task;
   if (shape.kind === 'mind' && okId(s.parent) && s.parent !== s.id) shape.parent = s.parent;
@@ -171,7 +174,7 @@ export function cleanShape(raw: unknown): Shape | null {
 }
 
 // The fields a patch may change; anything else (id, kind) is ignored.
-const PATCHABLE: (keyof Shape)[] = ['x', 'y', 'w', 'h', 'text', 'fill', 'stroke', 'font', 'size', 'bold', 'italic', 'align', 'dashed', 'locked', 'z', 'link', 'points', 'from', 'to', 'head', 'elbow', 'url', 'note', 'parent', 'task'];
+const PATCHABLE: (keyof Shape)[] = ['x', 'y', 'w', 'h', 'text', 'fill', 'stroke', 'font', 'size', 'bold', 'italic', 'align', 'dashed', 'locked', 'z', 'link', 'points', 'from', 'to', 'head', 'elbow', 'url', 'note', 'parent', 'group', 'task'];
 
 export function cleanPatch(raw: unknown): Partial<Shape> | null {
   if (!raw || typeof raw !== 'object') return null;

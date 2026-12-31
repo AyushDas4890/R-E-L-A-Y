@@ -30,6 +30,25 @@ export const textColor = (s: Shape) => (s.kind === 'text' || s.kind === 'frame' 
 export const MOD = typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.platform) ? '⌘' : 'Ctrl ';
 export const nid = () => globalThis.crypto.randomUUID();
 
+// The corner points of a triangle or a diamond.
+export const corners = (s: Shape): string => (s.kind === 'triangle'
+  ? `${s.x + s.w / 2},${s.y} ${s.x + s.w},${s.y + s.h} ${s.x},${s.y + s.h}`
+  : `${s.x + s.w / 2},${s.y} ${s.x + s.w},${s.y + s.h / 2} ${s.x + s.w / 2},${s.y + s.h} ${s.x},${s.y + s.h / 2}`);
+
+// A freehand stroke through its points, without the kinks.
+export const smooth = (pts: [number, number][]): string => {
+  if (!pts.length) return '';
+  if (pts.length < 3) return `M${pts[0][0]} ${pts[0][1]}${pts.slice(1).map((p) => ` L${p[0]} ${p[1]}`).join('')}`;
+  let d = `M${pts[0][0]} ${pts[0][1]}`;
+  for (let i = 1; i < pts.length - 1; i += 1) {
+    const mx = (pts[i][0] + pts[i + 1][0]) / 2;
+    const my = (pts[i][1] + pts[i + 1][1]) / 2;
+    d += ` Q${pts[i][0]} ${pts[i][1]} ${mx} ${my}`;
+  }
+  const last = pts[pts.length - 1];
+  return `${d} L${last[0]} ${last[1]}`;
+};
+
 // Small line icons for the bars, drawn here so the board needs nothing else.
 const ICON: Record<string, ReactNode> = {
   select: <path d="M5 3l14 7-6 2-2 6z" />,
@@ -72,6 +91,18 @@ const ICON: Record<string, ReactNode> = {
   alignLeft: <path d="M4 6h16M4 12h10M4 18h14" />,
   alignCenter: <path d="M4 6h16M7 12h10M5 18h14" />,
   alignRight: <path d="M4 6h16M10 12h10M6 18h14" />,
+  objLeft: <path d="M4 3v18M8 7h12v3H8zM8 14h7v3H8z" />,
+  objCenter: <path d="M12 3v4M12 10v4M12 17v4M5 7h14v3H5zM8 14h8v3H8z" />,
+  objRight: <path d="M20 3v18M4 7h12v3H4zM9 14h7v3H9z" />,
+  objTop: <path d="M3 4h18M7 8h3v12H7zM14 8h3v7h-3z" />,
+  objMiddle: <path d="M3 12h4M10 12h4M17 12h4M7 5h3v14H7zM14 8h3v8h-3z" />,
+  objBottom: <path d="M3 20h18M7 4h3v12H7zM14 9h3v7h-3z" />,
+  spreadH: <path d="M4 4v16M20 4v16M10 8h4v8h-4z" />,
+  spreadV: <path d="M4 4h16M4 20h16M8 10h8v4H8z" />,
+  tidy: <path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" />,
+  search: <><circle cx="11" cy="11" r="7" /><path d="M16 16l5 5" /></>,
+  download: <path d="M12 4v11M7 11l5 5 5-5M5 20h14" />,
+  keys: <><rect x="2" y="6" width="20" height="12" rx="2" /><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" /></>,
   lock: <path d="M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3" />,
   unlock: <path d="M6 11h12v9H6zM8 11V8a4 4 0 0 1 7.5-2" />,
   dashed: <path d="M3 12h3M9 12h3M15 12h3M21 12h0" />,

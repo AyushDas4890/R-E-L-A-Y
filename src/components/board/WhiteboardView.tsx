@@ -23,20 +23,23 @@ import {
   type BoardDoc, type BoardOp, type Box, type Color, type End, type Font, type Shape, type ShapeKind, type Size,
   resizeBox, type Handle,
 } from '../../whiteboard.ts';
+import { arrange, around, snapTo, withGroups, type Arrange, type Guide } from '../../boardArrange.ts';
 import { BoardBadges } from './BoardBadges.tsx';
 import { MainBar, SecondBar, SHAPE_TOOLS, TemplateList, TimeUp, TOOL_BY_KEY, VoteBanner, type LiveKind, type Open, type ShapeTool, type Tool } from './BoardBars.tsx';
 import { BoardCard } from './BoardCards.tsx';
-import { Btn, FILL, FONT_FAMILY, FONT_LABEL, FONT_SIZE, KIND_LABEL, LINE, MARK, MOD, nid, PALETTE, Svg, Swatches, textColor } from './boardLook.tsx';
+import { BoardContext, BoardFind, BoardKeys } from './BoardHelp.tsx';
+import { Btn, corners, FILL, FONT_FAMILY, FONT_LABEL, FONT_SIZE, KIND_LABEL, LINE, MARK, MOD, nid, PALETTE, smooth, Svg, Swatches, textColor } from './boardLook.tsx';
 import { BoardAiPanel, BoardHistoryPanel } from './BoardPanels.tsx';
 import '../../whiteboard.css';
 
 type Cam = { x: number; y: number; z: number };
 type Pt = { x: number; y: number };
 type Drag =
-  | { kind: 'pan'; sx: number; sy: number; cam: Cam }
-  | { kind: 'move'; start: Pt; before: BoardDoc; orig: Record<string, Shape>; moved: boolean }
+  // `tap`: the frame or section it began on, picked when the press turns out not to be a drag.
+  | { kind: 'pan'; sx: number; sy: number; cam: Cam; tap?: string; right?: boolean }
+  | { kind: 'move'; start: Pt; before: BoardDoc; orig: Record<string, Shape>; moved: boolean; copied?: boolean }
   | { kind: 'resize'; id: string; handle: Handle; start: Pt; before: BoardDoc; orig: Box }
-  | { kind: 'marquee'; start: Pt; base: string[] }
+  | { kind: 'marquee'; start: Pt; base: string[]; tap?: string }
   | { kind: 'comment' }
   | { kind: 'create'; tool: Tool; start: Pt }
   // `side`: started on a shape's dot, where a press without a drag makes the next step.
@@ -44,7 +47,7 @@ type Drag =
   | { kind: 'end'; id: string; which: 'from' | 'to'; before: BoardDoc }
   | { kind: 'draw'; points: [number, number][]; marker: boolean }
   | { kind: 'erase'; ids: Set<string> };
-type Menu = 'pages' | 'shapes' | 'fill' | 'line' | 'font' | 'more' | 'zoom' | 'react' | 'tasks' | null;
+type Menu = 'pages' | 'shapes' | 'fill' | 'line' | 'font' | 'more' | 'zoom' | 'react' | 'tasks' | 'arrange' | null;
 
 const WORDS: ShapeKind[] = ['rect', 'ellipse', 'diamond', 'triangle', 'sticky', 'text', 'frame', 'section', 'mind', 'arrow'];
 const TEXTY = (k: ShapeKind) => WORDS.includes(k);
@@ -60,6 +63,8 @@ const padOf = (k: ShapeKind) => (k === 'sticky' ? 16 : k === 'text' ? 2 : 10);
 const wordBox = (s: Shape): Box => (s.kind === 'triangle' ? { x: s.x + s.w * 0.18, y: s.y + s.h * 0.4, w: s.w * 0.64, h: s.h * 0.6 } : { x: s.x, y: s.y, w: s.w, h: s.h });
 const CREATE_TOOLS: Tool[] = ['rect', 'ellipse', 'diamond', 'triangle', 'sticky', 'text', 'frame', 'section', 'mind'];
 const MAX_FILE = 10 * 1024 * 1024;
+// How near a drag must come to jump into line, in pixels on screen.
+const SNAP = 6;
 const LABEL: Box = { x: 0, y: 0, w: 180, h: 34 };
 // Shapes on the clipboard, so that they can go from one board to another.
 const CLIP = 'text/x-relay-board';
@@ -68,23 +73,6 @@ const STARTERS: { kind: ShapeKind; label: string; key: string }[] = [
   { kind: 'sticky', label: 'Sticky note', key: 'N' }, { kind: 'text', label: 'Text', key: 'T' }, { kind: 'rect', label: 'Shape', key: 'R' }, { kind: 'mind', label: 'Mind map', key: 'B' },
 ];
 const sizeOf = (bytes: number): string => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
-const corners = (s: Shape): string => (s.kind === 'triangle'
-  ? `${s.x + s.w / 2},${s.y} ${s.x + s.w},${s.y + s.h} ${s.x},${s.y + s.h}`
-  : `${s.x + s.w / 2},${s.y} ${s.x + s.w},${s.y + s.h / 2} ${s.x + s.w / 2},${s.y + s.h} ${s.x},${s.y + s.h / 2}`);
-
-const smooth = (pts: [number, number][]): string => {
-  if (!pts.length) return '';
-  if (pts.length < 3) return `M${pts[0][0]} ${pts[0][1]}${pts.slice(1).map((p) => ` L${p[0]} ${p[1]}`).join('')}`;
-  let d = `M${pts[0][0]} ${pts[0][1]}`;
-  for (let i = 1; i < pts.length - 1; i += 1) {
-    const mx = (pts[i][0] + pts[i + 1][0]) / 2;
-    const my = (pts[i][1] + pts[i + 1][1]) / 2;
-    d += ` Q${pts[i][0]} ${pts[i][1]} ${mx} ${my}`;
-  }
-  const last = pts[pts.length - 1];
-  return `${d} L${last[0]} ${last[1]}`;
-};
-
 export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id: string) => void }) {
   const { snap, send, listen } = useRelayCtx();
   const b = useBoard(pageId);
@@ -124,6 +112,16 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [ghost, setGhost] = useState<{ box?: Box; line?: { a: Pt; b: Pt }; points?: [number, number][]; marker?: boolean } | null>(null);
+  // The lines a drag snapped to.
+  const [guides, setGuides] = useState<Guide[]>([]);
+  const [context, setContext] = useState<Pt | null>(null);
+  // When the right button was let go (Infinity while it is down). It opens the menu by itself, since the browser's own
+  // event comes on the press on some systems and on the release on others.
+  const rightAt = useRef(0);
+  const [finding, setFinding] = useState(false);
+  const [keys, setKeys] = useState(false);
+  // The look of a shape, copied to put on others.
+  const style = useRef<Partial<Shape> | null>(null);
   const [hover, setHover] = useState<string | null>(null);
   const [menu, setMenuNow] = useState<Menu>(null);
   const setMenu = (m: Menu) => { setMenuNow(m); if (m) setOpen(null); };
@@ -274,8 +272,11 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
       e.preventDefault();
       if (show !== null) return;
       const r = el.getBoundingClientRect();
-      if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
-      else { letGo(); setCam((c) => ({ ...c, x: c.x - e.deltaX, y: c.y - e.deltaY })); }
+      // Some browsers count a mouse wheel in lines or pages, and not all turn it sideways for Shift.
+      const unit = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? r.height : 1;
+      const [wx, wy] = e.shiftKey && !e.deltaX ? [e.deltaY * unit, 0] : [e.deltaX * unit, e.deltaY * unit];
+      if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * unit * 0.01), e.clientX - r.left, e.clientY - r.top);
+      else { letGo(); setCam((c) => ({ ...c, x: c.x - wx, y: c.y - wy })); }
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
@@ -583,7 +584,12 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
     const p = toWorld(e.clientX, e.clientY);
     const target = (e.target as Element).closest('[data-handle],[data-dot],[data-end],[data-shape]');
     downOn.current = target?.getAttribute('data-shape') ?? null;
-    if (e.button === 2) return;
+    if (e.button === 2) {
+      // The right button moves the view from anywhere, over shapes too; without a drag it opens the menu.
+      rightAt.current = Infinity;
+      drag.current = { kind: 'pan', sx: e.clientX, sy: e.clientY, cam: camRef.current, right: true };
+      return;
+    }
     if (tool === 'hand' || spaceDown || e.button === 1) {
       drag.current = { kind: 'pan', sx: e.clientX, sy: e.clientY, cam: camRef.current };
       return;
@@ -641,8 +647,12 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
       return;
     }
     const id = target?.getAttribute('data-shape');
-    if (id && shapes[id]) {
-      const next = e.shiftKey ? (sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]) : sel.includes(id) ? sel : [id];
+    // The empty inside of a frame or section is a place to move around in like the rest of the board, until it is
+    // selected. Its title and its edge always move it.
+    const inside = id && shapes[id] && isContainer(shapes[id].kind) && !sel.includes(id) && !onEdge(shapes[id], p) ? id : undefined;
+    if (id && shapes[id] && !inside) {
+      const whole = withGroups([id], shapes);
+      const next = e.shiftKey ? (sel.includes(id) ? sel.filter((x) => !whole.includes(x)) : [...new Set([...sel, ...whole])]) : sel.includes(id) ? sel : whole;
       setSelected(next);
       // What moves: the selection, everything inside a selected frame or section, and what hangs from an idea.
       const moving = new Set(carried(next, shapes));
@@ -651,8 +661,19 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
       drag.current = { kind: 'move', start: p, before: structuredClone(b.docRef.current!), orig, moved: false };
       return;
     }
-    drag.current = { kind: 'marquee', start: p, base: e.shiftKey ? sel : [] };
-    if (!e.shiftKey) setSelected([]);
+    // Dragging the board itself moves the view; with Shift it picks what is in a box.
+    if (e.shiftKey) {
+      drag.current = { kind: 'marquee', start: p, base: sel, tap: inside };
+      return;
+    }
+    drag.current = { kind: 'pan', sx: e.clientX, sy: e.clientY, cam: camRef.current, tap: inside };
+    setSelected([]);
+  };
+
+  // On the title or the edge of a frame or section.
+  const onEdge = (s: Shape, p: Pt): boolean => {
+    const near = 8 / camRef.current.z;
+    return p.y < s.y + (s.kind === 'section' ? 44 : near) || p.y > s.y + s.h - near || p.x < s.x + near || p.x > s.x + s.w - near;
   };
 
   const onMove = (e: RPointerEvent<SVGSVGElement>) => {
@@ -675,7 +696,11 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
     const d = drag.current;
     if (!d || !page) return;
     if (d.kind === 'erase') return erase(d.ids, p);
-    if (d.kind === 'pan') letGo();
+    if (d.kind === 'pan') {
+      // A hand that shakes while clicking doesn't move the board.
+      if (camRef.current === d.cam && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 3) return;
+      letGo();
+    }
     if (d.kind === 'pan') return setCam({ ...d.cam, x: d.cam.x + e.clientX - d.sx, y: d.cam.y + e.clientY - d.sy });
     if (d.kind === 'draw') {
       const last = d.points[d.points.length - 1];
@@ -688,7 +713,7 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
       setGhost({ box });
       if (d.kind === 'marquee') {
         const inside = sorted.filter((s) => intersects(box, bounds(s, shapes))).map((s) => s.id);
-        setSelected([...new Set([...d.base, ...inside])]);
+        setSelected(withGroups([...new Set([...d.base, ...inside])], shapes));
       }
       return;
     }
@@ -702,17 +727,57 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
       return b.preview([{ op: 'patch', page: page.id, id: d.id, patch: { [d.which]: endAt(p, undefined) } }]);
     }
     if (d.kind === 'move') {
-      const dx = p.x - d.start.x;
-      const dy = p.y - d.start.y;
+      let dx = p.x - d.start.x;
+      let dy = p.y - d.start.y;
       if (!d.moved && Math.hypot(dx, dy) * camRef.current.z < 3) return;
+      if (!d.moved && e.altKey) {
+        // With Alt held, copies are dragged away and the originals stay.
+        const from = Object.values(d.orig).sort((a, c) => a.z - c.z);
+        const copies = clone(from, 0, 0);
+        const now = new Map(from.map((s, i) => [s.id, copies[i].id]));
+        d.copied = true;
+        d.orig = Object.fromEntries(copies.map((s) => [s.id, s]));
+        b.preview(copies.map((shape) => ({ op: 'put' as const, page: page.id, shape: structuredClone(shape) })));
+        setSelected(sel.flatMap((id) => now.get(id) ?? []));
+      }
       d.moved = true;
+      // Shift keeps to one direction.
+      const only = e.shiftKey ? (Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y') : null;
+      if (only === 'x') dy = 0;
+      if (only === 'y') dx = 0;
+      const solid = Object.values(d.orig).filter((s) => s.kind !== 'arrow' && s.kind !== 'draw');
+      if (solid.length && !e.ctrlKey && !e.metaKey) {
+        const box = around(solid);
+        const every = [0, 0.5, 1];
+        const near = snapTo({ ...box, x: box.x + dx, y: box.y + dy }, inSight(d.orig), SNAP / camRef.current.z, { x: only === 'y' ? [] : every, y: only === 'x' ? [] : every });
+        dx += near.dx;
+        dy += near.dy;
+        setGuides(near.guides);
+      } else setGuides([]);
       b.preview(Object.values(d.orig).map((s) => ({ op: 'patch' as const, page: page.id, id: s.id, patch: moved(s, dx, dy) })));
       return;
     }
     if (d.kind === 'resize') {
-      const box = resizeBox(d.orig, d.handle, p.x - d.start.x, p.y - d.start.y, e.shiftKey !== FIXED(shapes[d.id]?.kind));
+      const keep = e.shiftKey !== FIXED(shapes[d.id]?.kind);
+      const dx = p.x - d.start.x;
+      const dy = p.y - d.start.y;
+      let box = resizeBox(d.orig, d.handle, dx, dy, keep);
+      if (!keep && !e.ctrlKey && !e.metaKey) {
+        const side = (near: string, far: string) => (d.handle.includes(near) ? [0] : d.handle.includes(far) ? [1] : []);
+        const at = snapTo(box, inSight({ [d.id]: true }), SNAP / camRef.current.z, { x: side('w', 'e'), y: side('n', 's') });
+        box = resizeBox(d.orig, d.handle, dx + at.dx, dy + at.dy);
+        setGuides(at.guides);
+      } else setGuides([]);
       b.preview([{ op: 'patch', page: page.id, id: d.id, patch: { ...box } }]);
     }
+  };
+
+  // What a drag can line up with: the boxes on screen, apart from those being dragged.
+  const inSight = (dragged: Record<string, unknown>): Box[] => {
+    const r = svgRef.current?.getBoundingClientRect();
+    const c = camRef.current;
+    const view = { x: -c.x / c.z, y: -c.y / c.z, w: (r?.width ?? 0) / c.z, h: (r?.height ?? 0) / c.z };
+    return sorted.filter((s) => !Object.hasOwn(dragged, s.id) && s.kind !== 'arrow' && s.kind !== 'draw' && s.kind !== 'stamp' && intersects(view, s));
   };
 
   // A shape moved by (dx, dy): arrows move only their free ends (joined ends follow their shapes), strokes and
@@ -732,11 +797,25 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
     const d = drag.current;
     drag.current = null;
     setGhost(null);
+    setGuides([]);
     setErasing(null);
     if (!d || !page) return;
     // The system took the pointer away (a notification, a gesture): nothing new is placed.
     if (e.type === 'pointercancel' && (d.kind === 'draw' || d.kind === 'create' || d.kind === 'arrow' || d.kind === 'erase')) return;
+    if (d.kind === 'pan') {
+      if (d.right) {
+        rightAt.current = Date.now();
+        if (camRef.current === d.cam && e.type !== 'pointercancel') menuAt(e.clientX, e.clientY, downOn.current);
+        return;
+      }
+      if (d.tap && camRef.current === d.cam && shapes[d.tap]) setSelected(withGroups([d.tap], shapes));
+      return;
+    }
     const p = toWorld(e.clientX, e.clientY);
+    if (d.kind === 'marquee') {
+      if (d.tap && Math.hypot(p.x - d.start.x, p.y - d.start.y) * camRef.current.z < 3) setSelected([...new Set([...d.base, ...withGroups([d.tap], shapes)])]);
+      return;
+    }
     if (d.kind === 'comment') {
       if (e.type === 'pointercancel') return;
       const s = shapeAt(p);
@@ -776,6 +855,7 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
     }
     if (d.kind === 'move' && d.moved) {
       const now = b.docRef.current?.pages.find((x) => x.id === page.id)?.shapes ?? {};
+      if (d.copied) return op(Object.keys(d.orig).filter((id) => now[id]).map((id) => ({ op: 'put', page: page.id, shape: structuredClone(now[id]) })), d.before);
       const ops: BoardOp[] = Object.keys(d.orig).filter((id) => now[id]).map((id) => ({ op: 'patch', page: page.id, id, patch: moved(d.orig[id], now[id].x - d.orig[id].x, now[id].y - d.orig[id].y) }));
       op(laidOut(ops, Object.keys(d.orig)), d.before);
     }
@@ -784,9 +864,10 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
   const onDouble = (e: React.MouseEvent<SVGSVGElement>) => {
     if (!editable || !page || tool !== 'select') return;
     const id = downOn.current;
-    if (id && shapes[id]) return startEdit(shapes[id]);
-    // Double-click on empty canvas: a text box there.
-    create('text', null, toWorld(e.clientX, e.clientY));
+    const p = toWorld(e.clientX, e.clientY);
+    if (id && shapes[id] && !(isContainer(shapes[id].kind) && !onEdge(shapes[id], p))) return startEdit(shapes[id]);
+    // Double-click on empty canvas, or inside a frame or section: a text box there.
+    create('text', null, p);
   };
 
   // --- Commands ---
@@ -800,6 +881,9 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
   };
   const clone = (list: Shape[], dx: number, dy: number): Shape[] => {
     const ids = new Map(list.map((s) => [s.id, nid()]));
+    // Copies of a group are a group of their own.
+    const groups = new Map(list.flatMap((s) => (s.group ? [[s.group, ''] as [string, string]] : [])));
+    for (const g of groups.keys()) groups.set(g, nid());
     let z = maxZ;
     return list.map((s) => {
       const c = structuredClone(s);
@@ -811,6 +895,7 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
       // The copy of a note isn't the same task.
       delete c.task;
       if (c.parent) c.parent = ids.get(c.parent);
+      if (c.group) c.group = groups.get(c.group);
       if (c.kind === 'arrow') {
         const re = (e: End | undefined): End | undefined => (e ? (e.shape && ids.has(e.shape) ? { ...e, shape: ids.get(e.shape), x: e.x + dx, y: e.y + dy } : { x: e.x + dx, y: e.y + dy }) : e);
         c.from = re(c.from);
@@ -819,9 +904,11 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
       return c;
     });
   };
-  const paste = (list: Shape[]) => {
+  const paste = (list: Shape[], at?: Pt) => {
     if (!page || !list.length) return;
-    const copies = clone(list, 24, 24);
+    // At a point: their middle goes there. Otherwise a little beside the originals.
+    const box = at && around(list.map((s) => bounds(s, Object.fromEntries(list.map((x) => [x.id, x])))));
+    const copies = box ? clone(list, at.x - box.x - box.w / 2, at.y - box.y - box.h / 2) : clone(list, 24, 24);
     op(copies.map((shape) => ({ op: 'put' as const, page: page.id, shape })));
     setSelected(copies.map((s) => s.id));
     clipboard.current = copies;
@@ -830,6 +917,55 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
     if (!page) return;
     let z = front ? maxZ : minZ;
     op(selShapes.map((s) => ({ op: 'patch' as const, page: page.id, id: s.id, patch: { z: front ? (z += 1) : (z -= 1) } })));
+  };
+
+  const loose = selShapes.filter((s) => !s.locked);
+  const group = () => { if (loose.length > 1) patch(loose.map((s) => s.id), { group: nid() }); };
+  const ungroup = () => { if (loose.some((s) => s.group)) patch(loose.filter((s) => s.group).map((s) => s.id), { group: undefined }); };
+  const lineUp = (how: Arrange) => {
+    if (!page) return;
+    op(arrange(how, sel, shapes).map((m) => ({ op: 'patch' as const, page: page.id, id: m.id, patch: moved(shapes[m.id], m.dx, m.dy) })));
+  };
+  const copyStyle = () => {
+    if (!selShapes.length) return;
+    const { fill, stroke, font, size, bold, italic, align, dashed } = selShapes[0];
+    style.current = { fill, stroke, font, size, bold, italic, align, dashed };
+  };
+  const pasteStyle = () => { if (style.current) patch(sel, style.current); };
+  // The selection as a picture, or the whole page when nothing is selected.
+  const savePicture = async (what: Shape[]) => {
+    if (!page) return;
+    if (!what.length) return toast('There is nothing on this page to save yet.');
+    try {
+      const { boardPicture } = await import('./boardPicture.ts');
+      const family = (wrapRef.current && getComputedStyle(wrapRef.current).getPropertyValue('--wb-font').trim()) || 'Inter, system-ui, sans-serif';
+      const blob = await boardPicture(what, shapes, family);
+      if (!blob) throw new Error('no picture');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${`${b.meta?.title || 'Whiteboard'} - ${page.name}`.replace(/[\\/:*?"<>|]+/g, ' ').trim()}.png`;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    } catch (err) {
+      console.warn('saving the board as a picture failed', err);
+      toast('The picture could not be made. Try again, or select a smaller part.', 'error');
+    }
+  };
+  const openContext = (e: React.MouseEvent) => {
+    if (show !== null || (e.target as Element).closest('.wb-live, .wb-editor, .wb-frame-edit, a')) return;
+    e.preventDefault();
+    if (Date.now() - rightAt.current < 500) return;
+    // From the keyboard or a long press, but not in the middle of a drag.
+    const d = drag.current;
+    if (d && !(d.kind === 'marquee' || (d.kind === 'move' && !d.moved) || (d.kind === 'pan' && camRef.current === d.cam))) return;
+    drag.current = null;
+    setGhost(null);
+    menuAt(e.clientX, e.clientY, (e.target as Element).closest('[data-shape]')?.getAttribute('data-shape') ?? (d ? downOn.current : null));
+  };
+  const menuAt = (x: number, y: number, id: string | null) => {
+    if (id && shapes[id]) { if (!sel.includes(id)) setSelected(withGroups([id], shapes)); } else setSelected([]);
+    setMenu(null);
+    setContext({ x, y });
   };
 
   // Picking a tool that is already picked, from the keyboard, places one in the middle of the view.
@@ -851,7 +987,7 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
         else return;
         return e.preventDefault();
       }
-      if (editing || t.closest('input, textarea, select, [contenteditable="true"], .wb-live, .wb-fly, .side-panel') || !wrapRef.current?.contains(t) && t !== document.body) return;
+      if (editing || keys || t.closest('input, textarea, select, [contenteditable="true"], .wb-live, .wb-fly, .side-panel') || !wrapRef.current?.contains(t) && t !== document.body) return;
       // Space, Enter and arrows on a button or in a menu belong to it.
       if ((e.key === ' ' || e.key === 'Enter' || e.key.startsWith('Arrow')) && t.closest('button, a, [role="menu"]')) return;
       const mod = e.ctrlKey || e.metaKey;
@@ -860,6 +996,10 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
       if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); b.redo(); return; }
       if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); setSelected(sorted.map((s) => s.id)); return; }
       if (mod && e.key.toLowerCase() === 'd' && editable) { e.preventDefault(); paste(selShapes); return; }
+      if (mod && e.key.toLowerCase() === 'f' && !e.altKey && !e.shiftKey) { e.preventDefault(); setFinding(true); return; }
+      if (mod && e.key.toLowerCase() === 'g' && editable) { e.preventDefault(); if (e.shiftKey) ungroup(); else group(); return; }
+      // By place on the keyboard: with Alt the letter itself may be another one.
+      if (mod && e.altKey && editable && (e.code === 'KeyC' || e.code === 'KeyV')) { e.preventDefault(); if (e.code === 'KeyC') copyStyle(); else pasteStyle(); return; }
       if (mod && (e.key === '=' || e.key === '+')) { e.preventDefault(); zoomAt(1.2); return; }
       if (mod && e.key === '-') { e.preventDefault(); zoomAt(1 / 1.2); return; }
       if (mod && e.key === '0') { e.preventDefault(); zoomAt(1 / camRef.current.z); return; }
@@ -884,6 +1024,9 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
         op(selShapes.filter((s) => !s.locked).map((s) => ({ op: 'patch' as const, page: page.id, id: s.id, patch: moved(s, dx, dy) })));
         return;
       }
+      if ((e.key === ']' || e.key === '[') && editable && sel.length) { e.preventDefault(); reorder(e.key === ']'); return; }
+      if (e.key === '?') { e.preventDefault(); setKeys(true); return; }
+      if (e.shiftKey && e.code === 'Digit2' && sel.length) { letGo(); fitTo(selShapes); return; }
       if (e.shiftKey && e.key === '!') { fitTo(sorted); return; }
       const next = TOOL_BY_KEY[e.key.toLowerCase()];
       if (next && (editable || next === 'select' || next === 'hand' || (next === 'comment' && canTalk))) pickTool(next);
@@ -1066,7 +1209,7 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
       }
     }
     return (
-      <g key={s.id} data-shape={s.id} className={`wb-shape wb-${s.kind}${s.locked ? ' locked' : ''}${erasing?.has(s.id) ? ' erasing' : ''}`}
+      <g key={s.id} data-shape={s.id} className={`wb-shape wb-${s.kind}${isContainer(s.kind) && !sel.includes(s.id) ? ' roam' : ''}${s.locked ? ' locked' : ''}${erasing?.has(s.id) ? ' erasing' : ''}`}
         tabIndex={0} role="button" aria-pressed={sel.includes(s.id)} aria-label={`${KIND_LABEL[s.kind]}${s.text ? `: ${s.text.slice(0, 80)}` : ''}${s.locked ? ', locked' : ''}`}
         onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) setSelected([s.id]); }} onPointerEnter={() => setHover(s.id)} onPointerLeave={() => setHover((h) => (h === s.id ? null : h))}>
         {body}
@@ -1144,12 +1287,13 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
             ))}
             {b.others.length > 6 && <span className="wb-num">+{b.others.length - 6}</span>}
           </div>
+          <button type="button" className="wb-share" title={sel.length ? 'Save the selection as a picture' : 'Save this page as a picture'} aria-label={sel.length ? 'Save the selection as a picture' : 'Save this page as a picture'} onClick={() => void savePicture(sel.length ? selShapes : sorted)}><Svg n="download" size={16} /></button>
           <button type="button" className="wb-share" onClick={share.toggle}><Svg n="share" size={16} /> <span>Share</span></button>
         </div>
       </header>
 
       <svg ref={svgRef} className={`wb-canvas tool-${tool}`} role="application" aria-label={`Whiteboard canvas, ${page.name}. Tab goes from shape to shape.`}
-        onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onDoubleClick={onDouble}>
+        onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onDoubleClick={onDouble} onContextMenu={openContext}>
         <defs>
           <pattern id="wb-grid" width={24 * z} height={24 * z} patternUnits="userSpaceOnUse" x={cam.x % (24 * z)} y={cam.y % (24 * z)}>
             <circle cx={1} cy={1} r={1} className="wb-grid-dot" />
@@ -1165,6 +1309,7 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
           {Object.values(uploads).map((u) => <foreignObject key={u.id} x={u.x} y={u.y} width={u.w} height={u.h}><div className="wb-card wb-uploading" role="status">Uploading {u.text}…</div></foreignObject>)}
           {slide && <path className="wb-curtain" fillRule="evenodd" d={`M${slide.x - 1e5} ${slide.y - 1e5}h2e5v2e5h-2e5z M${slide.x} ${slide.y}v${slide.h}h${slide.w}v${-slide.h}z`} />}
           <BoardBadges page={page.id} shapes={shapes} z={z} session={seen ? { reactions: {} } : b.session} comments={seen ? [] : b.comments} canTalk={canTalk} quiet={show !== null} act={b.act} onThread={(id) => { setAbout(null); setThread(id); setPanel('comments'); }} onOpen={onOpen} />
+          {guides.map((g) => <line key={`${g.x1},${g.y1},${g.x2},${g.y2}`} {...g} className="wb-guide" strokeWidth={1.25 / z} />)}
           {ghost?.points && <path d={smooth(ghost.points)} className={ghost.marker ? 'wb-marker' : undefined} style={{ fill: 'none', stroke: ghost.marker ? MARK[ink.marker] : LINE[ink.draw] }} strokeWidth={ghost.marker ? 20 : 3} strokeLinecap="round" strokeLinejoin="round" />}
           {ghost?.line && <line x1={ghost.line.a.x} y1={ghost.line.a.y} x2={ghost.line.b.x} y2={ghost.line.b.y} className="wb-ghost-line" strokeWidth={3 / z} markerEnd="url(#wb-head)" style={{ color: 'var(--wb-accent)' }} />}
           {ghost?.box && (ghostShape === 'ellipse'
@@ -1252,7 +1397,7 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
           <div className="wb-start-row three"><TemplateList bare templates={{ list: templates.list.slice(0, 3), fits: 0 }} onPick={applyTemplate} /></div>
           <p>Double-click anywhere to write.</p>
           <p>Drag from the dots around a shape to connect it to another, or press one for the next step.</p>
-          <p className="wb-fine">Scroll to move around, hold {MOD.trim()} and scroll to zoom.</p>
+          <p className="wb-fine">Drag an empty spot or scroll to move around, hold {MOD.trim()} and scroll to zoom.</p>
           <p className="wb-coarse">Move and zoom with two fingers.</p>
         </section>
       ) : <p className="wb-hint">Nothing on this page yet.</p>)}
@@ -1273,6 +1418,25 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
             <Btn label="Unlock" icon="unlock" onClick={() => patch(sel, { locked: false })} />
           ) : (
             <>
+              {selShapes.length > 1 && (
+                <div className="wb-pop">
+                  <Btn label="Arrange" icon="tidy" menu on={menu === 'arrange'} onClick={() => setMenu(menu === 'arrange' ? null : 'arrange')} />
+                  {menu === 'arrange' && (
+                    <div className="wb-menu" role="menu" aria-label="Arrange">
+                      <div className="wb-arrange">
+                        {([['left', 'objLeft', 'Line up left sides'], ['center', 'objCenter', 'Line up centres'], ['right', 'objRight', 'Line up right sides'], ['top', 'objTop', 'Line up tops'], ['middle', 'objMiddle', 'Line up middles'], ['bottom', 'objBottom', 'Line up bottoms']] as [Arrange, string, string][]).map(([how, icon, label]) => <Btn key={how} label={label} icon={icon} onClick={() => lineUp(how)} />)}
+                      </div>
+                      <hr />
+                      <button type="button" role="menuitem" onClick={() => { lineUp('tidy'); setMenu(null); }}>Tidy into a grid <Svg n="tidy" size={16} /></button>
+                      <button type="button" role="menuitem" onClick={() => { lineUp('spreadH'); setMenu(null); }}>Even gaps across <Svg n="spreadH" size={16} /></button>
+                      <button type="button" role="menuitem" onClick={() => { lineUp('spreadV'); setMenu(null); }}>Even gaps down <Svg n="spreadV" size={16} /></button>
+                      <hr />
+                      <button type="button" role="menuitem" onClick={() => { group(); setMenu(null); }}>Group <kbd>{MOD}G</kbd></button>
+                      {selShapes.some((s) => s.group) && <button type="button" role="menuitem" onClick={() => { ungroup(); setMenu(null); }}>Ungroup <kbd>{MOD}Shift G</kbd></button>}
+                    </div>
+                  )}
+                </div>
+              )}
               {one && BOXY(one.kind) && (
                 <div className="wb-pop">
                   <Btn label="Shape" icon={one.kind} menu on={menu === 'shapes'} onClick={() => setMenu(menu === 'shapes' ? null : 'shapes')} />
@@ -1343,8 +1507,8 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
                 {menu === 'more' && (
                   <div className="wb-menu" role="menu" aria-label="More">
                     <button type="button" role="menuitem" onClick={() => { paste(selShapes); setMenu(null); }}>Duplicate <kbd>{MOD}D</kbd></button>
-                    <button type="button" role="menuitem" onClick={() => { reorder(true); setMenu(null); }}>Bring to front</button>
-                    <button type="button" role="menuitem" onClick={() => { reorder(false); setMenu(null); }}>Send to back</button>
+                    <button type="button" role="menuitem" onClick={() => { reorder(true); setMenu(null); }}>Bring to front <kbd>]</kbd></button>
+                    <button type="button" role="menuitem" onClick={() => { reorder(false); setMenu(null); }}>Send to back <kbd>[</kbd></button>
                     <hr />
                     <button type="button" role="menuitem" className="danger" onClick={() => { remove(); setMenu(null); }}>Delete <kbd>Del</kbd></button>
                   </div>
@@ -1361,7 +1525,7 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
             stamp={stamp} setStamp={setStamp} onFiles={(f) => addFiles(f)} onLink={() => void askLink()} onNewData={newData} onData={(d) => addData(d)} databases={databases} />
           <SecondBar canEdit={editable} canTalk={canTalk} open={open} setOpen={showOpen} undo={{ can: b.canUndo, go: b.undo }} redo={{ can: b.canRedo, go: b.redo }} templates={templates} onTemplate={applyTemplate}
             ai={b.ai} panel={panel} setPanel={(p) => { setAbout(null); setThread(null); setPanel(p); }} openComments={b.comments.filter((c) => !c.parent && !c.resolved).length}
-            session={b.session} skew={b.skew} act={b.act} page={page.id} others={b.others.length} onSummon={() => { b.summon(); toast('Everyone here was asked to follow you.'); }} onPresent={present} />
+            session={b.session} skew={b.skew} act={b.act} page={page.id} others={b.others.length} onSummon={() => { b.summon(); toast('Everyone here was asked to follow you.'); }} onFind={() => setFinding(true)} onPresent={present} />
         </>
       )}
       <div className="wb-notices">
@@ -1387,14 +1551,56 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
           {menu === 'zoom' && (
             <div className="wb-menu up right" role="menu" aria-label="Zoom options">
               <button type="button" role="menuitem" onClick={() => { fitTo(sorted); setMenu(null); }}>Zoom to fit <kbd>Shift 1</kbd></button>
+              {sel.length > 0 && <button type="button" role="menuitem" onClick={() => { letGo(); fitTo(selShapes); setMenu(null); }}>Zoom to selection <kbd>Shift 2</kbd></button>}
               {[0.5, 1, 2].map((v) => <button key={v} type="button" role="menuitem" onClick={() => { zoomAt(v / z); setMenu(null); }}>{v * 100}%</button>)}
             </div>
           )}
         </div>
         <Btn label="Zoom in" icon="plus" onClick={() => zoomAt(1.2)} />
+        <Btn label="Shortcuts (?)" icon="keys" onClick={() => { setMenu(null); setKeys(true); }} />
       </div>
+      {finding && show === null && <BoardFind doc={doc} here={page.id} onGo={goTo} onClose={() => { setFinding(false); wrapRef.current?.focus(); }} />}
+      {context && (() => {
+        const close = () => { setContext(null); wrapRef.current?.focus({ preventScroll: true }); };
+        const item = (label: string, run: () => void, key?: string, danger = false) => <button key={label} type="button" role="menuitem" className={danger ? 'danger' : undefined} onClick={() => { close(); run(); }}>{label}{key && <kbd>{key}</kbd>}</button>;
+        const at = toWorld(context.x, context.y);
+        const paste1 = editable && clipboard.current.length > 0 && item('Paste here', () => paste(clipboard.current, at));
+        return (
+          <BoardContext at={context} onClose={close}>
+            {sel.length > 0 ? (
+              <>
+                {item('Copy', () => { document.execCommand('copy'); }, `${MOD}C`)}
+                {paste1}
+                {editable && item('Duplicate', () => paste(selShapes), `${MOD}D`)}
+                {editable && !allLocked && <hr />}
+                {editable && !allLocked && item('Copy style', copyStyle)}
+                {editable && !allLocked && style.current && item('Paste style', pasteStyle)}
+                {editable && loose.length > 1 && item('Group', group, `${MOD}G`)}
+                {editable && loose.some((s) => s.group) && item('Ungroup', ungroup, `${MOD}Shift G`)}
+                {editable && !allLocked && item('Bring to front', () => reorder(true), ']')}
+                {editable && !allLocked && item('Send to back', () => reorder(false), '[')}
+                {editable && item(allLocked ? 'Unlock' : 'Lock', () => patch(sel, { locked: !allLocked }))}
+                <hr />
+                {item('Zoom to selection', () => { letGo(); fitTo(selShapes); }, 'Shift 2')}
+                {item('Save as a picture', () => void savePicture(selShapes))}
+                {editable && !allLocked && <hr />}
+                {editable && !allLocked && item('Delete', remove, 'Del', true)}
+              </>
+            ) : (
+              <>
+                {paste1}
+                {item('Select all', () => setSelected(sorted.map((s) => s.id)), `${MOD}A`)}
+                {item('Find on this board', () => setFinding(true), `${MOD}F`)}
+                {item('Zoom to fit', () => { letGo(); fitTo(sorted); }, 'Shift 1')}
+                {item('Save as a picture', () => void savePicture(sorted))}
+              </>
+            )}
+          </BoardContext>
+        );
+      })()}
 
       </div>
+      {keys && <BoardKeys onClose={() => { setKeys(false); wrapRef.current?.focus(); }} />}
       {panel === 'comments' && show === null && (
         <CommentsPanel pageId={pageId} comments={b.comments} suggestions={[]} blocks={[]} level={b.level} aboutBlock={about} onClearBlock={() => setAbout(null)} onGoTo={goTo} onClose={() => setPanel(null)} describe={anchorWords} shown={thread} />
       )}
