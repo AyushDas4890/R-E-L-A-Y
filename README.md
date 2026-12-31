@@ -1,146 +1,134 @@
 <div align="center">
 
-<a href="https://relayhq-app.pages.dev"><img src="docs/readme/banner.svg" alt="Relay: team chat that talks back" width="100%"></a>
+<a href="https://relayhq-app.pages.dev"><img src="docs/readme/banner.webp" alt="Relay: make your way through meetings. Team chat, docs and tasks in one place, with a bot that follows up" width="100%"></a>
 
-<p>
-  <a href="https://relayhq-app.pages.dev"><img alt="Live demo" src="https://img.shields.io/badge/live%20demo-relayhq--app.pages.dev-9df5c5?style=for-the-badge&labelColor=1a0b07"></a>
-  <img alt="React 19" src="https://img.shields.io/badge/React-19-f0b07a?style=for-the-badge&logo=react&logoColor=f0b07a&labelColor=1a0b07">
-  <img alt="Node 24" src="https://img.shields.io/badge/Node-24-f0b07a?style=for-the-badge&logo=nodedotjs&logoColor=f0b07a&labelColor=1a0b07">
-  <img alt="WebRTC" src="https://img.shields.io/badge/WebRTC-huddles-f0b07a?style=for-the-badge&logo=webrtc&logoColor=f0b07a&labelColor=1a0b07">
-  <img alt="Supabase" src="https://img.shields.io/badge/Supabase-auth%20%2B%20state-f0b07a?style=for-the-badge&logo=supabase&logoColor=f0b07a&labelColor=1a0b07">
-</p>
+**Team chat, docs, tasks and a calendar in one place, with a bot that follows up. Every feature is on, and there are no seat limits.**
 
-**A Slack-style team chat with every premium feature unlocked, a bot teammate and a brand-new look.**
+[**Open Relay**](https://relayhq-app.pages.dev) · [Website and help center](https://relayhq.pages.dev)
 
-### 🌐 Try it live: **[relayhq-app.pages.dev](https://relayhq-app.pages.dev)**
+[Inside the app](#-inside-the-app) · [Themes](#-make-it-yours) · [Features](#-everything-thats-unlocked) · [How it works](#-how-it-works) · [Run it](#-run-it-locally) · [Deploy](#-deploy)
 
-<a href="https://relayhq-app.pages.dev"><img alt="Open Relay" src="https://img.shields.io/badge/%E2%96%B6%20%20Open%20Relay-relayhq--app.pages.dev-f0b07a?style=for-the-badge&labelColor=120806"></a>
-
-<sub>Sign in with email and password, Google, GitHub or Microsoft. The server sleeps when idle, so the first visit can take up to a minute to connect.</sub>
-
-[Tour](#-take-the-tour) · [Inside the app](#-inside-the-app) · [Themes](#-make-it-yours) · [Features](#-everything-thats-unlocked) · [Architecture](#-how-it-works) · [Run it](#-run-it-locally) · [Deploy](#-deploy)
+<sub>Sign in with GitHub, then create a workspace or paste an invite code. The server sleeps when idle, so the first visit can take up to a minute.</sub>
 
 </div>
-
----
-
-## 🎬 Take the tour
-
-> Everything below is from the live site. Open **[relayhq-app.pages.dev](https://relayhq-app.pages.dev)** to try it yourself.
-
-<table>
-<tr>
-<td width="50%" valign="top">
-
-### The home page
-
-A motion-graphic landing page with a robot that follows your cursor, a live demo chat and a scroll-driven tour of the product.
-
-<a href="https://relayhq-app.pages.dev"><img src="docs/readme/hero.jpg" alt="Relay home page: Team chat that talks back, with the Relay robot and a live demo chat"></a>
-
-</td>
-<td width="50%" valign="top">
-
-### The sign-in page
-
-A 3D stage where the scene and the card tilt toward your cursor. Sign in with email and password, Google, GitHub or Microsoft, with an optional invite code.
-
-<a href="https://relayhq-app.pages.dev"><img src="docs/readme/signin.jpg" alt="Relay sign-in page with a 3D robot and a glass card offering email, Google, GitHub and Microsoft sign-in"></a>
-
-</td>
-</tr>
-</table>
-
-<div align="center">
-
-| The intro | Home → sign-in |
-| :---: | :---: |
-| <img src="docs/readme/intro.gif" alt="The Relay logo draws itself, then the splash lifts away" width="420"> | <img src="docs/readme/transition.gif" alt="Panels sweep across the screen as the home page changes to the sign-in page" width="420"> |
-| The logo draws itself, then the splash lifts away. Click or press any key to skip it. | Panels sweep across the screen as the page changes underneath them. |
-
-</div>
-
-<details>
-<summary><b>▶ Scroll the whole landing page</b> (3.8 MB GIF)</summary>
-<br>
-<div align="center"><img src="docs/readme/scroll.gif" alt="Scrolling through the whole Relay landing page" width="720"></div>
-</details>
-
-<details>
-<summary><b>▶ See each scene of the scroll tour</b></summary>
-<br>
-
-| Threads | Huddles |
-| :---: | :---: |
-| <img src="docs/readme/tour-tour.jpg" alt="Tour scene: post in a channel, replies fold into a thread"> | <img src="docs/readme/tour-huddles.jpg" alt="Tour scene: huddles with voice and screen share"> |
-| **Workflows** | **Search** |
-| <img src="docs/readme/tour-workflows.jpg" alt="Tour scene: workflows welcome new people"> | <img src="docs/readme/tour-search.jpg" alt="Tour scene: Ctrl+K search"> |
-
-</details>
-
-<details>
-<summary><b>▶ The robot is watching</b></summary>
-<br>
-<div align="center">
-<img src="docs/readme/hero-look.jpg" alt="The hero robot turns its head toward the cursor" width="720">
-<p><sub>Move your cursor around the hero and the robot's head follows it, while the big ghost wordmark drifts the other way.</sub></p>
-</div>
-</details>
 
 ---
 
 ## 💬 Inside the app
 
 <div align="center">
-<img src="docs/readme/app-channel.jpg" alt="The #launch channel with mentions, a pinned code block, reactions and a quote" width="100%">
-<sub>#launch: mentions, a pinned code block, reactions, a quote, and a thread with 3 replies.</sub>
+<img src="docs/readme/app-channel.webp" alt="The launch channel with reactions, a thread, a pinned message, a poll and a mention" width="100%">
+<sub>#launch: reactions, a thread with 4 replies, a pinned message, a poll and a mention.</sub>
 </div>
 <br>
+
+### Talk
 
 <table>
 <tr>
 <td width="50%" valign="top">
-<b>🧵 Threads</b><br>
-<sub>Replies fold into a side panel with its own composer and a one-click summary.</sub>
-<img src="docs/readme/app-thread.jpg" alt="A thread open in the side panel">
+<b>Threads</b><br>
+<sub>Replies open beside the channel, with their own composer and a one-click summary.</sub>
+<img src="docs/readme/app-thread.webp" alt="A thread open beside the launch channel">
 </td>
 <td width="50%" valign="top">
-<b>📄 Canvases</b><br>
-<sub>A shared doc in every channel, with headings, lists and live @mentions.</sub>
-<img src="docs/readme/app-canvas.jpg" alt="The launch plan canvas">
+<b>Huddles</b><br>
+<sub>Voice, camera and screen sharing in any channel or DM, for up to 6 people. Relay Bot posts notes afterwards.</sub>
+<img src="docs/readme/app-huddle.webp" alt="A huddle with two people in the launch channel">
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
-<b>☑ Lists</b><br>
-<sub>A task board grouped by status, with assignees and due dates.</sub>
-<img src="docs/readme/app-list.jpg" alt="The launch list grouped into To do, In progress and Done">
+<b>Search with Ctrl K</b><br>
+<sub>Messages, people, channels and pages at once. End with a question mark and the best answer comes first.</sub>
+<img src="docs/readme/app-search.webp" alt="Asking when do we ship, with the best answer from Sam">
 </td>
 <td width="50%" valign="top">
-<b>🔍 Search</b> <kbd>Ctrl</kbd> + <kbd>K</kbd><br>
-<sub>Every message, person and channel at once. End with <code>?</code> for a best answer.</sub>
-<img src="docs/readme/app-search.jpg" alt="Ctrl+K search results for 'deploy'">
+<b>Lists</b><br>
+<sub>A task list in every channel: to do, in progress and done, with an owner and a due date.</sub>
+<img src="docs/readme/app-list.webp" alt="The launch channel with its task list open">
 </td>
 </tr>
 </table>
 
-<details>
-<summary><b>🛡️ Admin console</b>: analytics, members, invites, user groups, policies, flagged content, audit log</summary>
-<br>
-<img src="docs/readme/app-admin.jpg" alt="Admin console analytics: messages per day, most active channels and top posters">
-</details>
+### Plan
 
-<details>
-<summary><b>📱 On your phone</b></summary>
-<br>
-<div align="center">
+<table>
+<tr>
+<td width="50%" valign="top">
+<b>Overview</b><br>
+<sub>What needs you, what is due in the next 7 days, and the pages you had open.</sub>
+<img src="docs/readme/app-overview.webp" alt="The Overview page with work to accept and the next 7 days">
+</td>
+<td width="50%" valign="top">
+<b>Calendar</b><br>
+<sub>Every dated item you can see, by month, week or day. Subscribe from Google Calendar, Outlook or Apple Calendar.</sub>
+<img src="docs/readme/app-calendar-week.webp" alt="The calendar in week view">
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<b>Projects as a table</b><br>
+<sub>Status, owner, due date, priority and over 20 column types, with filters, sorts and formulas.</sub>
+<img src="docs/readme/app-table.webp" alt="The Website launch project as a table">
+</td>
+<td width="50%" valign="top">
+<b>The same tasks as a board</b><br>
+<sub>Also as a list, gallery, calendar, timeline, chart or feed. A change in one view shows in all of them.</sub>
+<img src="docs/readme/app-board.webp" alt="The Website launch project as a board">
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<b>Pipelines</b><br>
+<sub>Work moves from team to team. The next team accepts it, or sends it back with a reason.</sub>
+<img src="docs/readme/app-pipeline-board.webp" alt="A pipeline from Design to Development to QA">
+</td>
+<td width="50%" valign="top">
+<b>Decisions</b><br>
+<sub>Turn a message into a decision with an owner, a due date and a link back to the conversation.</sub>
+<img src="docs/readme/app-decisions.webp" alt="Two open decisions with their owners and due dates">
+</td>
+</tr>
+</table>
 
-| Home | Workspace |
-| :---: | :---: |
-| <img src="docs/readme/mobile-hero.jpg" alt="Relay home page on a phone" width="260"> | <img src="docs/readme/app-mobile-home.jpg" alt="Relay workspace on a phone" width="260"> |
+### Write and draw
 
-</div>
-</details>
+<table>
+<tr>
+<td width="50%" valign="top">
+<b>Pages</b><br>
+<sub>Type / for headings, to-dos, tables, callouts and databases. Write together, comment, and restore earlier versions.</sub>
+<img src="docs/readme/app-page.webp" alt="The Launch plan page with a checklist and a table">
+</td>
+<td width="50%" valign="top">
+<b>Whiteboards</b><br>
+<sub>Sticky notes, mind maps, flowcharts, voting, a shared timer and everyone’s cursor. Turn notes into tasks.</sub>
+<img src="docs/readme/app-whiteboard.webp" alt="A retrospective on a whiteboard">
+</td>
+</tr>
+</table>
+
+### Hand it to the bot
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<b>Workflows</b><br>
+<sub>Relay Bot answers a keyword, welcomes people, or posts on a schedule. A condition can change the reply.</sub>
+<img src="docs/readme/app-workflows.webp" alt="Three workflows: incident triage, daily standup and a welcome">
+</td>
+<td width="50%" valign="top">
+<b>Set one off</b><br>
+<sub>Someone types <code>!incident</code> and Relay Bot answers in a thread.</sub>
+<img src="docs/readme/app-incident.webp" alt="An incident message in the launch channel with a reply from Relay Bot">
+</td>
+</tr>
+</table>
+
+### On your phone
+
+<img src="docs/readme/app-phone.webp" alt="Relay on a phone: a channel, the Overview, My tasks and the menu" width="100%">
 
 ---
 
@@ -152,9 +140,11 @@ A 3D stage where the scene and the card tilt toward your cursor. Sign in with em
 
 ## ✨ Everything that's unlocked
 
-Channels (public and private), DMs, threads, reactions, edit and delete, pins, saved items, mentions, rich text, file attachments with link previews, presence and typing, unread badges, <kbd>Ctrl</kbd>+<kbd>K</kbd> search, huddles with voice, screen sharing and speaking indicators, canvases, lists, Workflow Builder, scheduled messages, multiple workspaces with invite links, and `/remind` `/topic` `/me` `/shrug` `/huddle` `/summarize` `/recap` `/explain`.
+**Chat:** channels (public and private), DMs and group DMs, polls, threads, reactions, edit and delete, pins, saved items, mentions, rich text, file attachments with link previews, presence and typing, unread badges, <kbd>Ctrl</kbd>+<kbd>K</kbd> search, huddles with voice, screen sharing and speaking indicators, canvases, lists, Workflow Builder, scheduled messages, multiple workspaces with invite links, and the commands `/remind` `/topic` `/me` `/shrug` `/huddle` `/summarize` `/recap` `/explain`.
 
-Mapped from the public plan-comparison page (`docs/slack/pricing.md`). Everything runs with no seat limits.
+**Work:** pages, databases with eight views, forms, automations, a calendar, My tasks, pipelines, decisions, whiteboards, teamspaces, templates, comments, version history, and public read-only links.
+
+The chat features are mapped from the public plan-comparison page (`docs/slack/pricing.md`). Everything runs with no seat limits.
 
 <details open>
 <summary><b>Premium feature coverage</b></summary>
@@ -195,9 +185,22 @@ Not built because they need external services: Slack Connect, SSO and SCIM, EKM,
 
 ## 🧭 How it works
 
-<div align="center">
-<img src="docs/readme/architecture.svg" alt="Relay architecture: browsers on Vercel talk over WebSockets to a Node server on Render, which uses Supabase for sign-in, state and file storage; huddle audio and screens go browser to browser over WebRTC" width="100%">
-</div>
+```mermaid
+flowchart LR
+  A["Browser<br>React and Vite"]
+  B["Another browser<br>or phone"]
+  P["Cloudflare Pages<br>the app's files"]
+  S["Relay server on Render<br>one Node process: messages, permissions,<br>sign-in, Relay Bot, workflows, schedules"]
+  D[("Supabase Postgres<br>state, one row per workspace")]
+  F[("Supabase Storage<br>private files")]
+  P -- "app, sign-in and public links" --> A
+  P -. "passes /api/auth, pages and forms on" .-> S
+  A <== "WebSocket" ==> S
+  B <== "WebSocket" ==> S
+  A <-. "WebRTC: huddle sound, video and screens" .-> B
+  S --> D
+  S --> F
+```
 
 <details>
 <summary><b>Huddles: voice, video and screen share</b></summary>
@@ -228,7 +231,7 @@ In the console, `await relayHuddle.stats()` shows the bytes and frames sent and 
 - Pictures from other websites (on pages, covers, link previews and profiles) are fetched by the server, so those sites don't see who is reading. The app's content policy refuses every other way of loading them. This uses the server's bandwidth: up to 8 MB per picture.
 - Invites end after 7 days. A connection ends with the sign-in it was opened with; open tabs renew it by themselves.
 - Each socket is rate limited, dead sockets are dropped by a heartbeat, and pending writes are flushed when the host restarts the server.
-- Sign-in is Better Auth only: email and password (confirmed by email, with reset) and Google, GitHub and Microsoft. The WebSocket accepts a session only when its email is confirmed, and every open connection is checked again each minute, so signing out or resetting a password ends it everywhere. Without an email provider, dev prints sign-in links to the server log.
+- Sign-in is Better Auth only. The live app offers GitHub. Google, Microsoft, and email with a password are built in and turn on with their settings (see Deploy). The WebSocket accepts a session only when its email is confirmed, and every open connection is checked again each minute, so signing out or resetting a password ends it everywhere. Without an email provider, dev prints sign-in links to the server log.
 </details>
 
 ---
@@ -240,7 +243,7 @@ npm install
 npm run dev        # API + WebSocket on :8787, UI on :5173
 ```
 
-Open http://localhost:5173 and choose **Create an account**. Any email address works: no email is sent, and the confirmation link is printed in the terminal. Open it and you are signed in. This form is only there under `npm run dev`.
+You need Node 24. Open http://localhost:5173 and choose **Create an account**. Any email address works: no email is sent, and the confirmation link is printed in the terminal. Open it and you are signed in. This form is only there under `npm run dev`.
 
 <details>
 <summary>All scripts</summary>
@@ -258,7 +261,7 @@ Without Supabase settings, state persists to `data/db.json` and accounts and ses
 
 The live instance runs this setup: the UI at **[relayhq-app.pages.dev](https://relayhq-app.pages.dev)** (Cloudflare Pages) and the server at **[relay-server-m7b5.onrender.com](https://relay-server-m7b5.onrender.com/healthz)** (Render).
 
-Relay needs a long-running server for WebSockets, so the server runs on a WebSocket-capable host and the UI on Vercel.
+Relay needs a long-running server for WebSockets, so the server runs on a WebSocket-capable host and the UI on Cloudflare Pages or Vercel.
 
 1. **Server:** on Render, create a Blueprint from this repo (`render.yaml`). It builds, starts `npm start`, health-checks `/healthz` and runs with `NODE_ENV=production`. Any Node host works: build with `npm run build`, run `npm start`, and set `PORT` (and `DATA_DIR` if you store state on disk).
 2. **UI:** in Vercel, import the repo (framework Vite, `vercel.json` is included) and set `VITE_WS_URL=wss://<your-server-host>/ws`. Redeploy after changing it, since it is baked in at build time.
@@ -291,7 +294,7 @@ The server also serves the built UI itself, so you can skip Vercel and use the s
 
 <div align="center">
 <sub>Built from publicly known Slack behavior only. No Slack code, assets or private APIs were inspected or copied.<br>
-Screenshots: the home and sign-in pages are from the live site; the workspace views are from a local server with demo data.</sub>
+Screenshots: a local copy of the app with a made-up team, taken on December 31, 2026.</sub>
 </div>
 
 ## Public site
