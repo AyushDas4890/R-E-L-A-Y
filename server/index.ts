@@ -27,7 +27,7 @@ import type {
   Workflow,
   WorkspaceSummary,
 } from '../src/types.ts';
-import { MAX_HUDDLE } from '../src/types.ts';
+import { MAX_HUDDLE, MAX_WIRE_BYTES } from '../src/types.ts';
 import {
   barred,
   canPost,
@@ -60,7 +60,7 @@ import { createChat } from './chatRuntime.ts';
 import { CALL_OUT, callOutIn, plainCallOuts } from '../src/callouts.ts';
 import { customName, type CustomEmoji } from '../src/customEmoji.ts';
 import type { Votes } from '../src/polls.ts';
-import { generateCode, inviteLabel, validateInvite, decideRole } from './invites.ts';
+import { generateCode, inviteLabel, validateInvite } from './invites.ts';
 import { decideSignup, normalizeDomains, type SignupVerdict } from './signup.ts';
 import { cleanPicture, cleanUpload, createFiles } from './files.ts';
 import { cleanProfile } from '../src/profile.ts';
@@ -77,7 +77,7 @@ import { isCursor, olderMessages, recentMessages } from './history.ts';
 import { consoleProvider, createMailer, type EmailProvider } from './mailer.ts';
 import { digest, digestLine, enqueue, mayEmail, recipients, takeDue, type Outbox } from './notifications.ts';
 import { applyListPatch, assignVerdict, can, isBuiltInRole, mergeWorkflows, removeVerdict, roleDeleteVerdict, roleSaveVerdict, transferVerdict, userView } from './access.ts';
-import { cleanPermissions, cleanRoles, withNewPermission, permissionsOf, roleAllowed, roleIdOf, type Permission, type RoleDef } from '../src/roles.ts';
+import { cleanPermissions, cleanRoles, withNewPermission, permissionsOf, roleAllowed, roleIdOf, withoutRole, type Permission, type RoleDef } from '../src/roles.ts';
 import { answer, cleanPeople, connectExistingDMs, connectionsFor, emptyPeople, GROUP_DM_MAX, hitOf, mayDM, mayGroupDM, remove as removeConnection, request as requestConnection, search as searchPeople, setBlock, withdraw, type PeopleDoc } from './connections.ts';
 import { handleProblem, normalizeHandle, suggestHandle } from './handles.ts';
 import { factsFor, onboardingSteps } from './onboarding.ts';
@@ -95,6 +95,7 @@ import { callerOf, costOf, createBucket, createLimiter, createTally, pathOf, tab
 import { appPolicy, builtFile, supabaseSources } from './headers.ts';
 import { RENEW_MS, createIce, type Grant } from './ice.ts';
 import { canStillEdit } from '../src/editWindow.ts';
+import { channelSlug } from '../src/channelName.ts';
 
 const PORT = Number(process.env.PORT ?? 8787);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -745,6 +746,12 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     return message;
   }
 
+  // Relay Bot answering one person in place: a line in the conversation that only their open tabs get. It is not kept,
+  // so it is gone after a reload.
+  function whisper(userId: string, channelId: string, text: string, threadId?: string): void {
+    sendToUser(userId, { t: 'message', message: { id: randomUUID(), channelId, userId: BOT_ID, text, ts: Date.now(), reactions: {}, system: true, onlyYou: true, ...(threadId ? { threadId } : {}) } });
+  }
+
   // Someone with no Relay tab open hears about a mention or a DM on their phone or desktop straight away.
   function sendPushes(m: Message, ch: Channel): void {
     if (!pusher.on) return;
@@ -839,9 +846,9 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     );
     if (msgs.length === 0) return 'Nothing to summarize yet.';
     const people = [...new Set(msgs.map((m) => db.users[m.userId]?.name ?? 'someone'))];
-    const last = msgs.slice(-3).map((m) => `• ${db.users[m.userId]?.name ?? 'someone'}: ${m.text.slice(0, 90)}`);
+    const last = msgs.slice(-3).map((m) => `• ${db.users[m.userId]?.name ?? 'someone'}: ${gistOf(m, db.users).slice(0, 90) || 'shared a file'}`);
     const links = msgs.filter((m) => /https?:\/\//.test(m.text)).length;
-    return `**Recap** — ${msgs.length} messages from ${people.join(', ')}${links ? `, ${links} with links` : ''}.\n${last.join('\n')}`;
+    return `**Recap** — ${msgs.length} ${msgs.length === 1 ? 'message' : 'messages'} from ${people.join(', ')}${links ? `, ${links} with links` : ''}.\n${last.join('\n')}`;
   }
 
   // Fetches a preview for the first link and pushes the updated message. Failures just mean no card.
@@ -862,8 +869,16 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
   function joinDefaultChannels(userId: string): void {
     for (const id of db.settings.defaultChannels) {
       const ch = db.channels[id];
-      if (ch && ch.kind === 'public' && !ch.archived) ensureMember(ch, userId);
+      if (ch && ch.kind === 'public' && !ch.archived && ensureMember(ch, userId)) broadcastChannel(ch, { t: 'channel', channel: ch });
     }
+  }
+
+  function setTopic(ch: Channel, userId: string, text: string): void {
+    const topic = text.trim().slice(0, 250);
+    if (topic === ch.topic) return;
+    ch.topic = topic;
+    broadcastChannel(ch, { t: 'channel', channel: ch });
+    postMessage(ch.id, BOT_ID, topic ? `<@${userId}> set the topic to: ${topic}` : `<@${userId}> cleared the topic.`, { system: true });
   }
 
   function ensureMember(ch: Channel, userId: string): boolean {
@@ -878,6 +893,9 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     const parent = db.messages.find((m) => m.id === threadId);
     return parent && parent.channelId === channelId && !parent.threadId ? parent.id : undefined;
   }
+
+  // Can this user answer in this thread of a channel where only admins post?
+  const mayReply = (ch: Channel, userId: string, threadId: string | undefined): boolean => !!threadId && ch.kind !== 'dm' && !ch.archived && !db.users[userId]?.inactive;
 
   // Can this user put a message in this channel right now (visibility, posting policy, barriers)?
   function mayPost(ch: Channel, userId: string): boolean {
@@ -945,9 +963,12 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       const isMember = !!user && !user.inactive;
       const hasOwner = Object.values(db.users).some((u) => u.role === 'owner' && !u.inactive);
       const validInvite = validateInvite(invite, db.invites);
+      // A workspace someone made but hasn't entered yet keeps its owner seat for them.
+      const reservedForOther = id !== HQ && !!db.meta.createdBy && db.meta.createdBy !== userId;
       let role: 'owner' | 'member' | 'guest';
-      if (id === HQ) {
-        // The organisation workspace follows the sign-up policy: verified email, owner email, allowed domains.
+      if (id !== HQ && !hasOwner && !reservedForOther) role = 'owner';
+      else {
+        // The workspace's own sign-up policy (Admin, Invites): allowed domains, invites, the role for new people.
         const verdict = decideSignup({
           email,
           emailVerified: identity.emailVerified,
@@ -955,8 +976,8 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
           removed: false, // already refused above
           // Once HQ is closed, being the first one in no longer makes you its owner: nobody is sent here any more,
           // so whoever asked for it by name would take it. RELAY_OWNER_EMAIL still can.
-          hasOwner: hasOwner || (!!db.meta.closedAt && !!db.settings.inviteOnly),
-          ownerEmail: process.env.RELAY_OWNER_EMAIL,
+          hasOwner: id !== HQ || hasOwner || (!!db.meta.closedAt && !!db.settings.inviteOnly),
+          ownerEmail: id === HQ ? process.env.RELAY_OWNER_EMAIL : undefined,
           allowedDomains: db.settings.allowedDomains,
           inviteOnly: !!db.settings.inviteOnly,
           validInvite,
@@ -964,11 +985,6 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         });
         if (!verdict.ok) return verdict.reason;
         role = verdict.role;
-      } else {
-        const reservedForOther = !!db.meta.createdBy && db.meta.createdBy !== userId;
-        const decided = decideRole({ hasOwner, isMember, validInvite, inviteOnly: db.settings.inviteOnly, reservedForOther });
-        if (decided === 'reject') return 'invite-required';
-        role = decided;
       }
 
       if (!user) {
@@ -1128,7 +1144,10 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       case 'send': {
         const ch = db.channels[ev.channelId];
         if (!ch || !canSee(ch, userId) || typeof ev.text !== 'string') return;
-        if (!canPost(ch, db.users[userId])) {
+        const threadId = threadIn(ch.id, ev.threadId);
+        // In an admins-only channel everyone else can still answer in threads.
+        const poster = canPost(ch, db.users[userId]);
+        if (!poster && !mayReply(ch, userId, threadId)) {
           send(ws, { t: 'error', message: ch.archived ? `#${ch.name} is archived, so nobody can post in it.` : `Only admins can post in #${ch.name}` });
           return;
         }
@@ -1144,9 +1163,14 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         }
         // Posting in a public channel joins it; tell everyone so member lists stay right.
         if (ensureMember(ch, userId)) broadcastChannel(ch, { t: 'channel', channel: ch });
-        const threadId = threadIn(ch.id, ev.threadId);
         const slash = parseSlash(ev.text);
-        if (slash) {
+        // `/me` and `/shrug` only change the text; the rest of the message goes the usual way, below.
+        const text = slash?.kind === 'say' ? slash.text : ev.text;
+        if (slash && slash.kind !== 'say') {
+          if (!poster && (slash.kind === 'topic' || slash.kind === 'huddle')) {
+            send(ws, { t: 'error', message: `Only admins can do that in #${ch.name}.` });
+            return;
+          }
           if (slash.kind === 'remind') {
             if (db.scheduled.filter((s) => s.userId === userId).length >= 100) {
               send(ws, { t: 'error', message: 'You can have up to 100 reminders and scheduled messages.' });
@@ -1154,7 +1178,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
             }
             const target = slash.channel ? Object.values(db.channels).find((c) => c.kind !== 'dm' && c.name.toLowerCase() === slash.channel && canSee(c, userId) && canPost(c, db.users[userId])) : undefined;
             if (slash.channel && !target) {
-              postMessage(ev.channelId, BOT_ID, `I can't find a channel called #${slash.channel} that you can post in.`, { system: true, threadId: threadId });
+              whisper(userId, ch.id, `I can't find a channel called #${slash.channel} that you can post in.`, threadId);
               return;
             }
             const at = Date.now() + slash.inMs;
@@ -1168,17 +1192,11 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
             if (!target) openDM(userId, BOT_ID);
             db.scheduled.push(sched);
             sendScheduled(userId);
-            const when = new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-            postMessage(
-              ev.channelId,
-              BOT_ID,
-              target ? `Done. I'll post "${slash.text}" in #${target.name} at ${when}.` : `Got it — I'll remind <@${userId}> to "${slash.text}" in ${slash.label}.`,
-              { system: true },
-            );
+            persist();
+            // What someone wants to remember is their own business, so only they get the answer.
+            whisper(userId, ch.id, target ? `Done. I'll post "${slash.text}" in #${target.name} in ${slash.label}.` : `Got it. I'll remind you to "${slash.text}" in ${slash.label}.`, threadId);
           } else if (slash.kind === 'topic') {
-            ch.topic = slash.text.slice(0, 250);
-            broadcastChannel(ch, { t: 'channel', channel: ch });
-            postMessage(ch.id, BOT_ID, `<@${userId}> set the topic to: ${ch.topic}`, { system: true });
+            setTopic(ch, userId, slash.text);
           } else if (slash.kind === 'huddle') {
             joinHuddle(ws, ch.id);
           } else if (slash.kind === 'summarize') {
@@ -1189,10 +1207,8 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
             postMessage(dm.id, BOT_ID, dailyRecap(visible, db.channels, db.users, Date.now() - 86_400_000, BOT_ID));
           } else if (slash.kind === 'explain') {
             postMessage(ch.id, BOT_ID, explainTerm(slash.term, quotable(ch, userId), db.users), { system: true, threadId: threadId });
-          } else if (slash.kind === 'usage') {
-            postMessage(ev.channelId, BOT_ID, slash.text, { system: true, threadId: threadId });
           } else {
-            postMessage(ev.channelId, userId, slash.text, { threadId: threadId });
+            whisper(userId, ch.id, slash.text, threadId);
           }
           return;
         }
@@ -1204,9 +1220,9 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         const uploads = offered.map(cleanUpload).filter((f) => f !== null);
         // Say so when a file is dropped, instead of sending the message without it (or not at all) in silence.
         if (uploads.length < offered.length) send(ws, { t: 'error', message: `${offered.length - uploads.length === 1 ? 'A file' : 'Some files'} couldn't be attached: each must be under 10 MB.` });
-        if (!ev.text.trim() && !uploads.length) return;
+        if (!text.trim() && !uploads.length) return;
         const stored = uploads.length ? await Promise.all(uploads.map((f) => files.offload(f))) : undefined;
-        const posted = postMessage(ev.channelId, userId, ev.text, { threadId: threadId, files: stored, ...(threadId && ev.alsoChannel === true ? { inChannel: true } : {}) });
+        const posted = postMessage(ev.channelId, userId, text, { threadId: threadId, files: stored, ...(threadId && poster && ev.alsoChannel === true ? { inChannel: true } : {}) });
         if (posted) void addPreview(posted);
         // Talking to Relay Bot (its DM, or an @mention) gets an answer.
         if (posted && (ch.id === dmId(userId, BOT_ID) || ev.text.includes(`<@${BOT_ID}>`))) {
@@ -1223,7 +1239,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
           send(ws, { t: 'error', message: 'The 15-minute editing window for this message has closed.' });
           return;
         }
-        if (!mayPost(home, userId)) {
+        if (!mayPost(home, userId) && !(canSee(home, userId) && mayReply(home, userId, m.threadId))) {
           send(ws, { t: 'error', message: `You can't edit messages in ${home.kind === 'dm' ? 'this conversation' : `#${home.name}`} right now.` });
           return;
         }
@@ -1308,7 +1324,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
           send(ws, { t: 'error', message: `A workspace can have up to ${MAX_CHANNELS} channels.` });
           return;
         }
-        const name = ev.name.toLowerCase().replace(/[^a-z0-9-_]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+        const name = channelSlug(ev.name);
         if (!name) {
           send(ws, { t: 'error', message: 'Channel name required' });
           return;
@@ -1603,8 +1619,8 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         if (ev.removeMessage) {
           const m = db.messages.find((x) => x.id === flag.messageId);
           if (m) {
-            preserve(m);
             const gone = db.messages.filter((x) => x.id === m.id || x.threadId === m.id);
+            gone.forEach(preserve);
             db.messages = db.messages.filter((x) => !gone.includes(x));
             chat.removed(gone);
             const ch = db.channels[m.channelId];
@@ -1672,9 +1688,9 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         }
         const gone = db.roles.find((r) => r.id === ev.id)!;
         db.roles = db.roles.filter((r) => r.id !== ev.id);
-        // Its holders fall back to their base role; channels and spaces stop naming it.
+        // Its holders fall back to their base role; channels and spaces stop naming it (and never open up because of it).
         for (const u of Object.values(db.users)) if (u.customRole === ev.id) delete u.customRole;
-        for (const ch of Object.values(db.channels)) if (ch.roles?.includes(ev.id)) ch.roles = ch.roles.filter((x) => x !== ev.id);
+        for (const ch of Object.values(db.channels)) if (ch.roles?.includes(ev.id)) ch.roles = withoutRole(ch.roles, ev.id);
         pages.dropRole(ev.id);
         audit(userId, 'role.delete', gone.name);
         rolesChanged();
@@ -1716,6 +1732,36 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         for (const uid of onlineIds()) {
           if (!canSee(ch, uid)) leaveHuddle(uid, ch.id);
           resendInit(uid);
+        }
+        persist();
+        return;
+      }
+      case 'channelEdit': {
+        const ch = db.channels[ev.channelId];
+        if (!ch || ch.kind === 'dm' || !canSee(ch, userId)) return;
+        if (typeof ev.name === 'string') {
+          if (!allowed(userId, 'manageWorkspace') && ch.createdBy !== userId) {
+            send(ws, { t: 'error', message: 'Only the person who made this channel, or an admin, can rename it.' });
+            return;
+          }
+          const name = channelSlug(ev.name);
+          if (!name || name === ch.name) return;
+          if (Object.values(db.channels).some((c) => c.kind !== 'dm' && c.name === name)) {
+            send(ws, { t: 'error', message: `#${name} already exists` });
+            return;
+          }
+          const was = ch.name;
+          ch.name = name;
+          broadcastChannel(ch, { t: 'channel', channel: ch });
+          postMessage(ch.id, BOT_ID, `<@${userId}> renamed this channel from #${was} to #${name}.`, { system: true });
+          audit(userId, 'channel.rename', `#${was} → #${name}`);
+        }
+        if (typeof ev.topic === 'string') {
+          if (!ch.members.includes(userId) || !mayPost(ch, userId)) {
+            send(ws, { t: 'error', message: `You can't change the topic of #${ch.name}.` });
+            return;
+          }
+          setTopic(ch, userId, ev.topic);
         }
         persist();
         return;
@@ -2105,12 +2151,18 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     for (const s of due) {
       const asBot = s.channelId === dmId(s.userId, BOT_ID);
       const ch = db.channels[s.channelId];
-      // Rights can change between scheduling and sending (removed from a channel, made read-only).
+      // Rights can change between scheduling and sending (removed from a channel, made read-only). The text goes back
+      // to its writer, who would otherwise think it was sent.
       if (!asBot && (!ch || !db.users[s.userId] || !mayPost(ch, s.userId))) {
+        if (db.users[s.userId] && !db.users[s.userId].inactive) {
+          const where = ch && ch.kind !== 'dm' && canSee(ch, s.userId) ? `#${ch.name}` : 'a conversation you can’t post in any more';
+          postMessage(openDM(s.userId, BOT_ID).id, BOT_ID, `I couldn’t post your scheduled message in ${where}. Here is what it said:\n${s.text}`);
+        }
         sendScheduled(s.userId);
         continue;
       }
-      postMessage(s.channelId, asBot ? BOT_ID : s.userId, s.text);
+      const posted = postMessage(s.channelId, asBot ? BOT_ID : s.userId, s.text);
+      if (posted && !asBot) void addPreview(posted);
       sendScheduled(s.userId);
     }
     persist();
@@ -2790,8 +2842,11 @@ async function route(ws: WebSocket, ev: ClientEvent): Promise<void> {
     }
     conn.rt?.leave(ws);
     conn.rt = undefined;
-    // Opening the app lands on Home: no workspace joined, just the person's own items and their workspace list.
-    if (ev.workspace === HOME && !ev.invite) {
+    const badInvite = ev.invite && ![...runtimes.values()].some((rt) => rt.hasInvite(ev.invite)) ? 'That invite doesn’t work, or it has ended. Invites last a week: ask for a new one.' : '';
+    // Opening the app lands on Home: no workspace joined, just the person's own items and their workspace list. So
+    // does a wrong code typed there.
+    if (ev.workspace === HOME && (!ev.invite || badInvite)) {
+      if (badInvite) send(ws, { t: 'error', message: badInvite });
       send(ws, { t: 'workspaces', ...workspacesFor(identity.userId) });
       send(ws, { t: 'home', items: (await homeOf(identity.userId)).doc.items, name: identity.name });
       return;
@@ -2799,11 +2854,15 @@ async function route(ws: WebSocket, ev: ClientEvent): Promise<void> {
     const rt = pickWorkspace(identity.userId, ev.workspace, ev.invite);
     if (!rt) {
       send(ws, { t: 'workspaces', ...workspacesFor(identity.userId) });
+      // The next error only sends the page to Home, so this one has to say what was wrong.
+      if (badInvite) send(ws, { t: 'error', message: badInvite });
       send(ws, { t: 'error', message: 'You aren’t in a workspace yet. Ask an admin for an invite.', code: 'no-workspace' });
       return;
     }
     const result = rt.join(ws, identity, ev.invite);
     send(ws, { t: 'workspaces', ...workspacesFor(identity.userId) });
+    // They landed in a workspace they were in already, which doesn't explain itself.
+    if (result === 'ok' && badInvite) send(ws, { t: 'error', message: badInvite });
     if (result === 'removed') {
       send(ws, { t: 'error', message: `You were removed from ${rt.db.meta.name}.`, code: 'removed' });
       return;
@@ -2811,7 +2870,7 @@ async function route(ws: WebSocket, ev: ClientEvent): Promise<void> {
     if (result === 'invite-required') {
       send(ws, {
         t: 'error',
-        message: ev.invite && !rt.hasInvite(ev.invite) ? 'That invite doesn’t work, or it has ended. Invites last a week: ask for a new one.' : `You need an invite to join ${rt.db.meta.name}.`,
+        message: badInvite || `You need an invite to join ${rt.db.meta.name}.`,
         code: 'invite-required',
       });
       return;
@@ -2909,7 +2968,8 @@ async function route(ws: WebSocket, ev: ClientEvent): Promise<void> {
   await conn.rt.handle(ws, ev);
 }
 
-const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 12 * 1024 * 1024 });
+// A 10 MB file (server/files.ts) is a third bigger on its way here, as base64. Anything over this cuts the connection.
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: MAX_WIRE_BYTES });
 // Per-socket token bucket: bursts of typing, signaling and reactions pass, floods are dropped.
 const RATE_BURST = 200;
 const RATE_PER_SEC = 50;

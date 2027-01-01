@@ -164,6 +164,7 @@ kbd { font: 11px var(--font); border: 1px solid var(--line); border-radius: 5px;
 .msg.pinned { background: color-mix(in srgb, #f5a524 9%, transparent); box-shadow: inset 3px 0 #f5a524; }
 .msg.system { color: var(--muted); font-size: 13px; }
 :root .msg.system .mention { padding: 0; background: none; color: inherit; font-weight: 600; }
+.msg.system .only-you { font-size: inherit; opacity: .8; font-style: italic; }
 .gutter { width: 36px; flex: none; text-align: center; }
 .hover-time { visibility: hidden; font-size: 10px; color: var(--muted); white-space: nowrap; }
 .msg:hover .hover-time { visibility: visible; }
@@ -267,6 +268,7 @@ kbd { font: 11px var(--font); border: 1px solid var(--line); border-radius: 5px;
 .panel .empty p { max-width: 30ch; margin: 6px auto 0; font-size: 14px; }
 .panel .empty .send-btn { justify-self: center; margin: 16px auto 0; }
 .panel-topic { margin: 0; overflow-wrap: anywhere; }
+.panel-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .panel-group { margin-top: 20px; }
 .panel-scroll { flex: 1; overflow-y: auto; display: flex; flex-direction: column; }
 .panel-scroll.pad { display: block; padding: 4px 16px 20px; }

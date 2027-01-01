@@ -183,7 +183,7 @@ export function RecordDecision({ message, onClose }: { message?: Message; onClos
       <VStack gap={4}>
         <Text type="supporting">{message ? 'The message is kept with it, and a reply under the message says it was recorded.' : 'It belongs to a conversation: everyone in it can see the decision.'}</Text>
         {!message && <Selector label="Conversation" options={channels.map((c) => ({ value: c.id, label: `#${c.name}` }))} value={channelId} onChange={setChannelId} />}
-        <TextArea label="What was decided" value={title} rows={2} onChange={setTitle} description={problem && title ? problem : undefined} />
+        <TextArea label="What was decided" hasAutoFocus value={title} rows={2} onChange={setTitle} description={problem && title ? problem : undefined} />
         <Selector label="Owner" hasClear placeholder="Who makes it happen?" options={peopleIn(snap, ch).map((u) => ({ value: u.id, label: u.name }))} value={owner} onChange={setOwner} />
         <DateInput label="Due" value={due as DateValue} onChange={(v) => setDue(v ?? null)} />
         <HStack gap={2} hAlign="end">

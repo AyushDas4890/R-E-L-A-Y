@@ -10,12 +10,12 @@ import { dayLabel, Emoji, EMOJI, fileSize, RichText, safeUrl, timeLabel } from '
 import { useDismiss } from '../dismiss.ts';
 import { decodeMentions, encodeMentions } from '../mentions.ts';
 import { pictures } from '../pictures.ts';
-import { gistOf, isAdmin } from '../premium.ts';
+import { gistOf } from '../premium.ts';
 import { Avatar } from './Avatar.tsx';
 import { Icon } from './Icon.tsx';
 import { PersonButton } from './ProfileCard.tsx';
 import { confirmDialog, promptDialog, toast } from '../dialogs.ts';
-import { canStillEdit, editClosesAt, editedTitle } from '../editWindow.ts';
+import { canStillEdit, EDIT_MESSAGE, editClosesAt, editedTitle } from '../editWindow.ts';
 import { actorFromSnapshot } from '../pipelineView.ts';
 import { AddToPipeline, EmojiPicker, ForwardDialog, RecordDecision } from '../views.tsx';
 import { ForwardedMessage, LinkedMessage, PollCard } from './MessageExtras.tsx';
@@ -98,17 +98,31 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
   const [forwarding, setForwarding] = useState(false);
   const user = snap.users[m.userId];
   const mine = m.userId === snap.me;
-  const canModerate = isAdmin(snap.users[snap.me]);
+  const canModerate = snap.myPermissions.includes('deleteMessages');
   // Pipelines this person can start an item in (the server checks again).
   const startable = () => {
     const me = actorFromSnapshot(snap);
     return snap.pipelines.pipelines.filter((p) => !p.archived && (me.manages || me.on(p.stages[0].team)));
   };
-  const replies = inThread ? [] : snap.messages.filter((x) => x.threadId === m.id);
+  const replies = inThread ? [] : snap.messages.filter((x) => x.threadId === m.id && !x.onlyYou);
+  // Older than what this tab has loaded: some of its replies may be missing here, so the count is a minimum.
+  const loadedFrom = snap.history[m.channelId]?.ts;
+  const moreReplies = replies.length > 0 && loadedFrom !== undefined && m.ts < loadedFrom;
   const repliers = [...new Set(replies.map((x) => x.userId))].slice(0, 3);
   const saved = snap.saved.includes(m.id);
   const editOpen = useEditWindow(m, mine);
   const archived = !!snap.channels[m.channelId]?.archived;
+  // The composer's up arrow asks for one's own last message; when editing ends by keyboard, writing goes on there.
+  const editRef = useRef(() => {});
+  const rowRef = useRef<HTMLDivElement>(null);
+  const editable = mine && editOpen && !m.poll && !archived;
+  useEffect(() => {
+    if (!editable) return;
+    const onAsk = (e: Event) => { const { detail } = e as CustomEvent<{ id: string; inThread: boolean }>; if (detail.id === m.id && detail.inThread === !!inThread) editRef.current(); };
+    window.addEventListener(EDIT_MESSAGE, onAsk);
+    return () => window.removeEventListener(EDIT_MESSAGE, onAsk);
+  }, [editable, m.id, inThread]);
+  const backToComposer = () => { const box = rowRef.current?.closest('.panel, .main')?.querySelector<HTMLTextAreaElement>('.composer textarea'); setTimeout(() => box?.focus(), 0); };
   const linked = linkedMessage(m.text, window.location.origin);
   const answered = m.inChannel && !inThread ? snap.messages.find((x) => x.id === m.threadId) : undefined;
 
@@ -116,22 +130,25 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
     return (
       <div className="msg system">
         <RichText text={m.text} users={snap.users} groups={snap.groups} />
+        {m.onlyYou && <small className="only-you"> Only you can see this.</small>}
       </div>
     );
   }
 
   const edit = () => { setDraft(decodeMentions(m.text, snap.users, snap.groups)); setEditing(true); };
+  editRef.current = edit;
   const save = () => {
     const typed = encodeMentions(draft.text, draft.mentions);
     const text = emojiPart.get()?.fillEmoji(typed, snap.emoji) ?? typed;
-    if (!editOpen || (!text.trim() && !m.files?.length)) return;
+    if (!editOpen || (!text.trim() && !m.files?.length)) return false;
     if (text !== m.text) send({ t: 'edit', id: m.id, text });
     setEditing(false);
+    return true;
   };
   const editKeys = (e: KeyboardEvent) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setEditing(false); }
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setEditing(false); backToComposer(); }
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (save()) backToComposer(); }
   };
   const copyText = async () => {
     try {
@@ -167,7 +184,7 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
     { id: 'save', label: saved ? 'Unsave' : 'Save for later', icon: 'star', fill: saved, run: () => send({ t: 'save', id: m.id }) },
     ...(!m.pipelineItem && startable().length > 0 ? [{ id: 'pipeline', label: 'Add to a pipeline', icon: 'route' as const, run: () => setAdding(true) }] : []),
     ...(!m.decision && !m.pipelineItem ? [{ id: 'decision', label: 'Record decision', icon: 'gavel' as const, run: () => setDeciding(true) }] : []),
-    ...(mine && editOpen && !m.poll && !archived ? [{ id: 'edit', label: 'Edit', icon: 'pencil' as const, run: edit }] : []),
+    ...(editable ? [{ id: 'edit', label: 'Edit', icon: 'pencil' as const, run: edit }] : []),
     ...(!mine
       ? [{
           id: 'flag', label: 'Flag for admin review', icon: 'flag' as const,
@@ -187,7 +204,7 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
   const react = (emoji: string) => send({ t: 'react', id: m.id, emoji });
 
   return (
-    <div className={`msg ${compact ? 'compact' : ''} ${m.pinned ? 'pinned' : ''} ${Date.now() - m.ts < 8000 ? 'fresh' : ''}`} {...(editing ? {} : press)}>
+    <div ref={rowRef} className={`msg ${compact ? 'compact' : ''} ${m.pinned ? 'pinned' : ''} ${Date.now() - m.ts < 8000 ? 'fresh' : ''}`} {...(editing ? {} : press)}>
       <div className="gutter">
         {compact ? <><time className="hover-time" dateTime={new Date(m.ts).toISOString()} title={fullTime(m.ts)}>{timeLabel(m.ts)}</time>{m.pinned && <span className="gutter-pin" title="Pinned"><Icon n="pin" size={12} /></span>}</> : <PersonButton user={user} quiet><Avatar user={user} /></PersonButton>}
       </div>
@@ -281,7 +298,7 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
             <span className="thread-avatars" aria-hidden>
               {repliers.map((id) => <Avatar key={id} user={snap.users[id]} size={18} />)}
             </span>
-            {replies.length} {replies.length === 1 ? 'reply' : 'replies'}
+            {replies.length}{moreReplies ? '+' : ''} {replies.length === 1 && !moreReplies ? 'reply' : 'replies'}
             <span> · last {lastReply(replies[replies.length - 1].ts)}</span>
           </button>
         )}

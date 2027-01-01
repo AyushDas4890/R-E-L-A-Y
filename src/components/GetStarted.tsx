@@ -33,12 +33,14 @@ const STEPS: { key: keyof OnboardingSteps; label: string; hint: string }[] = [
   { key: 'message', label: 'Send your first message', hint: 'Say hello in any channel' },
 ];
 
+/** Asks for a name and starts a workspace. */
+export async function createWorkspace(send: Props['send']): Promise<void> {
+  const name = await promptDialog({ title: 'Create a company workspace', message: 'A private place for your company. You’ll be its owner, and only people you invite can join.', label: 'Workspace name', placeholder: 'Acme Inc', confirmLabel: 'Create', validate: (v) => (v.trim().length > 40 ? 'Use 40 characters or fewer.' : '') });
+  if (name?.trim()) send({ t: 'createWorkspace', name: name.trim() });
+}
+
 export function GetStarted({ state, hasWorkspace, onJoin, onConnections, send }: Props) {
   const [code, setCode] = useState('');
-  const create = async () => {
-    const name = await promptDialog({ title: 'Create a company workspace', message: 'A private place for your company. You’ll be its owner, and only people you invite can join.', label: 'Workspace name', placeholder: 'Acme Inc', confirmLabel: 'Create', validate: (v) => (v.trim().length > 40 ? 'Use 40 characters or fewer.' : '') });
-    if (name?.trim()) send({ t: 'createWorkspace', name: name.trim() });
-  };
   const steps = state?.me.steps;
   const done = steps ? STEPS.filter((s) => steps[s.key]).length : 0;
   const showChecklist = !!steps && !state?.me.onboarded;
@@ -53,7 +55,7 @@ export function GetStarted({ state, hasWorkspace, onJoin, onConnections, send }:
               <Text type="supporting" as="p">Relay workspaces are private to each company. Start one for your team, or join the one you were invited to.</Text>
             </VStack>
             <HStack gap={3} wrap="wrap" vAlign="end">
-              <Button variant="primary" label="Create a company workspace" icon={<Icon n="plus" />} onClick={() => void create()} />
+              <Button variant="primary" label="Create a company workspace" icon={<Icon n="plus" />} onClick={() => void createWorkspace(send)} />
               <TextInput label="Invite link or code" placeholder="Paste it here" value={code} onChange={setCode} />
               <Button label="Join" isDisabled={!inviteCodeFrom(code)} onClick={() => onJoin(inviteCodeFrom(code))} />
             </HStack>

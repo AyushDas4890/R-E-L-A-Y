@@ -17,6 +17,7 @@ import { createCollabRuntime, visibleSpaces } from './collabRuntime.ts';
 import { createBoardRuntime } from './boardRuntime.ts';
 import { forgetInSession } from '../src/boardSession.ts';
 import { templateFor } from '../src/templates.ts';
+import { withoutRole } from '../src/roles.ts';
 import { rowById } from './databases.ts';
 
 export type { PageDeps } from './pageCore.ts';
@@ -678,8 +679,7 @@ export function createPageRuntime(deps: PageDeps) {
       let changed = false;
       for (const s of Object.values(index.teamspaces)) {
         if (!s.roles?.includes(roleId)) continue;
-        s.roles = s.roles.filter((r) => r !== roleId);
-        if (!s.roles.length) delete s.roles;
+        s.roles = withoutRole(s.roles, roleId);
         changed = true;
       }
       if (changed) core.touchIndex();

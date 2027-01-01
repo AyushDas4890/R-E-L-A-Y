@@ -4,6 +4,9 @@ import type { Message } from './types.ts';
 
 export const EDIT_WINDOW_MS = 15 * 60_000;
 
+/** Window event from a composer: open this message of one's own for editing. Detail: `{ id, inThread }`. */
+export const EDIT_MESSAGE = 'relay:edit-message';
+
 /** When editing `m` stops being allowed, in ms since the epoch. */
 export const editClosesAt = (m: Pick<Message, 'ts'>): number => m.ts + EDIT_WINDOW_MS;
 

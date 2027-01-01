@@ -10,6 +10,7 @@ import { homeScreen, shell, useGate, warmViews } from './loads.ts';
 import { eraseDrafts, forgetUnsent, sendParked, takeDrafts } from './unsent.ts';
 import { pictures } from './pictures.ts';
 import type { Analytics, ClientEvent, ConnectionsState, HomeItem, PersonHit, ServerEvent, Snapshot, WorkspaceSummary } from './types.ts';
+import { MAX_WIRE_BYTES } from './types.ts';
 import { toast } from './dialogs.ts';
 import type { PipelineNewsKind, PipelineState } from './pipelines.ts';
 import { sentBackOf } from './pipelineView.ts';
@@ -76,7 +77,10 @@ function reduce(state: State, action: Action): State {
       const messages = exists
         ? snap.messages.map((m) => (m.id === ev.message.id ? ev.message : m))
         : [...snap.messages, ev.message];
-      return { ...state, snap: { ...snap, messages } };
+      // What they were typing has arrived.
+      const { [ev.message.userId]: done, ...others } = state.typing[ev.message.channelId] ?? {};
+      const typing = exists || done === undefined ? state.typing : { ...state.typing, [ev.message.channelId]: others };
+      return { ...state, typing, snap: { ...snap, messages } };
     }
     case 'messageDeleted':
       return {
@@ -302,6 +306,7 @@ export function useRelay(session: Session | null, opts: { openPipelineItem?: (it
   const openPipelineItem = useRef(opts.openPipelineItem);
   openPipelineItem.current = opts.openPipelineItem;
   const pipelines = useRef<PipelineState | null>(null);
+  const incoming = useRef<ConnectionsState['incoming']>([]);
   const typing = useRef(state.typing);
   typing.current = state.typing;
   const [connected, setConnected] = useState(false);
@@ -323,9 +328,13 @@ export function useRelay(session: Session | null, opts: { openPipelineItem?: (it
   const sessionRef = useRef(session);
   sessionRef.current = session;
 
-  const authenticate = (ws: WebSocket, invite?: string) => {
+  // The invite that already let this person in. Sent again on a reconnect, it would take them out of whatever
+  // workspace they have moved to since.
+  const spentInvite = useRef('');
+  const authenticate = (ws: WebSocket, asked?: string) => {
     const s = sessionRef.current;
-    if (s && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'auth', token: s.token, invite: invite || undefined, workspace: target.current, tab: TAB } satisfies ClientEvent));
+    const invite = asked && asked !== spentInvite.current ? asked : undefined;
+    if (s && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'auth', token: s.token, invite, workspace: target.current, tab: TAB } satisfies ClientEvent));
   };
 
   // The connection belongs to a person, not to one token: a renewed token must not drop it.
@@ -337,7 +346,9 @@ export function useRelay(session: Session | null, opts: { openPipelineItem?: (it
         dispatch({ forget: true });
         forgetUnsent();
         outbox.clear();
-        target.current = 'hq';
+        // No workspace named: the server picks the next person's own. (Asking for Relay HQ locks out everyone without an invite.)
+        target.current = undefined;
+        spentInvite.current = '';
       }
       lastWho.current = who;
     }
@@ -348,8 +359,10 @@ export function useRelay(session: Session | null, opts: { openPipelineItem?: (it
 
     const connect = () => {
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-      // Set VITE_WS_URL when the UI is hosted apart from the server (e.g. UI on Vercel).
-      const ws = new WebSocket(import.meta.env.VITE_WS_URL || `${proto}://${location.host}/ws`);
+      // Set VITE_WS_URL when the UI is hosted apart from the server (e.g. UI on Vercel). `npm run build && npm start`
+      // takes the live address from .env.production along, but a build opened on localhost belongs to the server there.
+      const local = import.meta.env.PROD && ['localhost', '127.0.0.1'].includes(location.hostname);
+      const ws = new WebSocket((!local && import.meta.env.VITE_WS_URL) || `${proto}://${location.host}/ws`);
       wsRef.current = ws;
       ws.onopen = () => {
         retry = 0;
@@ -379,7 +392,10 @@ export function useRelay(session: Session | null, opts: { openPipelineItem?: (it
           if (pictures.setKey(ev.key)) agingSince.current ||= Date.now();
         }
         else if (ev.t === 'connectionNews') {
-          toast(ev.kind === 'request' ? `${ev.person.name} (@${ev.person.handle}) wants to connect. See Connections on Home.` : `${ev.person.name} accepted your request. You can message each other now.`);
+          // The server sends the request itself just before this news of it.
+          const request = ev.kind === 'request' ? incoming.current.find((r) => r.person.id === ev.person.id) : undefined;
+          if (request) toast(`${ev.person.name} (@${ev.person.handle}) wants to connect. All requests are on Home, under Connections.`, 'info', 15_000, { label: 'Accept', onClick: () => send({ t: 'connectAnswer', id: request.id, accept: true }) });
+          else toast(ev.kind === 'request' ? `${ev.person.name} (@${ev.person.handle}) wants to connect. See Connections on Home.` : `${ev.person.name} accepted your request. You can message each other now.`);
         } else if (ev.t === 'pipelineNews') {
           const itemId = ev.itemId;
           toast(pipelineNewsText(ev, pipelines.current), 'info', 8000, { label: 'Open', onClick: () => openPipelineItem.current?.(itemId) });
@@ -399,6 +415,7 @@ export function useRelay(session: Session | null, opts: { openPipelineItem?: (it
           if (ev.t === 'init') {
             agingSince.current = 0;
             target.current = ev.snapshot.workspace.id;
+            spentInvite.current = sessionRef.current?.invite ?? '';
             saveWorkspace(ev.snapshot.workspace.id);
             dropWorkspaceLink(sessionStorage);
             setOnline(true);
@@ -410,6 +427,7 @@ export function useRelay(session: Session | null, opts: { openPipelineItem?: (it
             for (const again of outbox.again(here)) ws.send(JSON.stringify(again));
             if (here) sendParked((parked) => ws.send(JSON.stringify(outbox.pack(parked, here))));
           }
+          if (ev.t === 'connections') incoming.current = ev.state.incoming;
           if (ev.t === 'init') pipelines.current = ev.snapshot.pipelines ?? null;
           else if (ev.t === 'pipelines') pipelines.current = ev;
           dispatch({ ev });
@@ -485,7 +503,11 @@ export function useRelay(session: Session | null, opts: { openPipelineItem?: (it
 
   const send = useCallback((ev: ClientEvent) => {
     const ws = wsRef.current;
-    if (ws?.readyState === WebSocket.OPEN) return ws.send(JSON.stringify(outbox.pack(ev, place.current)));
+    if (ws?.readyState === WebSocket.OPEN) {
+      // The server cuts the connection over this, and the change would be sent again after every reconnect.
+      if (JSON.stringify(ev).length > MAX_WIRE_BYTES - 1024) return void toast('That is too big to send. Try a smaller file.', 'error');
+      return ws.send(JSON.stringify(outbox.pack(ev, place.current)));
+    }
     console.warn('socket not open, dropped', ev.t);
     if (!QUIET.has(ev.t)) dispatch({ notSent: true });
   }, []);
@@ -503,6 +525,13 @@ export function useRelay(session: Session | null, opts: { openPipelineItem?: (it
     dispatch({ atHome: false });
     if (wsRef.current) authenticate(wsRef.current);
   }, []);
+  // An invite code pasted on Home. The open connection carries it, so the same code works again after leaving.
+  const joinWith = useCallback((code: string) => {
+    spentInvite.current = '';
+    dispatch({ clearError: true });
+    if (wsRef.current?.readyState === WebSocket.OPEN) authenticate(wsRef.current, code);
+    else dispatch({ notSent: true });
+  }, []);
   const goHome = useCallback(() => {
     target.current = 'home';
     dispatch({ atHome: true });
@@ -517,7 +546,7 @@ export function useRelay(session: Session | null, opts: { openPipelineItem?: (it
   const inside = !!snap;
   useEffect(() => (inside ? warmViews() : undefined), [inside]);
 
-  return { snap, typing: state.typing, error: state.error, authError: state.authError, analytics: state.analytics, workspaces: state.workspaces, atHome, home: state.home, connections: state.connections, found: state.found, lastWorkspace: lastWorkspace.current, connected, online, epoch: state.epoch, send, listen, clearError, switchWorkspace, goHome };
+  return { snap, typing: state.typing, error: state.error, authError: state.authError, analytics: state.analytics, workspaces: state.workspaces, atHome, home: state.home, connections: state.connections, found: state.found, lastWorkspace: lastWorkspace.current, connected, online, epoch: state.epoch, send, listen, clearError, switchWorkspace, joinWith, goHome };
 }
 
 // Read state lives on the server, so it follows the person to every device. The server stamps the

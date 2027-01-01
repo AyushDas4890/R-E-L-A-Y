@@ -71,6 +71,7 @@ import { Icon, type IconName } from './components/Icon.tsx';
 import type { NewPageOptions } from './components/pages/PageTree.tsx';
 import { pushRecent, recordRecent } from './recent.ts';
 import { nextChannel } from './shortcuts.ts';
+import { localDay } from './dbquery.ts';
 import { confirmDialog, promptDialog, toast } from './dialogs.ts';
 import { personAction } from './connect.ts';
 import type { Permission } from './roles.ts';
@@ -124,7 +125,7 @@ export default function App() {
   // A pipeline toast's "Open". Set further down, once a workspace is showing; a render that stops earlier (at
   // Home, signing in) leaves it as it was, so the toast never reaches a function that doesn't exist yet.
   const openPipelineItemRef = useRef<((id: string) => void) | null>(null);
-  const { snap, typing, error, authError, analytics, workspaces, atHome, home, connections, found, lastWorkspace, connected, online, epoch, send, listen, clearError, switchWorkspace, goHome } = useRelay(session, { openPipelineItem: (id) => openPipelineItemRef.current?.(id) });
+  const { snap, typing, error, authError, analytics, workspaces, atHome, home, connections, found, lastWorkspace, connected, online, epoch, send, listen, clearError, switchWorkspace, joinWith, goHome } = useRelay(session, { openPipelineItem: (id) => openPipelineItemRef.current?.(id) });
   const calls = useHuddleCalls(send, listen, online, snap ? `${snap.workspace.id}:${snap.me}` : '');
   const leave = () => {
     void signOut();
@@ -233,7 +234,8 @@ export default function App() {
     // A phone's side panel covers the whole page, so it would hide the place just opened.
     if (phone) setPanel(null);
   };
-  const alerts = useMessageAlerts(snap, active, dnd.active, (channelId, threadId) => {
+  // Only a channel that is on screen counts as being looked at; `active` also names the one behind the calendar.
+  const alerts = useMessageAlerts(snap, view === 'channel' ? active : '', dnd.active, (channelId, threadId) => {
     go({ view: 'channel', channel: channelId });
     setPanel(threadId ? { kind: 'thread', id: threadId } : null);
   }, levels.levelOf);
@@ -274,6 +276,19 @@ export default function App() {
   // A group DM this tab just started opens as soon as the server has made it. Hooks stay above the early
   // returns below, so openChannel (defined after them) is reached through a ref.
   const openChannelRef = useRef<(id: string) => void>(() => undefined);
+  // A conversation this tab asked for, by its id or as "whatever channel I make next": it opens once the server has
+  // made it. Before that the page would show #general with its composer, and words meant for one person go there.
+  const expected = useRef<{ id: string } | { notAmong: Set<string> } | null>(null);
+  useEffect(() => {
+    const want = expected.current;
+    if (!snap || !want) return;
+    const found = 'id' in want ? snap.channels[want.id] : Object.values(snap.channels).find((c) => c.createdBy === snap.me && c.kind !== 'dm' && !want.notAmong.has(c.id));
+    if (!found) return;
+    expected.current = null;
+    openChannelRef.current(found.id);
+  }, [snap?.channels]);
+  // Refused: a conversation that turns up much later for another reason must not take the page there.
+  useEffect(() => listen((ev) => { if (ev.t === 'error') expected.current = null; }), [listen]);
   useEffect(() => listen((ev) => { if (ev.t === 'groupDMOpened') setTimeout(() => openChannelRef.current(ev.channelId), 0); }), [listen]);
 
   // Push notifications that are on in this browser are on in every workspace it opens.
@@ -342,9 +357,30 @@ export default function App() {
     setUnreadAtOpen({ lastRead: lastRead[active] ?? 0, newest });
     setReadingBack(false);
   }, [active, view, snap?.workspace.id]);
+  // A tab in the background reads nothing: what arrives there stays unread until someone comes back to it, and then
+  // the divider shows where they left off.
+  const [inFront, setInFront] = useState(() => document.visibilityState !== 'hidden');
   useEffect(() => {
-    if (snap && view === 'channel' && snap.channels[active] && keptUnread.current !== active) markRead(active);
-  }, [active, view, snap?.messages.length, snap?.workspace.id]);
+    const onVisible = () => setInFront(document.visibilityState !== 'hidden');
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, []);
+  useEffect(() => {
+    if (!inFront || !snap || view !== 'channel' || keptUnread.current === active) return;
+    const seen = lastRead[active] ?? 0;
+    const missed = snap.messages.filter((m) => m.channelId === active && !m.threadId && m.userId !== snap.me && m.ts > seen);
+    if (missed.length) setUnreadAtOpen({ lastRead: seen, newest: missed[missed.length - 1].ts });
+  }, [inFront]);
+  useEffect(() => {
+    if (inFront && snap && view === 'channel' && snap.channels[active] && keptUnread.current !== active) markRead(active);
+  }, [inFront, active, view, snap?.messages.length, snap?.workspace.id]);
+  // The invite did its work; left in the address, a reload would go back to that workspace every time.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (!snap || !url.searchParams.has('invite')) return;
+    url.searchParams.delete('invite');
+    window.history.replaceState(window.history.state, '', url);
+  }, [snap?.workspace.id]);
 
   const title = snap ? placeName(snap, place) : '';
   const totalUnread = Object.entries(unread).reduce((n, [cid, u]) => n + (levels.levelOf(cid) === 'mute' ? 0 : u.mentions || 0), 0);
@@ -425,7 +461,7 @@ export default function App() {
     return (
       <>
         {error && <div className="banner error" role="alert"><span>{error}</span><button className="icon-btn" aria-label="Dismiss" onClick={clearError}><Icon n="close" size={14} /></button></div>}
-        <HomeScreen name={home.name} items={home.items} mine={workspaces.mine} lastWorkspace={lastWorkspace} send={send} onEnter={switchWorkspace} onSignOut={leave} connections={connections} found={found} onJoin={setInvite} />
+        <HomeScreen name={home.name} items={home.items} mine={workspaces.mine} lastWorkspace={lastWorkspace} send={send} onEnter={switchWorkspace} onSignOut={leave} connections={connections} found={found} onJoin={joinWith} />
       </>
     );
   }
@@ -448,6 +484,8 @@ export default function App() {
   const ch = snap.channels[active] ?? snap.channels.general ?? channels[0];
   const typingNow = Object.keys(typing[ch?.id] ?? {}).map((id) => snap.users[id]?.name).filter(Boolean);
   const isMember = ch?.members.includes(snap.me);
+  // Relay Bot sits in the channels everyone starts in, but it is nobody's teammate.
+  const humans = (ch?.members ?? []).filter((id) => !snap.users[id]?.bot);
   const starred = snap.starred.map((id) => snap.channels[id]).filter((c) => c && !c.archived);
   const starredIds = new Set(snap.starred);
   const level = ch ? levels.levelOf(ch.id) : 'mentions';
@@ -517,9 +555,9 @@ export default function App() {
       </div>
     );
   };
-  const openThread = (id: string | null) => setPanel(id ? { kind: 'thread', id } : null);
+  const openThread = (id: string | null) => (id ? loadThread(id) : setPanel(null));
   // The panel says "not here" until the thread is in. What this tab has may lack its older replies.
-  const loadThread = (id: string) => { if (!snap.messages.some((m) => m.id === id && !m.threadId) || snap.history[snap.messages.find((m) => m.id === id)!.channelId]) send({ t: 'openThread', id }); openThread(id); };
+  const loadThread = (id: string) => { if (!snap.messages.some((m) => m.id === id && !m.threadId) || snap.history[snap.messages.find((m) => m.id === id)!.channelId]) send({ t: 'openThread', id }); setPanel({ kind: 'thread', id }); };
   const markUnread = (m: Message) => {
     send({ t: 'markUnread', id: m.id });
     if (m.threadId && !m.inChannel) return setPanel(null);
@@ -569,8 +607,8 @@ export default function App() {
     const existing = dms.find((d) => d.members.includes(userId) && d.members.length === (userId === snap.me ? 1 : 2));
     if (existing) openChannel(existing.id);
     else {
+      expected.current = { id: `dm-${[snap.me, userId].sort().join('-')}` };
       send({ t: 'openDM', userId });
-      setTimeout(() => openChannel(`dm-${[snap.me, userId].sort().join('-')}`), 150);
     }
   };
 
@@ -667,7 +705,7 @@ export default function App() {
     liveHuddles: snap.huddles.length,
     flagged: snap.admin?.flags.length ?? 0,
     handoffs: snap.pipelines.waiting,
-    decisionsDue: (snap.decisions ?? []).filter((d) => d.status === 'open' && d.owner === snap.me && !!d.due && d.due <= new Date().toISOString().slice(0, 10)).length,
+    decisionsDue: (snap.decisions ?? []).filter((d) => d.status === 'open' && d.owner === snap.me && !!d.due && d.due <= localDay()).length,
   });
   const activeRow: CompanyRow | null = (['home', 'tasks', 'activity', 'threads', 'dms', 'directory', 'huddles', 'saved', 'drafts', 'calendar', 'workflows', 'pipelines', 'decisions'] as const).find((v) => v === view) ?? null;
   const pickRow = (id: CompanyRow) => (id === 'analytics' ? openAdmin() : showView(id));
@@ -768,7 +806,7 @@ export default function App() {
           {historyNav}
           <nav className="crumbs apple-only" aria-label="Where you are">
             <span>{snap.workspace.name}</span><i aria-hidden>/</i>
-            <span aria-current="page">{view === 'page' && (() => { const pn = snap.pages.find((x) => x.id === place.page); return pn ? `${pn.icon || (pn.kind === 'board' ? '🎨' : '📄')} ` : ''; })()}{title}</span>
+            <span aria-current="page">{view === 'page' && (() => { const pn = snap.pages.find((x) => x.id === place.page); return pn ? `${pn.icon || (pn.kind === 'board' ? '🎨' : pn.kind === 'database' ? '🗂️' : '📄')} ` : ''; })()}{title}</span>
           </nav>
           <button className="omnibar" onClick={() => setModal('search')}>
             <span aria-hidden>⌕</span>
@@ -927,11 +965,11 @@ export default function App() {
                     <button title="Recap: post a summary of this channel" onClick={() => send({ t: 'send', channelId: ch.id, text: '/summarize' })}><Icon n="sparkles" size={14} /> <span className="tab-label">Recap</span></button>
                   </nav>
                   <div className="head-actions" onClick={(e) => e.stopPropagation()}>
-                    <button className="member-stack" title={`Members (${ch.members.length})`} aria-label={`Members: ${ch.members.length}`} onClick={() => togglePanel('details')}>
+                    <button className="member-stack" title={`Members (${humans.length})`} aria-label={`Members: ${humans.length}`} onClick={() => togglePanel('details')}>
                       <span className="member-avatars">
-                        {ch.members.slice(0, 3).map((id) => <Avatar key={id} user={snap.users[id]} size={20} />)}
+                        {humans.slice(0, 3).map((id) => <Avatar key={id} user={snap.users[id]} size={20} />)}
                       </span>
-                      <b className="member-count">{ch.members.length}</b>
+                      <b className="member-count">{humans.length}</b>
                     </button>
                     <button className="icon-btn head-icon" title="Start a huddle" aria-label="Start a huddle" onClick={() => send({ t: 'huddle', channelId: ch.id, action: 'join' })}><Icon n="headphones" size={15} /></button>
                     <div className="menu-anchor head-bell">
@@ -1066,7 +1104,7 @@ export default function App() {
         />
       )}
       {modal === 'spaces' && <TeamspaceModal onClose={() => setModal(null)} />}
-      {modal === 'new' && <NewChannelModal onClose={() => setModal(null)} />}
+      {modal === 'new' && <NewChannelModal onCreate={() => { expected.current = { notAmong: new Set(Object.keys(snap.channels)) }; }} onClose={() => setModal(null)} />}
       {modal === 'profile' && (
         <UserSettings
           onClose={() => setModal(null)}

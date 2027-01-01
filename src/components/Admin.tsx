@@ -268,7 +268,8 @@ function SignUpPolicyCard() {
   return (
     <div className="workflow grid-gap">
       <h4>Sign-up policy</h4>
-      {!ownerEmailSet && (
+      {/* That setting is about Relay HQ; every other workspace belongs to whoever made it. */}
+      {!ownerEmailSet && snap.workspace.id === 'hq' && (
         <p className="small" role="note" style={{ padding: '8px 12px', borderRadius: 8, background: 'rgba(255, 177, 16, .18)', color: 'inherit' }}>
           No RELAY_OWNER_EMAIL is set: the first person to sign in became owner. Set it in the server environment for production.
         </p>

@@ -2,6 +2,7 @@
 // change are yours until you save them for everyone, as in Notion.
 import { Icon } from '../Icon.tsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useRelayCtx } from '../../ctx.ts';
 import { useDatabase } from '../../db-store.ts';
 import { viewRows } from '../../dbquery.ts';
 import type { Property, PropValue, View, ViewLayout } from '../../types.ts';
@@ -31,6 +32,7 @@ const recall = (id: string): string | null => {
 export function DatabaseView({ dbId, inline, onOpenRow }: Props) {
   const api = useDatabase(dbId);
   const { db } = api;
+  const { snap } = useRelayCtx();
   const [viewId, setViewId] = useState<string | null>(() => recall(dbId));
   const [drafts, setDrafts] = useState<Record<string, Partial<View>>>({});
   const [search, setSearch] = useState('');
@@ -55,6 +57,18 @@ export function DatabaseView({ dbId, inline, onOpenRow }: Props) {
     before.current = new Set(db?.views.map((v) => v.id));
     api.view(op);
   };
+
+  // The same for a row: naming it is the next thing anyone does, so its title opens for typing.
+  const box = useRef<HTMLElement>(null);
+  const rowsBefore = useRef<Set<string> | null>(null);
+  const layout = useRef<ViewLayout>('table');
+  useEffect(() => {
+    const made = rowsBefore.current && db?.rows.find((r) => r.createdBy === snap.me && !rowsBefore.current!.has(r.id));
+    if (!made) return;
+    rowsBefore.current = null;
+    if (layout.current === 'table') box.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(made.id)}"] .db-cell.title .editable`)?.click();
+    else onOpenRow(dbId, made.id);
+  }, [db]);
 
   // The view in use: the remembered one if it still exists, else the first.
   const base: View | undefined = db?.views.find((v) => v.id === viewId) ?? db?.views[0];
@@ -94,6 +108,9 @@ export function DatabaseView({ dbId, inline, onOpenRow }: Props) {
       if (it.op === 'is' && it.value !== undefined && prop && (prop.type === 'select' || prop.type === 'status')) seeded[it.prop] = it.value;
       if (it.op === 'checked' && prop) seeded[it.prop] = true;
     }
+    (document.activeElement as HTMLElement | null)?.blur();
+    rowsBefore.current = new Set(db.rows.map((r) => r.id));
+    layout.current = view.layout;
     api.createRow({ ...seeded, ...values }, undefined, after);
   };
   const open = (rowId: string) => onOpenRow(dbId, rowId);
@@ -113,7 +130,7 @@ export function DatabaseView({ dbId, inline, onOpenRow }: Props) {
   })();
 
   return (
-    <section className={`db ${inline ? 'inline' : ''}`} aria-label={api.meta?.title || 'Database'}>
+    <section ref={box} className={`db ${inline ? 'inline' : ''}`} aria-label={api.meta?.title || 'Database'}>
       {inline && <h3 className="db-inline-title"><button onClick={() => onOpenRow(dbId, '')}>{api.meta?.icon && api.meta.icon !== '🗂️' ? api.meta.icon : <Icon n="database" size={15} />} {api.meta?.title || 'Untitled'}</button></h3>}
       <div className="db-tabs" role="tablist" aria-label="Views">
         {db.views.map((v) => (
