@@ -76,7 +76,8 @@ function reduce(state: State, action: Action): State {
       const exists = snap.messages.some((m) => m.id === ev.message.id);
       const messages = exists
         ? snap.messages.map((m) => (m.id === ev.message.id ? ev.message : m))
-        : [...snap.messages, ev.message];
+        // One that was deleted and brought back goes where it was, not to the end.
+        : (snap.messages.at(-1)?.ts ?? 0) <= ev.message.ts ? [...snap.messages, ev.message] : [...snap.messages, ev.message].sort((a, b) => a.ts - b.ts);
       // What they were typing has arrived.
       const { [ev.message.userId]: done, ...others } = state.typing[ev.message.channelId] ?? {};
       const typing = exists || done === undefined ? state.typing : { ...state.typing, [ev.message.channelId]: others };
@@ -179,7 +180,7 @@ function reduce(state: State, action: Action): State {
 
 // Events about the page that is open (its text, its settings, who else is in it). They belong to the
 // editor's own copy of the page, so they go to listeners; the tree and favorites go through the reducer.
-const PAGE_DOC_EVENTS = new Set<string>(['messagePeek', 'threads', 'pageBody', 'pageMeta', 'blockOps', 'blockConflict', 'pagePresence', 'pageRevoked', 'pageCreated', 'dbData', 'dbDelta', 'comments', 'suggestions', 'pageAccess', 'pageHistory', 'searchResults', 'messageResults', 'boardData', 'boardDelta', 'boardCursor', 'boardSession', 'boardHere', 'boardFollowers', 'boardView', 'boardSummon', 'boardHistory', 'boardTasks', 'boardAi', 'calendarFeed', 'calendarChanged', 'pageUploaded', 'linkPreview', 'myTasks', 'groupDMOpened', 'calendarLink']);
+const PAGE_DOC_EVENTS = new Set<string>(['messagePeek', 'threads', 'pageBody', 'pageMeta', 'blockOps', 'blockConflict', 'pagePresence', 'pageRevoked', 'pageCreated', 'dbData', 'dbDelta', 'comments', 'suggestions', 'pageAccess', 'pageHistory', 'searchResults', 'messageResults', 'boardData', 'boardDelta', 'boardCursor', 'boardSession', 'boardHere', 'boardFollowers', 'boardView', 'boardSummon', 'boardHistory', 'boardTasks', 'boardAi', 'calendarFeed', 'calendarChanged', 'pageUploaded', 'linkPreview', 'myTasks', 'groupDMOpened', 'calendarLink', 'slackImported']);
 
 // A tab that somebody is looking at all the time gets a fresh copy of the workspace after this long at the latest.
 const FRESH_COPY_MS = 4 * 60 * 60_000;

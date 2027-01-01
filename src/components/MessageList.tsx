@@ -6,7 +6,7 @@ import { BottomSheet } from '@astryxdesign/core/BottomSheet';
 import type { Message } from '../types.ts';
 import { useRelayCtx } from '../ctx.ts';
 import { buildRows, type Row } from '../messageRows.ts';
-import { dayLabel, Emoji, EMOJI, fileSize, RichText, safeUrl, timeLabel } from '../format.tsx';
+import { dayLabel, Emoji, EMOJI, fileSize, RichText, safeUrl, timeLabel, statusLine } from '../format.tsx';
 import { useDismiss } from '../dismiss.ts';
 import { decodeMentions, encodeMentions } from '../mentions.ts';
 import { pictures } from '../pictures.ts';
@@ -14,7 +14,7 @@ import { gistOf } from '../premium.ts';
 import { Avatar } from './Avatar.tsx';
 import { Icon } from './Icon.tsx';
 import { PersonButton } from './ProfileCard.tsx';
-import { confirmDialog, promptDialog, toast } from '../dialogs.ts';
+import { promptDialog, toast, UNDO_SHOWN_MS } from '../dialogs.ts';
 import { canStillEdit, EDIT_MESSAGE, editClosesAt, editedTitle } from '../editWindow.ts';
 import { actorFromSnapshot } from '../pipelineView.ts';
 import { AddToPipeline, EmojiPicker, ForwardDialog, RecordDecision } from '../views.tsx';
@@ -197,7 +197,11 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
     ...(mine || canModerate
       ? [{
           id: 'delete', label: 'Delete', icon: 'trash' as const, danger: true,
-          run: async () => { if (await confirmDialog({ title: 'Delete message?', message: 'This removes the message for everyone. It cannot be undone.', confirmLabel: 'Delete', danger: true })) send({ t: 'delete', id: m.id }); },
+          run: () => {
+            send({ t: 'delete', id: m.id });
+            const n = replies.length;
+            toast(n ? `Message and ${n} ${n === 1 ? 'reply' : 'replies'} deleted.` : 'Message deleted.', 'info', UNDO_SHOWN_MS, { label: 'Undo', onClick: () => send({ t: 'undelete', id: m.id }) });
+          },
         }]
       : []),
   ];
@@ -212,8 +216,9 @@ export function MessageRow({ m, compact, inThread }: { m: Message; compact: bool
         {!compact && (
           <div className="meta">
             <PersonButton user={user}><strong>{user?.name ?? 'Unknown'}</strong></PersonButton>
-            {user?.status.emoji && <span title={user.status.text}>{user.status.emoji}</span>}
+            {user?.status.emoji && <span title={statusLine(user.status)}>{user.status.emoji}</span>}
             <time dateTime={new Date(m.ts).toISOString()} title={fullTime(m.ts)}>{timeLabel(m.ts)}</time>
+            {m.id.startsWith('slack-') && <span className="badge" title="Came in with a Slack export">Slack</span>}
             {m.pinned && <span className="badge"><Icon n="pin" size={12} /> Pinned</span>}
           </div>
         )}

@@ -319,3 +319,10 @@ a.st-tab { box-sizing: border-box; text-decoration: none; }
   .st-chip { min-height: 40px; }
 }
 .st-layer .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+.st-clear { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+.st-clear select { width: auto; }
+.st-quiet { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 12px 16px 14px; font-size: 14px; }
+.st-quiet label { display: flex; align-items: center; gap: 8px; }
+.st-quiet .check input { width: auto; flex: none; margin: 0; }
+.st-quiet input[type='time'] { width: auto; padding: 6px 10px; }

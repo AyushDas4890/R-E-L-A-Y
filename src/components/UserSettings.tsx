@@ -33,11 +33,11 @@ const TABS: { group: string; tabs: { id: SettingsTab; label: string; icon: IconN
 // What "Find a setting" knows: the words on a page, the page, and the field to go to on Profile.
 const FIND: [string, SettingsTab, string?][] = [
   ['Handle', 'account'], ['Email address', 'account'], ['Your role', 'account'],
-  ['Banner, cover picture', 'profile', 'banner'], ['Photo, profile picture, avatar', 'profile', 'photo'], ['Display name', 'profile'], ['Job title', 'profile', 'title'], ['Pronouns', 'profile'], ['Status', 'profile', 'status'], ['Bio', 'profile', 'bio'], ['Location', 'profile', 'place'], ['Links', 'profile', 'links'], ['Experience', 'profile', 'work'], ['Education', 'profile', 'work'], ['Skills', 'profile', 'skills'],
+  ['Banner, cover picture', 'profile', 'banner'], ['Photo, profile picture, avatar', 'profile', 'photo'], ['Display name', 'profile'], ['Job title', 'profile', 'title'], ['Pronouns', 'profile'], ['Status, clear status after', 'profile', 'status'], ['Bio', 'profile', 'bio'], ['Location', 'profile', 'place'], ['Links', 'profile', 'links'], ['Experience', 'profile', 'work'], ['Education', 'profile', 'work'], ['Skills', 'profile', 'skills'],
   ['Local time, time zone', 'privacy'], ['Blocked people', 'privacy'], ['Clear recent searches', 'privacy'], ['Delete my account', 'privacy'],
   ['Theme, dark mode', 'appearance'], ['Accent colour', 'appearance'], ['Background image', 'appearance'], ['Density, compact', 'appearance'], ['Window frame', 'appearance'],
   ['Enter key sends', 'messages'], ['Clock, 24-hour time', 'messages'], ['Link previews', 'messages'],
-  ['Pause notifications, do not disturb', 'notifications'], ['Email notifications', 'notifications'], ['Desktop alerts', 'notifications'], ['Channel alerts, mute', 'notifications'],
+  ['Pause notifications, do not disturb', 'notifications'], ['Quiet hours, weekends', 'notifications'], ['Email notifications', 'notifications'], ['Desktop alerts', 'notifications'], ['Channel alerts, mute', 'notifications'],
   ['Microphone', 'sound'], ['Speaker', 'sound'], ['Camera', 'sound'],
   ['Text size', 'accessibility'], ['Underline links', 'accessibility'], ['Less motion, animations', 'accessibility'],
   ['Keyboard shortcuts', 'keybinds'],
@@ -46,9 +46,9 @@ const FIND: [string, SettingsTab, string?][] = [
 const labelOf = (id: SettingsTab) => TABS.flatMap((g) => g.tabs).find((t) => t.id === id)!;
 const NOBODY: User = { id: '', name: 'User', title: '', color: '#5865F2', status: { emoji: '', text: '' } };
 
-const saved = (u: User): Draft => ({ name: u.name, title: u.title, emoji: u.status?.emoji ?? '', text: u.status?.text ?? '', bio: u.bio ?? '', pronouns: u.pronouns ?? '', place: u.place ?? '', tz: u.tz ?? '', links: (u.links ?? []).map((l) => l.href), work: u.work ?? [], study: u.study ?? [], skills: u.skills ?? [] });
+const saved = (u: User): Draft => ({ name: u.name, title: u.title, emoji: u.status?.emoji ?? '', text: u.status?.text ?? '', until: u.status?.until ?? null, bio: u.bio ?? '', pronouns: u.pronouns ?? '', place: u.place ?? '', tz: u.tz ?? '', links: (u.links ?? []).map((l) => l.href), work: u.work ?? [], study: u.study ?? [], skills: u.skills ?? [] });
 // As the server will keep it, so that a stray space or a half-typed link doesn't count as a change.
-const tidy = (d: Draft, me: User): Draft => ({ ...d, name: d.name.trim() || me.name, title: d.title.trim(), text: d.text.trim(), bio: d.bio.trim(), pronouns: d.pronouns.trim(), place: d.place.trim(), links: [...new Set(d.links.map(cleanLink).filter(Boolean))], work: cleanStints(d.work, PROFILE_LIMITS.work), study: cleanStints(d.study, PROFILE_LIMITS.study), skills: cleanSkills(d.skills) });
+const tidy = (d: Draft, me: User): Draft => ({ ...d, name: d.name.trim() || me.name, title: d.title.trim(), text: d.text.trim(), until: d.emoji || d.text.trim() ? d.until : null, bio: d.bio.trim(), pronouns: d.pronouns.trim(), place: d.place.trim(), links: [...new Set(d.links.map(cleanLink).filter(Boolean))], work: cleanStints(d.work, PROFILE_LIMITS.work), study: cleanStints(d.study, PROFILE_LIMITS.study), skills: cleanSkills(d.skills) });
 
 interface Props {
   onClose: () => void;
@@ -70,7 +70,7 @@ export function UserSettings({ onClose, appearance, onSignOut, onGo, initialTab 
   const next = tidy(draft, me);
   const hasChanges = JSON.stringify(next) !== JSON.stringify(tidy(saved(me), me));
   const save = () => {
-    send({ t: 'profile', name: next.name, title: next.title, status: { emoji: next.emoji, text: next.text }, bio: next.bio, pronouns: next.pronouns, place: next.place, tz: next.tz, links: next.links, work: next.work, study: next.study, skills: next.skills });
+    send({ t: 'profile', name: next.name, title: next.title, status: { emoji: next.emoji, text: next.text, ...(next.until ? { until: next.until } : {}) }, bio: next.bio, pronouns: next.pronouns, place: next.place, tz: next.tz, links: next.links, work: next.work, study: next.study, skills: next.skills });
     setEdits(next);
   };
 

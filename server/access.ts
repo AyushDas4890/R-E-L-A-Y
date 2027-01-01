@@ -4,7 +4,9 @@ import { isAdmin } from '../src/premium.ts';
 import { BUILT_IN_IDS, MAX_CUSTOM_ROLES, cleanPermissions, permissionsOf, type Permission, type RoleDef } from '../src/roles.ts';
 
 // Emails are only for admins and the person themself.
-export function userView(u: User, viewer: User | undefined): User {
+export function userView(full: User, viewer: User | undefined): User {
+  // Where someone from an import wrote, and with which address, is only for handing it to them when they join.
+  const { imported: _imported, ...u } = full;
   if (!u.email || u.id === viewer?.id || isAdmin(viewer)) return u;
   const { email: _email, ...rest } = u;
   return rest;

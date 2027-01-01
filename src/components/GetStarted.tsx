@@ -21,14 +21,13 @@ interface Props {
   state: ConnectionsState | null;
   hasWorkspace: boolean;
   onJoin: (code: string) => void;
-  onConnections: () => void;
   send: (ev: ClientEvent) => void;
 }
 
 const STEPS: { key: keyof OnboardingSteps; label: string; hint: string }[] = [
   { key: 'workspace', label: 'Start or join a company workspace', hint: 'Your team’s private place to work' },
   { key: 'profile', label: 'Add a title or picture', hint: 'In a workspace: Preferences, then Profile' },
-  { key: 'connection', label: 'Find a connection', hint: 'Send or accept a request on Connections' },
+  { key: 'teammate', label: 'Message a teammate', hint: 'In a workspace: People, then Message' },
   { key: 'space', label: 'Join a space', hint: 'A teamspace, or a channel beyond the ones everyone starts in' },
   { key: 'message', label: 'Send your first message', hint: 'Say hello in any channel' },
 ];
@@ -39,7 +38,7 @@ export async function createWorkspace(send: Props['send']): Promise<void> {
   if (name?.trim()) send({ t: 'createWorkspace', name: name.trim() });
 }
 
-export function GetStarted({ state, hasWorkspace, onJoin, onConnections, send }: Props) {
+export function GetStarted({ state, hasWorkspace, onJoin, send }: Props) {
   const [code, setCode] = useState('');
   const steps = state?.me.steps;
   const done = steps ? STEPS.filter((s) => steps[s.key]).length : 0;
@@ -73,8 +72,7 @@ export function GetStarted({ state, hasWorkspace, onJoin, onConnections, send }:
             <List density="compact">
               {STEPS.map((s) => (
                 <ListItem key={s.key} label={s.label} description={s.hint}
-                  startContent={<Icon n={steps![s.key] ? 'checkSquare' : 'square'} />}
-                  onClick={s.key === 'connection' && !steps![s.key] ? onConnections : undefined} />
+                  startContent={<Icon n={steps![s.key] ? 'checkSquare' : 'square'} />} />
               ))}
             </List>
           </VStack>

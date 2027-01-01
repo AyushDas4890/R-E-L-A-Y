@@ -5,9 +5,13 @@ import type { AiAnswer, AiAsk } from './boardAi.ts';
 import type { SessionOp, SessionView } from './boardSession.ts';
 import type { BoardDoc, BoardOp } from './whiteboard.ts';
 import type { CustomEmoji } from './customEmoji.ts';
+import type { QuietHours } from './quiet.ts';
+import type { SlackBatchMessage, SlackChannel, SlackPerson } from './slackImport.ts';
 export interface UserStatus {
   emoji: string;
   text: string;
+  // When it clears itself. Absent: it stays until they change it.
+  until?: number;
 }
 
 export type Role = 'owner' | 'admin' | 'member' | 'guest';
@@ -24,6 +28,8 @@ export interface User {
   color: string;
   title: string;
   status: UserStatus;
+  // Came in with an import and never signed in here. When someone joins with the same email it becomes theirs.
+  imported?: { channels: string[]; email?: string };
   bot?: boolean;
   role?: Role;
   // From the sign-in provider, read again at every sign-in. `photo` is their own choice and wins over it.
@@ -240,6 +246,8 @@ export interface HuddleState {
 
 // Huddle media is a WebRTC mesh: every browser in a huddle connects to every other one.
 export const MAX_HUDDLE = 6;
+// How long someone can take back deleting a message.
+export const UNDO_MS = 30_000;
 // The most one event may weigh on its way to the server; a 10 MB file is 13.4 MB as base64. Over it the connection is cut.
 export const MAX_WIRE_BYTES = 16 * 1024 * 1024;
 
@@ -319,6 +327,8 @@ export interface UserPrefs {
   // Email about mentions and DMs while offline. On unless they switch it off.
   email: boolean;
   threads?: ThreadPrefs;
+  // Quiet hours every day (src/quiet.ts). Absent: none.
+  quiet?: QuietHours;
 }
 
 // Where to continue paging up a channel's history: the oldest message already sent.
@@ -381,7 +391,8 @@ export interface ConnectionsState {
   // `steps`: the Home checklist for someone new, until they finish or dismiss it (onboarded is then set).
   me: { id: string; handle: string; onboarded: number; steps?: OnboardingSteps };
 }
-export interface OnboardingSteps { workspace: boolean; profile: boolean; connection: boolean; space: boolean; message: boolean }
+// `teammate`: wrote to a colleague directly, or is connected with someone.
+export interface OnboardingSteps { workspace: boolean; profile: boolean; teammate: boolean; space: boolean; message: boolean }
 
 // A change to a database, as the people who have it open receive it. Every list holds whole items
 // that changed (or the ids that went); the receiver merges them into its copy.
@@ -807,6 +818,8 @@ export type ClientEvent =
   | { t: 'archive'; channelId: string; on: boolean }
   | { t: 'edit'; id: string; text: string }
   | { t: 'delete'; id: string }
+  // Takes back a deletion this person just made (see UNDO_MS).
+  | { t: 'undelete'; id: string }
   | { t: 'react'; id: string; emoji: string }
   | { t: 'pin'; id: string }
   | { t: 'save'; id: string }
@@ -850,6 +863,10 @@ export type ClientEvent =
   | { t: 'setLevel'; channelId: string; level: ChannelLevel }
   | { t: 'setDnd'; until: number }
   | { t: 'setEmail'; on: boolean }
+  | { t: 'setQuiet'; quiet: QuietHours | null }
+  | { t: 'slackImport'; op: 'start'; people: SlackPerson[]; channels: SlackChannel[] }
+  | { t: 'slackImport'; op: 'messages'; channel: string; messages: SlackBatchMessage[] }
+  | { t: 'slackImport'; op: 'finish' }
   // One-time upload of what this browser kept before prefs lived on the server.
   | { t: 'importPrefs'; lastRead?: Record<string, number>; levels?: Record<string, string>; dndUntil?: number }
   | { t: 'fileSummary'; id: string; index: number }
@@ -916,7 +933,8 @@ export type ClientEvent =
   | { t: 'pagePublish'; id: string; on: boolean; duplicate?: boolean; search?: boolean }
   | { t: 'teamspace'; op: 'create' | 'update' | 'delete' | 'join' | 'leave' | 'setMember' | 'removeMember'; id?: string; name?: string; icon?: string; description?: string; kind?: Teamspace['kind']; userId?: string; role?: 'owner' | 'member'; roles?: string[] }
   | { t: 'search'; q: string }
-  | { t: 'messageSearch'; q: string }
+  // `tz`: minutes behind UTC, so that before: and after: mean the asker's days.
+  | { t: 'messageSearch'; q: string; tz?: number }
   | { t: 'inboxRead'; id: string }
   | { t: 'inboxArchive'; id: string }
   | { t: 'calendarFeed' }
@@ -955,6 +973,8 @@ export type ServerEvent =
   | { t: 'channel'; channel: Channel }
   | { t: 'message'; message: Message }
   | { t: 'messageDeleted'; id: string }
+  // The answer to each step of an import. `error` ends it.
+  | { t: 'slackImported'; op: 'start' | 'messages' | 'finish'; added?: number; error?: string }
   | { t: 'messageAt'; id: string; channelId: string; threadId?: string; messages: Message[]; cursor: HistoryCursor | null; votes: Record<string, string[]> }
   | { t: 'thread'; messages: Message[]; votes: Record<string, string[]> }
   // null: it is gone, or this person may not see it (the two are not told apart).

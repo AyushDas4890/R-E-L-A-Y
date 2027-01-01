@@ -17,13 +17,8 @@ async function join(name: string, code: string): Promise<Tab> {
   await t.ask({ t: 'auth', token: await tokenOf(srv.port, name), invite: code }, 250);
   return t;
 }
-async function link(a: Tab, aId: string, b: Tab) {
-  await a.ask({ t: 'connect', userId: b.snap.me });
-  const req = (b.last('connections')!.state.incoming as { id: string; person: { id: string } }[]).find((r) => r.person.id === aId)!;
-  await b.ask({ t: 'connectAnswer', id: req.id, accept: true });
-}
 
-test('a group starts only with the starter’s connections, and everyone in it can post', async () => {
+test('a group starts with people the starter may message, and everyone in it can post', async () => {
   const t = await Tab.open();
   await t.ask({ t: 'auth', token: await tokenOf(srv.port, 'gina') }, 200);
   const ws = (await t.ask({ t: 'createWorkspace', name: 'Groups' }, 300)).find((e) => e.t === 'workspaceCreated')!.id;
@@ -34,13 +29,10 @@ test('a group starts only with the starter’s connections, and everyone in it c
   const hal = await join('hal', code);
   const ivy = await join('ivy', code);
   const jon = await join('jon', code);
-  await link(gina, 'gina', hal);
-  await link(gina, 'gina', ivy);
-
-  // gina is not connected to jon
-  assert.match(errorIn(await gina.ask({ t: 'openGroupDM', userIds: ['hal', 'jon'] }))!.message, /Connect with everyone first/);
-  // hal is not connected to ivy, so he can't start this one
-  assert.match(errorIn(await hal.ask({ t: 'openGroupDM', userIds: ['gina', 'ivy'] }))!.message, /Connect with everyone first/);
+  // A guest who shares no channel with hal can't start a group with him; colleagues can.
+  await gina.ask({ t: 'assignRole', userId: 'jon', roleId: 'guest' }, 200);
+  for (const channelId of ['general', 'random']) await jon.ask({ t: 'leave', channelId });
+  assert.match(errorIn(await jon.ask({ t: 'openGroupDM', userIds: ['hal', 'ivy'] }))!.message, /Connect with everyone first/);
   // two people is a plain DM
   assert.ok(errorIn(await gina.ask({ t: 'openGroupDM', userIds: ['hal'] })));
 
@@ -48,7 +40,6 @@ test('a group starts only with the starter’s connections, and everyone in it c
   const id = opened.find((e) => e.t === 'groupDMOpened')!.channelId;
   const ch = opened.find((e) => e.t === 'channel' && e.channel.id === id) as Extract<Ev, { t: 'channel' }>;
   assert.deepEqual([...ch.channel.members].sort(), ['gina', 'hal', 'ivy']);
-  // hal and ivy don't know each other, but both can post in the group
   assert.ok((await hal.ask({ t: 'send', channelId: id, text: 'hi all' })).some((e) => e.t === 'message'));
   assert.ok((await ivy.ask({ t: 'send', channelId: id, text: 'hello' })).some((e) => e.t === 'message'));
   // jon is not in it: he can't post, and never got it

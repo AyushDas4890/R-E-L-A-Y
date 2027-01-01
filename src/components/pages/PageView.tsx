@@ -18,7 +18,7 @@ import { usePopover } from '../ui/Popover.tsx';
 import { ShareMenu } from './ShareMenu.tsx';
 import { AssistantPanel, CommentsPanel, HistoryPanel, ago } from './SidePanels.tsx';
 import { Editable, caretLine, formatSelection, selectionFlags, selectionIn, setSelection, type CaretInfo, type MentionLabel } from './Editable.tsx';
-import { confirmDialog, promptDialog, toast } from '../../dialogs.ts';
+import { confirmDialog, promptDialog, toast, UNDO_SHOWN_MS } from '../../dialogs.ts';
 
 const COLORS = ['gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'];
 const COVERS = ['sunrise', 'ocean', 'forest', 'dusk', 'slate', 'rose', 'sand', 'mint'];
@@ -987,7 +987,7 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
           {editable && <button role="menuitem" onClick={() => { setPanel('history'); setPopup(null); }}>Page history</button>}
           {doc.level === 'full' && !rowRef && <button role="menuitem" onClick={() => { send({ t: 'pageVerify', id: pageId, days: meta.verified && meta.verified.until > Date.now() ? 0 : 90 }); setPopup(null); }}>{meta.verified && meta.verified.until > Date.now() ? 'Remove verification' : 'Verify page (90 days)'}</button>}
           {(canEdit || doc.level === 'full') && !trashed && !rowRef && <button role="menuitem" className="danger" onClick={() => { send({ t: 'pageTrash', id: pageId }); setPopup(null); }}>Move to trash</button>}
-          {rowRef && editable && <button role="menuitem" className="danger" onClick={() => { rowDb.removeRow(rowRef.rowId); setPopup(null); onOpen(rowRef.dbId); }}>Delete row</button>}
+          {rowRef && editable && <button role="menuitem" className="danger" onClick={() => { rowDb.removeRow(rowRef.rowId); setPopup(null); onOpen(rowRef.dbId); toast('Row deleted.', 'info', UNDO_SHOWN_MS, { label: 'Undo', onClick: () => rowDb.removeRow(rowRef.rowId, true) }); }}>Delete row</button>}
           <hr />
           <p className="menu-note">{stats.words} words · {stats.chars} characters</p>
         </FloatMenu>

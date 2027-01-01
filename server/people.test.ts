@@ -36,7 +36,7 @@ test('nobody is sent into Relay HQ: a newcomer starts a company workspace and ow
   t.ws.close();
 });
 
-test('someone invited joins; they can’t DM until the other person accepts their request', async () => {
+test('someone invited joins and can DM a colleague at once; a guest only after connecting or sharing a channel', async () => {
   await founder.ask({ t: 'inviteCreate' });
   const code = founder.last('admin')!.admin.invites[0].code;
   bea = await Tab.open();
@@ -44,27 +44,35 @@ test('someone invited joins; they can’t DM until the other person accepts thei
   assert.equal(bea.snap.workspace.id, ws);
   assert.equal(bea.snap.users.bea.role, 'member');
 
-  assert.match(errorIn(await bea.ask({ t: 'openDM', userId: 'founder' }))!.message, /Connect with this person first/);
-  // An existing DM channel can't be written to either.
-  assert.equal((await bea.ask({ t: 'send', channelId: 'dm-bea-founder', text: 'hi' })).some((e) => e.t === 'message'), false);
+  const opened = await bea.ask({ t: 'openDM', userId: 'founder' });
+  assert.ok(opened.some((e) => e.t === 'channel' && e.channel.id === 'dm-bea-founder'));
+  assert.ok((await bea.ask({ t: 'send', channelId: 'dm-bea-founder', text: 'hello' })).some((e) => e.t === 'message'));
 
+  // Blocking still closes it, both ways.
+  await founder.ask({ t: 'block', userId: 'bea', on: true });
+  assert.match(errorIn(await bea.ask({ t: 'send', channelId: 'dm-bea-founder', text: 'still there?' }))!.message, /can’t message this person/);
+  await founder.ask({ t: 'block', userId: 'bea', on: false });
+
+  // A guest sees only the channels they were added to, so they write only to people in those.
+  await founder.ask({ t: 'assignRole', userId: 'bea', roleId: 'guest' }, 200);
+  for (const channelId of ['general', 'random']) await bea.ask({ t: 'leave', channelId });
+  assert.match(errorIn(await bea.ask({ t: 'openDM', userId: 'founder' }))!.message, /Connect with this person first/);
   await bea.ask({ t: 'connect', userId: 'founder' });
   const news = founder.last('connectionNews')!;
   assert.equal(news.kind, 'request');
   assert.equal(news.person.id, 'bea');
   assert.equal(JSON.stringify(founder.last('connections')).includes('@relay.test'), false, 'no emails');
   assert.match(errorIn(await bea.ask({ t: 'openDM', userId: 'founder' }))!.message, /Connect/, 'a pending request is not enough');
-
   const req = founder.last('connections')!.state.incoming[0];
   await founder.ask({ t: 'connectAnswer', id: req.id, accept: true });
   assert.equal(bea.last('connectionNews')!.kind, 'accepted');
-  const opened = await bea.ask({ t: 'openDM', userId: 'founder' });
-  assert.ok(opened.some((e) => e.t === 'channel' && e.channel.id === 'dm-bea-founder'));
-  assert.ok((await bea.ask({ t: 'send', channelId: 'dm-bea-founder', text: 'hello' })).some((e) => e.t === 'message'));
-
-  // Removing the connection closes the DM again.
+  assert.equal(errorIn(await bea.ask({ t: 'openDM', userId: 'founder' })), undefined);
+  // Without the connection, one shared channel is enough.
   await founder.ask({ t: 'disconnect', userId: 'bea' });
-  assert.match(errorIn(await bea.ask({ t: 'send', channelId: 'dm-bea-founder', text: 'still there?' }))!.message, /Connect/);
+  assert.match(errorIn(await bea.ask({ t: 'openDM', userId: 'founder' }))!.message, /Connect/);
+  await founder.ask({ t: 'addMember', channelId: 'general', userId: 'bea' }, 200);
+  assert.equal(errorIn(await bea.ask({ t: 'openDM', userId: 'founder' })), undefined);
+  await founder.ask({ t: 'assignRole', userId: 'bea', roleId: 'member' }, 200);
 });
 
 test('search finds handles and whole emails, never part of one, and never someone who blocked you', async () => {

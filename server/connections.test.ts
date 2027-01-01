@@ -174,3 +174,13 @@ test('group DMs: the starter must be connected to everyone; blocks and barriers 
   assert.equal(mayGroupDM(doc, 'ann', ['ann', 'bob', 'cat'], open).ok, false);
   assert.equal(mayGroupDM(doc, 'ann', ['ann', 'b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'b7', 'b8'], open).ok, false, 'too many');
 });
+
+test('teammates DM without asking first; a block, a barrier or a role still stops it', () => {
+  const doc = emptyPeople();
+  const team = { bot: 'relaybot', canDM: true, barred: false, teammates: true };
+  assert.ok(mayDM(doc, 'ann', 'bob', team).ok);
+  assert.equal(mayDM(doc, 'ann', 'bob', { ...team, barred: true }).ok, false);
+  assert.equal(mayDM(doc, 'ann', 'bob', { ...team, canDM: false }).ok, false);
+  setBlock(doc, 'bob', 'ann', true, 1);
+  assert.equal(mayDM(doc, 'ann', 'bob', team).ok, false);
+});

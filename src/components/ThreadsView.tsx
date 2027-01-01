@@ -11,6 +11,7 @@ import { gistOf } from '../premium.ts';
 import type { ServerEvent } from '../types.ts';
 import { Avatar } from './Avatar.tsx';
 import { Icon } from './Icon.tsx';
+import { InboxTabs } from './ui/InboxTabs.tsx';
 import { PageFrame } from './ui/PageHeader.tsx';
 import { Rows, When } from './ui/Rows.tsx';
 
@@ -28,7 +29,7 @@ export function ThreadsView() {
     return () => clearTimeout(t);
   }, [replies, snap.prefs.threads, online, send]);
   return (
-    <PageFrame title="Threads" description="Conversations you started, answered or were mentioned in.">
+    <PageFrame title="Inbox" description="Threads you started, answered or were mentioned in." tabs={<InboxTabs value="threads" />}>
       {!threads ? <div className="part-wait" role="status" aria-label="Loading" />
         : threads.length === 0 ? <EmptyState headingLevel={2} icon={<Icon n="message" size={24} />} title="No threads yet" description="Reply to a message in a thread, or follow one, and it shows up here." />
         : (

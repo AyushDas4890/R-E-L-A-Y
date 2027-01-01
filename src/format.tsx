@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Icon } from './components/Icon.tsx';
 import { toast } from './dialogs.ts';
 import { messageBlocks } from './messageBlocks.ts';
-import type { Channel, User, UserGroup } from './types.ts';
+import type { Channel, User, UserGroup, UserStatus } from './types.ts';
 import { personLabel } from './sidebar.ts';
 import { customName, emojiUrl } from './customEmoji.ts';
 import { messageLinkId } from './messageLink.ts';
@@ -29,6 +29,14 @@ export function timeLabel(ts: number): string {
   const of = personal().clock;
   if (clock?.of !== of) clock = { of, f: new Intl.DateTimeFormat([], clockOptions()) };
   return clock.f.format(ts);
+}
+
+/** A status in words, with when it ends. */
+export function statusLine(s: UserStatus | undefined): string {
+  if (!s?.until) return s?.text ?? '';
+  const today = new Date(s.until).toDateString() === new Date().toDateString();
+  const end = today ? timeLabel(s.until) : new Date(s.until).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+  return [s.text, `until ${end}`].filter(Boolean).join(' · ');
 }
 
 export const fileSize = (bytes: number): string => (bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);

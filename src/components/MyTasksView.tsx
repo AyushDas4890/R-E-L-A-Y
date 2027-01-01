@@ -18,6 +18,7 @@ import { groupTasks, myTasks, type MyTask } from '../myTasks.ts';
 import type { MyRowTask } from '../types.ts';
 import { dayName } from '../when.ts';
 import { Icon } from './Icon.tsx';
+import { InboxTabs } from './ui/InboxTabs.tsx';
 import { PageFrame } from './ui/PageHeader.tsx';
 import { Rows, When } from './ui/Rows.tsx';
 
@@ -87,7 +88,8 @@ export function MyTasksView({ onOpenPage }: { onOpenPage: (id: string) => void }
   const today = localDay();
   return (
     <PageFrame
-      title="My tasks"
+      title="Inbox"
+      tabs={<InboxTabs value="tasks" />}
       description="Everything assigned to you in databases, channel lists, pipelines and decisions."
       actions={<Button variant="ghost" label="Refresh" onClick={refresh} />}
     >

@@ -1,16 +1,14 @@
 // The inbox: what needs this person (src/needsYou.ts), what happened on pages they can open (mentions, comments,
 // replies, shares, assignments), and the messages about them.
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { VStack } from '@astryxdesign/core/VStack';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Text } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
 import { IconButton } from '@astryxdesign/core/IconButton';
-import { Badge } from '@astryxdesign/core/Badge';
 import { Token } from '@astryxdesign/core/Token';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { ListItem } from '@astryxdesign/core/List';
-import { Tab, TabList } from '@astryxdesign/core/TabList';
 import { useRelayCtx } from '../../ctx.ts';
 import { localDay } from '../../dbquery.ts';
 import type { InboxItem } from '../../types.ts';
@@ -18,9 +16,10 @@ import { needsYou, type Need, type NeedKind } from '../../needsYou.ts';
 import { actorFromSnapshot } from '../../pipelineView.ts';
 import { Avatar } from '../Avatar.tsx';
 import { Icon, type IconName } from '../Icon.tsx';
+import { InboxTabs } from '../ui/InboxTabs.tsx';
 import { PageFrame } from '../ui/PageHeader.tsx';
 import { Rows, When } from '../ui/Rows.tsx';
-import { ActivityView } from '../Views.tsx';
+import { MentionsView } from '../Views.tsx';
 
 const NEED: Record<NeedKind, { label: string; color: 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'gray'; icon: IconName }> = {
   handoff: { label: 'To accept', color: 'orange', icon: 'route' },
@@ -81,23 +80,17 @@ export function NeedRow({ need: n, onOpen }: { need: Need; onOpen: (n: Need) => 
 }
 
 export function InboxView({ onOpen }: { onOpen: (id: string) => void }) {
-  const { snap } = useRelayCtx();
-  const [tab, setTab] = useState<'needs' | 'updates' | 'messages'>('needs');
+  const { snap, inboxTab } = useRelayCtx();
+  const tab = inboxTab === 'updates' || inboxTab === 'mentions' ? inboxTab : 'needs';
   const { needs, openNeed } = useNeeds(onOpen);
   const unread = snap.inbox.filter((i) => !i.read).length;
   return (
     <PageFrame
       title="Inbox"
       description="What is waiting on you, and what people said to you or about your work."
-      tabs={(
-        <TabList value={tab} onChange={(v) => setTab(v as typeof tab)} aria-label="Inbox">
-          <Tab value="needs" label="Needs you" endContent={needs.length > 0 ? <Badge label={needs.length} /> : undefined} />
-          <Tab value="updates" label="Page updates" endContent={unread > 0 ? <Badge label={unread} /> : undefined} />
-          <Tab value="messages" label="Messages" />
-        </TabList>
-      )}
+      tabs={<InboxTabs value={tab} count={tab === 'needs' ? needs.length : undefined} />}
     >
-      {tab === 'messages' ? <ActivityView /> : tab === 'updates' ? <PageUpdates onOpen={onOpen} unread={unread} /> : needs.length === 0 ? (
+      {tab === 'mentions' ? <MentionsView /> : tab === 'updates' ? <PageUpdates onOpen={onOpen} unread={unread} /> : needs.length === 0 ? (
         <EmptyState headingLevel={2} icon={<Icon n="check" size={24} />} title="Nothing needs you right now"
           description="Handoffs to accept, late or blocked work, decisions that are due, and unread mentions and messages show up here, most urgent first." />
       ) : (

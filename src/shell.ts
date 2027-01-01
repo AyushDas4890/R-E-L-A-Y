@@ -2,6 +2,7 @@
 export { gsap } from 'gsap';
 export { Backdrop } from './components/Appearance.tsx';
 export { Composer } from './components/Composer.tsx';
+export { FirstSteps } from './components/FirstSteps.tsx';
 export { DialogHost } from './components/DialogHost.tsx';
 export { CallOverlay, HuddleBar } from './components/Huddle.tsx';
 export { MessageList } from './components/MessageList.tsx';

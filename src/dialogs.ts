@@ -89,6 +89,9 @@ export function createDialogStore(timer: (fn: () => void, ms: number) => unknown
   };
 }
 
+// How long "Undo" is offered after deleting something. Shorter than the server keeps it (UNDO_MS).
+export const UNDO_SHOWN_MS = 10_000;
+
 export const dialogs = createDialogStore();
 export const confirmDialog = dialogs.confirm;
 export const promptDialog = dialogs.prompt;

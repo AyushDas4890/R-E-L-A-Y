@@ -56,6 +56,7 @@ function from<M, K extends keyof M & string>(part: Chunk<M>, name: K, kind: Kind
 export const Backdrop = from(parts.shell, 'Backdrop');
 export const Composer = from(parts.shell, 'Composer');
 export const CallOverlay = from(parts.shell, 'CallOverlay', 'modal');
+export const FirstSteps = from(parts.shell, 'FirstSteps');
 export const HuddleBar = from(parts.shell, 'HuddleBar');
 export const MessageList = from(parts.shell, 'MessageList');
 export const NewChannelModal = from(parts.shell, 'NewChannelModal', 'modal');

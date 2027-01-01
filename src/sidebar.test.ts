@@ -6,11 +6,10 @@ const counts = { admin: false, updates: 3, threads: 2, drafts: 0, directMessages
 
 test('company rows map to real views and carry their counts', () => {
   const rows = companyRows(counts);
-  assert.deepEqual(rows.map((r) => r.id), ['home', 'tasks', 'activity', 'threads', 'dms', 'directory', 'huddles', 'calendar', 'saved', 'drafts', 'workflows', 'pipelines', 'decisions']);
+  assert.deepEqual(rows.map((r) => r.id), ['home', 'activity', 'directory', 'huddles', 'calendar', 'saved', 'drafts', 'workflows', 'pipelines', 'decisions']);
   assert.equal(rows.find((r) => r.id === 'pipelines')?.badge, 5);
   assert.equal(rows.find((r) => r.id === 'decisions')?.badge, 6);
-  assert.equal(rows.find((r) => r.id === 'activity')?.badge, 3);
-  assert.equal(rows.find((r) => r.id === 'dms')?.badge, 2);
+  assert.equal(rows.find((r) => r.id === 'activity')?.badge, 7, 'mentions and updates, threads and direct messages');
   assert.equal(rows.find((r) => r.id === 'huddles')?.live, true);
 });
 
@@ -22,7 +21,7 @@ test('analytics shows only for admins, with flagged messages as its badge', () =
 test('the rarer company rows fold away, but never one with a badge or the open one', () => {
   const quiet = companyRows({ admin: true, updates: 0, threads: 0, drafts: 0, directMessages: 0, liveHuddles: 0, flagged: 0, handoffs: 0, decisionsDue: 0 });
   const ids = (r: ReturnType<typeof foldRows>) => r.shown.map((x) => x.id);
-  assert.deepEqual(ids(foldRows(quiet, false, null)), ['home', 'tasks', 'activity', 'threads', 'dms', 'directory', 'calendar']);
+  assert.deepEqual(ids(foldRows(quiet, false, null)), ['home', 'activity', 'directory', 'calendar']);
   assert.equal(foldRows(quiet, false, null).hidden, 7);
   assert.ok(ids(foldRows(quiet, false, 'saved')).includes('saved'));
   assert.ok(ids(foldRows(companyRows(counts), false, null)).includes('pipelines'));
