@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addMention, decodeMentions, encodeMentions, type Mention } from './mentions.ts';
+import { addMention, commentMentions, commentName, decodeMentions, encodeMentions, type Mention } from './mentions.ts';
 import type { User, UserGroup } from './types.ts';
 
 const user = (id: string, name: string, handle?: string) => ({ id, name, handle }) as User;
@@ -29,4 +29,11 @@ test('picking two people with one label falls back to the id', () => {
   assert.equal(one.text, '@Lee');
   assert.equal(addMention(one.list, { label: '@Lee', token: '<@n1>' }).text, '@Lee');
   assert.equal(addMention(one.list, { label: '@Lee', token: '<@n2>' }).text, '<@n2>');
+});
+test('a person typed in a comment is mentioned by handle or full name, and nobody by accident', () => {
+  assert.equal(commentMentions('Looks good @ken, thanks @Ann (Ops)!', users), 'Looks good @[u1], thanks @[u3]!');
+  assert.equal(commentMentions('@KEN ITO and @sam2', users), '@[u1] and @[d2]');
+  for (const t of ['mail bob@ken.test', '@kenneth', '@Sam or @Lee', '@[u1] already', 'no one']) assert.equal(commentMentions(t, users), t, t);
+  assert.equal(commentMentions('@old', { o: { ...user('o', 'Old', 'old'), inactive: true } }), '@old');
+  assert.deepEqual([users.u1, users.d1, users.n1].map((u) => commentName(u, users)), ['@Ken Ito', '@sam1', '@[n1]']);
 });

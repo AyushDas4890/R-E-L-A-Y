@@ -236,7 +236,7 @@ export function createCollabRuntime(core: Core): Handler {
         return true;
       }
       case 'pageRequestAccess': {
-        // The same quiet answer whether or not the page exists, so ids can't be probed.
+        // No answer, whether or not the page exists, so ids can't be probed.
         const page = getPage(index.pages, ev.id);
         const key = `${userId}:${typeof ev.id === 'string' ? ev.id : ''}`;
         if (page && core.levelOf(page, userId) === 'none' && who.role !== 'guest' && !asked.has(key) && asked.size < 5000) {
@@ -245,7 +245,6 @@ export function createCollabRuntime(core: Core): Handler {
           for (const uid of Object.keys(core.deps.people())) if (core.levelOf(page, uid) === 'full') holders.add(uid);
           for (const uid of [...holders].slice(0, 20)) core.notify(uid, { kind: 'request', pageId: page.id, by: userId, text: page.title || 'Untitled' });
         }
-        core.deps.send(ws, { t: 'error', message: 'If that page exists, its owners have been asked.' });
         return true;
       }
       case 'suggest': {

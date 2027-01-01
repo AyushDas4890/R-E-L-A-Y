@@ -192,7 +192,8 @@ test('versions are stored apart from the board, and go with it', async () => {
   assert.deepEqual(files().sort(), [`${mine}.json`, `${mine}.versions.json`].sort());
   const kept = JSON.parse(fs.readFileSync(path.join(srv.data, 'pages', 'hq', `${mine}.versions.json`), 'utf8'));
   assert.deepEqual((kept.boards ?? kept.data?.boards).map((v: { board: { pages: { shapes: Record<string, { text: string }> }[] } }) => v.board.pages[0].shapes.a.text), ['one']);
-  assert.ok(errorIn(await t.ask({ t: 'pageGet', id: `${mine}.versions` }, 200)), 'not a page anyone can open');
+  const refused = await t.ask({ t: 'pageGet', id: `${mine}.versions` }, 200);
+  assert.ok(refused.some((e) => e.t === 'pageRevoked' && e.id === `${mine}.versions`) && !refused.some((e) => e.t === 'pageBody'), 'not a page anyone can open');
   await t.ask({ t: 'pageTrash', id: mine }, 200);
   await t.ask({ t: 'pageDelete', id: mine }, 400);
   assert.deepEqual(files(), []);

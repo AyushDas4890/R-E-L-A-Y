@@ -328,13 +328,11 @@ test('a page you cannot read gives the same answer whether it exists or not, and
   const b = r.join('bob');
   await r.say(a, { t: 'pageCreate', parentId: null, title: 'Diary' });
   const id = r.last(a, 'pageCreated')!.id;
-  await r.say(b, { t: 'pageGet', id });
-  await r.say(b, { t: 'pageGet', id: 'does-not-exist' });
-  await r.say(b, { t: 'pageGet', id: '__proto__' });
-  const errors = b.got.filter((e) => e.t === 'error');
-  assert.equal(errors.length, 3);
-  assert.equal(new Set(errors.map((e) => (e as { message: string }).message)).size, 1);
-  assert.equal(b.got.some((e) => e.t === 'pageBody'), false);
+  for (const asked of [id, 'does-not-exist', '__proto__']) {
+    b.got.length = 0;
+    await r.say(b, { t: 'pageGet', id: asked });
+    assert.deepEqual(b.got, [{ t: 'pageRevoked', id: asked }], 'only the id that was asked for comes back');
+  }
 });
 
 test('edits reach everyone who has the page open, not people who closed it, and are saved', async () => {

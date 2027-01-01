@@ -22,6 +22,38 @@ export function encodeMentions(text: string, list: Mention[]): string {
   return text.replace(new RegExp(`(?:${any})(?![\\p{L}\\p{N}_])`, 'gu'), (label) => byLabel.get(label)!);
 }
 
+// A comment stores a mention as @[id]. What can be typed for a person: their handle, or a name nobody else has.
+function typedNames(users: Record<string, User>): Map<string, string> {
+  const people = Object.values(users).filter((u) => !u.bot && !u.inactive);
+  const names = new Map<string, string>();
+  const shared = new Set<string>();
+  for (const u of people) {
+    const name = `@${u.name.trim().toLowerCase()}`;
+    if (names.has(name)) shared.add(name);
+    names.set(name, u.id);
+  }
+  for (const name of shared) names.delete(name);
+  for (const u of people) if (u.handle) names.set(`@${u.handle.toLowerCase()}`, u.id);
+  return names;
+}
+
+/** A comment as typed to a comment as stored: "@ann" and "@Ann Lee" mention Ann. */
+export function commentMentions(text: string, users: Record<string, User>): string {
+  const names = typedNames(users);
+  if (!names.size) return text;
+  const any = [...names.keys()].sort((a, b) => b.length - a.length).map(escape).join('|');
+  return text.replace(new RegExp(`(?<![\\p{L}\\p{N}_.])(?:${any})(?![\\p{L}\\p{N}_])`, 'giu'), (name) => {
+    const id = names.get(name.toLowerCase());
+    return id ? `@[${id}]` : name;
+  });
+}
+
+/** What to type in a comment for this person: their name, or whatever tells them apart. */
+export function commentName(u: User, users: Record<string, User>): string {
+  if (typedNames(users).get(`@${u.name.trim().toLowerCase()}`) === u.id) return `@${u.name.trim()}`;
+  return u.handle ? `@${u.handle}` : `@[${u.id}]`;
+}
+
 /** Message text to field text. Anything that would not turn back into exactly the same message stays as it is. */
 export function decodeMentions(text: string, users: Record<string, User>, groups: UserGroup[]): { text: string; mentions: Mention[] } {
   let mentions: Mention[] = [];
