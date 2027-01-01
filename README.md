@@ -40,7 +40,7 @@
 <tr>
 <td width="50%" valign="top">
 <b>Search with Ctrl K</b><br>
-<sub>Messages, people, channels and pages at once. End with a question mark and the best answer comes first.</sub>
+<sub>Messages, people, channels and pages at once. Narrow with <code>from:</code> <code>in:</code> <code>has:</code> <code>before:</code> <code>after:</code>, or end with a question mark and the best answer comes first.</sub>
 <img src="docs/readme/app-search.webp" alt="Asking when do we ship, with the best answer from Sam">
 </td>
 <td width="50%" valign="top">
@@ -139,6 +139,8 @@
 ---
 
 ## ✨ Everything that's unlocked
+
+**Easy to live with:** one Inbox for messages, threads, tasks, page updates and mentions; a short guide for someone new; undo after deleting a message or a row; statuses that clear themselves; quiet hours; notifications on phones and desktops while Relay is closed; and your Slack history, from a Slack export (Admin console → Import, up to 10,000 messages, no direct messages).
 
 **Chat:** channels (public and private), DMs and group DMs, polls, threads, reactions, edit and delete, pins, saved items, mentions, rich text, file attachments with link previews, presence and typing, unread badges, <kbd>Ctrl</kbd>+<kbd>K</kbd> search, huddles with voice, screen sharing and speaking indicators, canvases, lists, Workflow Builder, scheduled messages, multiple workspaces with invite links, and the commands `/remind` `/topic` `/me` `/shrug` `/huddle` `/summarize` `/recap` `/explain`.
 

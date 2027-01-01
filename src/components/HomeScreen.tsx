@@ -261,7 +261,7 @@ export function HomeScreen({ name, items, mine, lastWorkspace, send, onEnter, on
               <Heading level={1}>{first ? `${greeting(now)}, ${first}` : 'Home'}</Heading>
               <Text type="supporting" as="p">{now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })} · {narrow ? 'Pick a workspace above' : 'Pick a workspace on the left'}, or keep things here. Only you can see this page.</Text>
             </VStack>
-            <GetStarted state={connections} hasWorkspace={mine.length > 0} onJoin={onJoin} onConnections={() => setPage('connections')} send={send} />
+            <GetStarted state={connections} hasWorkspace={mine.length > 0} onJoin={onJoin} send={send} />
             <VStack gap={3}>
               <HStack gap={2} wrap="wrap" role="group" aria-label="Add to Home">
                 <Button label="Note" icon={<Icon n="pencil" />} onClick={() => add('note')} />

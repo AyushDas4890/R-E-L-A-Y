@@ -107,25 +107,25 @@ export function setBlock(doc: PeopleDoc, by: string, who: string, on: boolean, n
   return { ok: true };
 }
 
-// The DM rule (spec section 3): yourself and the bot always; anyone else only as an accepted connection, with
-// "DM members" in this workspace and no information barrier between you.
-export function mayDM(doc: PeopleDoc, a: string, b: string, opts: { bot: string; canDM: boolean; barred: boolean }): { ok: true } | { ok: false; message: string } {
+// The DM rule: yourself and the bot always; teammates (src/connect.ts) and accepted connections, with "DM members"
+// in this workspace, no information barrier between you, and nobody blocked.
+export function mayDM(doc: PeopleDoc, a: string, b: string, opts: { bot: string; canDM: boolean; barred: boolean; teammates?: boolean }): { ok: true } | { ok: false; message: string } {
   if (a === b || b === opts.bot) return { ok: true };
   if (opts.barred) return { ok: false, message: 'An information barrier blocks DMs with this person.' };
   if (!opts.canDM) return { ok: false, message: 'Your role in this workspace can’t send direct messages.' };
   if (blocked(doc, a, b)) return { ok: false, message: 'You can’t message this person.' };
-  if (!connected(doc, a, b)) return { ok: false, message: 'Connect with this person first: DMs open once they accept your request.' };
+  if (!opts.teammates && !connected(doc, a, b)) return { ok: false, message: 'Connect with this person first: DMs open once they accept your request.' };
   return { ok: true };
 }
 
 export const GROUP_DM_MAX = 8;
 
-// A group DM (3 to 8 people). To start one, the starter must be connected to everyone in it. To start one or
+// A group DM (3 to 8 people). To start one, the starter must be able to message everyone in it. To start one or
 // post in it, nobody in it may have blocked, or be barred from, anyone else in it, and the poster's role must
 // allow direct messages. Removing a connection later does not throw anyone out: the group keeps its history.
 export function mayGroupDM(
   doc: PeopleDoc, from: string, members: string[],
-  opts: { creating: boolean; canDM: boolean; barred: (a: string, b: string) => boolean },
+  opts: { creating: boolean; canDM: boolean; barred: (a: string, b: string) => boolean; teammates?: (a: string, b: string) => boolean },
 ): { ok: true } | { ok: false; message: string } {
   const all = [...new Set(members)];
   // Three to start one; a group whose people have since left the workspace keeps working for the rest.
@@ -141,8 +141,8 @@ export function mayGroupDM(
     }
   }
   if (opts.creating) {
-    const stranger = all.find((u) => u !== from && !connected(doc, from, u));
-    if (stranger) return { ok: false, message: 'Connect with everyone first: you can start a group only with your connections.' };
+    const stranger = all.find((u) => u !== from && !opts.teammates?.(from, u) && !connected(doc, from, u));
+    if (stranger) return { ok: false, message: 'Connect with everyone first: one of them isn’t someone you can message yet.' };
   }
   return { ok: true };
 }

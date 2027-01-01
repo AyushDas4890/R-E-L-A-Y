@@ -51,6 +51,7 @@ const COSTS: Record<string, number> = table({
   peopleSearch: 4, connect: 5, setHandle: 10, roleSave: 5, channelRoles: 10, pipeline: 3, decision: 3, messageSearch: 4,
   boardHistory: 4, boardKeep: 10, boardRestore: 10, boardTasks: 10, boardAi: 20, boardSummon: 10,
   myTasks: 5, calendarLink: 5, openGroupDM: 5, pushSubscribe: 5, dbSubItems: 5,
+  slackImport: 10, undelete: 2,
   forward: 3, openMessage: 10, openThread: 5, peekMessage: 2, threads: 5, pollCreate: 5, vote: 2, emojiAdd: 10, archive: 5,
 });
 export const costOf = (type: string): number => COSTS[type] ?? 1;

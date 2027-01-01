@@ -1,6 +1,7 @@
 // The list-like layouts of a database: table, board, list, gallery and feed.
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import type { DatabaseApi } from '../../db-store.ts';
+import { toast, UNDO_SHOWN_MS } from '../../dialogs.ts';
 import { pictures } from '../../pictures.ts';
 import { Icon } from '../Icon.tsx';
 import { CALC_CHOICES, aggregate, asText, cellValue, formatNumber, groupRows, matchRule, opsFor, titleOf, type Group } from '../../dbquery.ts';
@@ -59,7 +60,7 @@ function RowMenu({ api, db, row, onOpen, disabled }: { api: DatabaseApi; db: DbD
           <button className="db-opt" onClick={() => { pop.close(); onOpen(); }}>Open</button>
           {!disabled && (sub || api.canDesign) && <button className="db-opt" onClick={() => { pop.close(); api.addSubItem(row.id); }}>Add sub-item</button>}
           {!disabled && <button className="db-opt" onClick={() => { pop.close(); copy(); }}>Duplicate</button>}
-          {!disabled && <button className="db-opt danger" onClick={() => { pop.close(); api.removeRow(row.id); }}>Delete</button>}
+          {!disabled && <button className="db-opt danger" onClick={() => { pop.close(); api.removeRow(row.id); toast(`“${titleOf(db, row) || 'Untitled'}” deleted.`, 'info', UNDO_SHOWN_MS, { label: 'Undo', onClick: () => api.removeRow(row.id, true) }); }}>Delete</button>}
         </Popover>
       )}
     </>

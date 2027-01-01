@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isFor } from './callouts.ts';
 import { gistOf, plainText } from './premium.ts';
+import { isQuiet } from './quiet.ts';
 import { follows } from './threads.ts';
 import type { ChannelLevel, ClientEvent, Message, Snapshot, UserPrefs } from './types.ts';
 
@@ -83,7 +84,7 @@ export function usePrefsMigration(snap: Snapshot | null, send: (ev: ClientEvent)
 
 // Do Not Disturb: a timestamp until which alerts stay quiet (0 = off). Kept on the server.
 export function useDnd(snap: Snapshot | null, send: (ev: ClientEvent) => void) {
-  const until = usePrefs(snap).dndUntil;
+  const { dndUntil: until, quiet: hours } = usePrefs(snap);
   const [, tick] = useState(0);
   useEffect(() => {
     if (!until) return;
@@ -93,8 +94,17 @@ export function useDnd(snap: Snapshot | null, send: (ev: ClientEvent) => void) {
     const t = setTimeout(() => tick((n) => n + 1), Math.min(left, 2 ** 31 - 1));
     return () => clearTimeout(t);
   }, [until]);
+  // Quiet hours begin and end by themselves, so look at the clock now and then.
+  useEffect(() => {
+    if (!hours) return;
+    const t = setInterval(() => tick((n) => n + 1), 30_000);
+    return () => clearInterval(t);
+  }, [hours]);
+  const quiet = isQuiet(hours, Date.now());
+  const paused = until > Date.now();
   const setUntil = useCallback((ts: number) => send({ t: 'setDnd', until: ts }), [send]);
-  return { until, active: until > Date.now(), setUntil };
+  // `paused`: by hand, so it can be taken back. `quiet`: because of the time of day.
+  return { until, paused, quiet, active: paused || quiet, setUntil };
 }
 
 export function dndPresets(now = new Date()): { label: string; until: number }[] {

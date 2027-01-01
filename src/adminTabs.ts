@@ -2,7 +2,7 @@
 // person can open and node:test can check it.
 import type { Permission } from './roles.ts';
 
-export type AdminTab = 'analytics' | 'members' | 'roles' | 'invites' | 'groups' | 'policies' | 'flags' | 'audit';
+export type AdminTab = 'analytics' | 'members' | 'roles' | 'invites' | 'groups' | 'policies' | 'flags' | 'audit' | 'import';
 
 // Each tab shows to whoever holds one of these permissions; the server refuses the rest anyway.
 export const ADMIN_TABS: { id: AdminTab; label: string; needs: Permission[] }[] = [
@@ -14,6 +14,7 @@ export const ADMIN_TABS: { id: AdminTab; label: string; needs: Permission[] }[] 
   { id: 'policies', label: 'Policies', needs: ['manageWorkspace'] },
   { id: 'flags', label: 'Flagged', needs: ['manageWorkspace'] },
   { id: 'audit', label: 'Audit log', needs: ['manageWorkspace', 'manageRoles'] },
+  { id: 'import', label: 'Import', needs: ['manageWorkspace'] },
 ];
 
 /** Whether someone with these permissions sees a tab of the admin console. */

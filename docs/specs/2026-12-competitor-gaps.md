@@ -38,6 +38,9 @@ Built on 2026-12-31: the drafts half of 8 (`src/unsent.ts`, `src/components/Draf
 person and workspace, and removed on sign-out; attachments are not kept, and drafts don't follow someone to another device.
 Saved snippets are still to do.
 
+Built on 2027-01-01: the schedule and self-clearing status of 7 (`src/quiet.ts`, `src/clearAfter.ts`), the filters of 9 (`src/searchQuery.ts`)
+and 12 (`server/slackImport.ts`, `src/slackImport.ts`).
+
 ## Order
 
 1. Chat: 1, 2, 3, 5, 6, then 4, 10.

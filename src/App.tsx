@@ -1,6 +1,6 @@
 import { calm, clockOptions } from './personal.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { resendPush } from './pushClient.ts';
+import { enablePush, resendPush } from './pushClient.ts';
 import { Ctx } from './ctx.ts';
 import { channelLabel } from './format.tsx';
 import { useAuthToken, useLastRead, useOlderHistory, useRelay, useUnread } from './store.ts';
@@ -27,6 +27,7 @@ import {
   DmsView,
   HomeScreen,
   HomeView,
+  FirstSteps,
   HuddleBar,
   HuddlesView,
   InboxView,
@@ -73,7 +74,9 @@ import { pushRecent, recordRecent } from './recent.ts';
 import { nextChannel } from './shortcuts.ts';
 import { localDay } from './dbquery.ts';
 import { confirmDialog, promptDialog, toast } from './dialogs.ts';
-import { personAction } from './connect.ts';
+import { personAction, teammates } from './connect.ts';
+import { INBOX_TABS, isInboxView, type InboxTab } from './inboxTabs.ts';
+import type { StepId } from './firstSteps.ts';
 import type { Permission } from './roles.ts';
 import { companyRows, pageLabel, personLabel, PLACE_NAME, type CompanyRow } from './sidebar.ts';
 import { draftPlaces, onDrafts } from './unsent.ts';
@@ -177,6 +180,7 @@ export default function App() {
   // A pipeline item to open when the Pipelines view next shows (the calendar's due dates link there).
   const [pipelineItem, setPipelineItem] = useState<string | null>(null);
   const [decisionShown, setDecisionShown] = useState<string | null>(null);
+  const [inboxTab, setInboxTab] = useState<InboxTab>('needs');
   // Which sidebar sections are folded ("more" is the Company section's rarer rows, folded until opened).
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
     try { return (JSON.parse(recall('relay.sideClosed') ?? '{}') ?? {}) as Record<string, boolean>; } catch { return {}; }
@@ -568,10 +572,18 @@ export default function App() {
   };
   const togglePanel = (kind: 'canvas' | 'list' | 'details') => setPanel(panel?.kind === kind ? null : { kind });
 
+  let dmUnread = 0;
+  for (const c of dms) if (levels.levelOf(c.id) !== 'mute') dmUnread += unread[c.id]?.count ?? 0;
+  const pagesNew = snap.inbox.filter((i) => !i.read).length;
+  const inboxCounts = { dms: dmUnread, threads: threadsNew, updates: pagesNew, mentions: totalUnread };
+  const showInbox = (tab: InboxTab) => {
+    setInboxTab(tab);
+    showView(INBOX_TABS.find((t) => t.id === tab)!.view);
+  };
   const openPipelineItem = (id: string) => { setPipelineItem(id); showView('pipelines'); };
   openPipelineItemRef.current = openPipelineItem;
   const openDecision = (id: string) => { setDecisionShown(id); showView('decisions'); };
-  const ctx = { snap, send, typing, openThread, openChannel, openPipelineItem, openDecision, openMessage, loadThread, markUnread, messagePerson: (userId: string) => void dmWith(userId), analytics, calls, listen, online, epoch, connections };
+  const ctx = { snap, send, typing, showInbox, inboxTab, inboxCounts, openThread, openChannel, openPipelineItem, openDecision, openMessage, loadThread, markUnread, messagePerson: (userId: string) => void dmWith(userId), analytics, calls, listen, online, epoch, connections };
   const admin = isAdmin(me);
   // What this person's role allows here. The server checks every one; this only hides what it would refuse.
   const may = (p: Permission) => snap.myPermissions.includes(p);
@@ -589,9 +601,9 @@ export default function App() {
 
   openChannelRef.current = openChannel;
 
-  // DMs open only between connections (spec 2026-12-teams-connections-roles, section 3): offer to connect first.
+  // Teammates are messaged at once; someone else (a guest's case) is asked to connect first.
   const dmWith = async (userId: string) => {
-    const next = personAction(connections, snap.me, userId);
+    const next = personAction(connections, snap.me, userId, teammates(me, snap.users[userId], snap.channels));
     const name = snap.users[userId] ? personLabel(snap.users[userId], snap.users) : 'this person';
     if (next.kind === 'requested') return toast(`Your request to ${name} is waiting for an answer.`);
     if (next.kind === 'blocked') return toast(`You blocked ${name}. Unblock them on Home, under Connections.`);
@@ -615,6 +627,7 @@ export default function App() {
   // Runs a command picked in the palette (ids from src/commands.ts). The palette has closed itself first.
   const runCommand = (id: string) => {
     const views: Record<string, View> = { 'go-home': 'channel', 'go-dms': 'dms', 'go-activity': 'activity', 'go-threads': 'threads', 'go-saved': 'saved', 'go-drafts': 'drafts', 'go-people': 'directory', 'go-calendar': 'calendar', 'go-pages': 'home', 'go-tasks': 'tasks', 'go-huddles': 'huddles', 'go-workflows': 'workflows', 'go-pipelines': 'pipelines', 'go-decisions': 'decisions', 'go-library': 'library', 'new-dm': 'dms' };
+    if (id === 'go-activity') return showInbox('needs');
     if (views[id]) return showView(views[id]);
     switch (id) {
       case 'new-channel': return setModal('new');
@@ -681,7 +694,7 @@ export default function App() {
     // Not while any dialog is open: App-level modals, the palette (the 'search' modal), or a dialog a view opened itself.
     const dialogOpen = !!modal || !!document.querySelector('[role="dialog"], [aria-modal="true"]');
     if (mod && e.shiftKey && !dialogOpen && e.key.toLowerCase() === 'k') { e.preventDefault(); return showView('dms'); }
-    if (mod && e.shiftKey && !dialogOpen && e.key.toLowerCase() === 'a') { e.preventDefault(); return showView('activity'); }
+    if (mod && e.shiftKey && !dialogOpen && e.key.toLowerCase() === 'a') { e.preventDefault(); return showInbox('needs'); }
     // Esc from a field inside the right panel (the thread reply composer, say) closes the panel too.
     const fieldOutsidePanel = typingInField && !target?.closest('.panel');
     if (e.key === 'Escape' && navOpen && !dialogOpen && !menu && !e.defaultPrevented) return closeNav();
@@ -690,15 +703,27 @@ export default function App() {
     const onBoard = !!(e.target as Element | null)?.closest?.('.wb') || (e.target === document.body && !!document.querySelector('.wb'));
     if (e.key === '?' && !mod && !e.altKey && !typingInField && !modal && !onBoard) { e.preventDefault(); setModal('shortcuts'); }
   };
+  // Someone new gets a short guide in the first channel they see, until they finish or dismiss it.
+  const newHere = !!ch && ch.id === 'general' && !!connections && !connections.me.onboarded;
+  const firstStep = (id: Exclude<StepId, 'alerts'>) => {
+    if (id === 'message') document.querySelector<HTMLElement>('.main .composer textarea')?.focus();
+    else if (id === 'profile') setModal('profile');
+    else if (id === 'teammate') showView('directory');
+    else if (id === 'invite') setModal('invite');
+    else {
+      setShowBrowse(true);
+      setSideCollapsed(false);
+      setCollapsed((c) => ({ ...c, channels: false }));
+      if (phone) openNav();
+    }
+  };
   const channelEmpty = channelMessages.filter((m) => !m.system && m.userId !== 'relaybot').length === 0;
 
   // The sidebar: an icon rail when collapsed on a wide screen, the full Figma layout otherwise.
   const rail = sideCollapsed && !phone;
-  let dmUnread = 0;
-  for (const c of dms) if (levels.levelOf(c.id) !== 'mute') dmUnread += unread[c.id]?.count ?? 0;
   const company = companyRows({
     admin: may('viewAnalytics'),
-    updates: totalUnread + snap.inbox.filter((i) => !i.read).length,
+    updates: totalUnread + pagesNew,
     threads: threadsNew,
     drafts: waiting.length,
     directMessages: dmUnread,
@@ -707,8 +732,8 @@ export default function App() {
     handoffs: snap.pipelines.waiting,
     decisionsDue: (snap.decisions ?? []).filter((d) => d.status === 'open' && d.owner === snap.me && !!d.due && d.due <= localDay()).length,
   });
-  const activeRow: CompanyRow | null = (['home', 'tasks', 'activity', 'threads', 'dms', 'directory', 'huddles', 'saved', 'drafts', 'calendar', 'workflows', 'pipelines', 'decisions'] as const).find((v) => v === view) ?? null;
-  const pickRow = (id: CompanyRow) => (id === 'analytics' ? openAdmin() : showView(id));
+  const activeRow: CompanyRow | null = isInboxView(view) ? 'activity' : (['home', 'directory', 'huddles', 'saved', 'drafts', 'calendar', 'workflows', 'pipelines', 'decisions'] as const).find((v) => v === view) ?? null;
+  const pickRow = (id: CompanyRow) => (id === 'analytics' ? openAdmin() : id === 'activity' ? showInbox('needs') : showView(id));
   const createWorkspace = async () => {
     setMenu(null);
     const name = await promptDialog({ title: 'Create a workspace', message: 'A private space for your company. Only people you invite can join.', label: 'Workspace name', placeholder: 'Acme Inc', confirmLabel: 'Create', validate: (v) => (v.trim().length > 40 ? 'Use 40 characters or fewer.' : '') });
@@ -763,11 +788,11 @@ export default function App() {
   );
   const dndItems = (
     <>
-      <p className="menu-title">{dnd.active ? `Paused until ${untilLabel(dnd.until)}` : 'Pause notifications for…'}</p>
+      <p className="menu-title">{dnd.paused ? `Paused until ${untilLabel(dnd.until)}` : dnd.quiet ? 'Your quiet hours are on' : 'Pause notifications for…'}</p>
       {dndPresets().map((p) => (
         <button key={p.label} role="menuitem" onClick={() => { dnd.setUntil(p.until); setMenu(null); }}>{p.label}</button>
       ))}
-      {dnd.active && <button role="menuitem" className="danger" onClick={() => { dnd.setUntil(0); setMenu(null); }}>Resume notifications</button>}
+      {dnd.paused && <button role="menuitem" className="danger" onClick={() => { dnd.setUntil(0); setMenu(null); }}>Resume notifications</button>}
       {alerts.permission === 'denied' && <p className="menu-note">Alerts are blocked in this browser. Allow them in site settings to get notified.</p>}
     </>
   );
@@ -778,7 +803,7 @@ export default function App() {
         className={`icon-btn ${dnd.active ? 'lit' : ''}`}
         aria-label="Do not disturb"
         aria-expanded={menu === 'dnd'}
-        title={dnd.active ? `Notifications paused until ${untilLabel(dnd.until)}` : 'Pause notifications'}
+        title={dnd.paused ? `Notifications paused until ${untilLabel(dnd.until)}` : dnd.quiet ? 'Quiet hours are on' : 'Pause notifications'}
         onClick={() => toggleMenu('dnd')}
       >
         <Icon n="moon" />
@@ -921,7 +946,7 @@ export default function App() {
           {view === 'page' && place.page ? (snap.pages.find((n) => n.id === place.page)?.kind === 'board'
             ? <WhiteboardView key={place.page} pageId={place.page} onOpen={openPage} />
             : <PageView key={place.page} pageId={place.page} onOpen={openPage} onGone={() => go({ view: 'channel' })} />)
-            : view === 'home' ? <HomeView onOpen={openPage} onNew={(db) => createPage(null, null, db ? { db: true } : {})} onLibrary={() => showView('library')} onCalendar={() => showView('calendar')} onInbox={() => showView('activity')} onTasks={() => showView('tasks')} />
+            : view === 'home' ? <HomeView onOpen={openPage} onNew={(db) => createPage(null, null, db ? { db: true } : {})} onLibrary={() => showView('library')} onCalendar={() => showView('calendar')} onInbox={() => showInbox('needs')} onTasks={() => showView('tasks')} />
             : view === 'calendar' ? <CalendarApp onOpen={openPage} onPipelineItem={openPipelineItem} />
             : view === 'library' ? <LibraryView onOpen={openPage} />
             : view === 'workflows' ? <WorkflowsView />
@@ -997,7 +1022,8 @@ export default function App() {
                 </div>
               </header>
               <HuddleBar channelId={ch.id} />
-              {channelEmpty && ch.kind !== 'dm' && (
+              {newHere && <FirstSteps onStep={firstStep} />}
+              {channelEmpty && !newHere && ch.kind !== 'dm' && (
                 <div className="starter">
                   <div className="starter-head">
                     <h3>Welcome to #{ch.name}</h3>
@@ -1063,7 +1089,7 @@ export default function App() {
           {alerts.permission === 'default' && !bannerHidden && (
             <div className="alert-banner" role="status">
               <span><Icon n="bell" /> Relay needs your permission to send notifications.</span>
-              <button className="link-btn" onClick={() => void alerts.request()}>Enable notifications</button>
+              <button className="link-btn" onClick={() => void alerts.request().then(() => enablePush(send)).catch((err: Error) => toast(`Couldn’t turn on notifications: ${err.message}`, 'error'))}>Enable notifications</button>
               <button className="icon-btn" aria-label="Dismiss" onClick={() => { setBannerHidden(true); localStorage.setItem('relay.alertBanner', 'hidden'); }}>×</button>
             </div>
           )}
@@ -1079,10 +1105,10 @@ export default function App() {
         {/* The first tab opens and closes the sidebar, where every other place is. */}
         <nav className="tabbar" aria-label="Main">
           <button className={navOpen ? 'on' : ''} aria-expanded={navOpen} onClick={navOpen ? closeNav : openNav}><Icon n="menu" size={20} /><span>Menu</span></button>
-          {(['dms', 'activity', 'saved'] as const).map((id) => {
-            const row = company.find((r) => r.id === id)!;
-            const on = !navOpen && view === id;
-            return <button key={id} className={on ? 'on' : ''} aria-current={on ? 'page' : undefined} onClick={() => showView(id)}><Icon n={row.icon as IconName} size={20} /><span>{row.label}</span>{row.badge > 0 && <b className="rail-badge" aria-label={`${row.badge} unread`}>{row.badge > 99 ? '99+' : row.badge}</b>}</button>;
+          {([{ id: 'dms', label: PLACE_NAME.dms, icon: 'message', badge: dmUnread }, { id: 'activity', label: PLACE_NAME.activity, icon: 'inbox', badge: totalUnread + pagesNew + threadsNew }, { id: 'saved', label: PLACE_NAME.saved, icon: 'bookmark', badge: 0 }] as const).map((row) => {
+            const { id } = row;
+            const on = !navOpen && (view === id || (id === 'activity' && view !== 'dms' && isInboxView(view)));
+            return <button key={id} className={on ? 'on' : ''} aria-current={on ? 'page' : undefined} onClick={() => (id === 'activity' ? showInbox('needs') : showView(id))}><Icon n={row.icon} size={20} /><span>{row.label}</span>{row.badge > 0 && <b className="rail-badge" aria-label={`${row.badge} unread`}>{row.badge > 99 ? '99+' : row.badge}</b>}</button>;
           })}
           <button aria-haspopup="dialog" onClick={() => setModal('profile')}><Icon n="user" size={20} /><span>You</span></button>
         </nav>

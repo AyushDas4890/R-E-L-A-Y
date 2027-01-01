@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 import type { HuddleCalls } from './huddle-call.ts';
+import type { InboxTab } from './inboxTabs.ts';
 import type { Analytics, ClientEvent, ConnectionsState, Message, ServerEvent, Snapshot } from './types.ts';
 
 export interface RelayCtx {
@@ -16,8 +17,13 @@ export interface RelayCtx {
   // Shows a pipeline item's board with its drawer open (from a Relay Bot update about it).
   openPipelineItem: (itemId: string) => void;
   openDecision: (decisionId: string) => void;
-  // Opens a DM with someone, or asks to connect first when DMs between you aren't open yet (Phase 4).
+  // Opens a DM with someone, or asks to connect first when they aren't someone you may message (src/connect.ts).
   messagePerson: (userId: string) => void;
+  // Opens one tab of the Inbox, and how much is new in each.
+  showInbox: (tab: InboxTab) => void;
+  inboxCounts: Partial<Record<InboxTab, number>>;
+  // The tab of the Inbox's own view that is open.
+  inboxTab: InboxTab;
   analytics: Analytics | null;
   calls: HuddleCalls;
   // False while the connection is down: typed text is kept until it is back.

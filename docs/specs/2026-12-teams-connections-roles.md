@@ -1,5 +1,9 @@
 # Spec: closed workspaces, connections, roles (Phase 4)
 
+> **Changed on 2027-01-01:** people in the same workspace message each other without connecting first. A guest can write to
+> people in the channels they were added to, and needs a connection for anyone else. Blocks, information barriers and the
+> "DM members" permission still apply (`teammates` in `src/connect.ts`, `mayDM` in `server/connections.ts`).
+
 Date: 2026-12-06. Status: written while the owner is away. The defaults below are built; every choice made
 without the owner is listed at the end.
 

@@ -9,6 +9,7 @@ import { trapTab } from '../trapTab.ts';
 import { Modal } from './Modals.tsx';
 import { confirmDialog, toast } from '../dialogs.ts';
 import { Icon } from './Icon.tsx';
+import { ImportTab } from './ImportTab.tsx';
 import { RolesTab } from './RolesTab.tsx';
 import { ADMIN_TABS as TABS, type AdminTab } from '../adminTabs.ts';
 
@@ -41,6 +42,7 @@ export function AdminModal({ onClose, start }: { onClose: () => void; start?: Ad
       {tab === 'policies' && <PoliciesTab />}
       {tab === 'flags' && <FlagsTab />}
       {tab === 'audit' && <AuditTab />}
+      {tab === 'import' && <ImportTab />}
     </Modal>
   );
 }

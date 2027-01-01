@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { ACTION_LABEL, personAction } from '../connect.ts';
+import { ACTION_LABEL, personAction, teammates } from '../connect.ts';
+import { InboxTabs } from './ui/InboxTabs.tsx';
 import type { Message, User } from '../types.ts';
 import { useRelayCtx } from '../ctx.ts';
 import { channelLabel, RichText } from '../format.tsx';
@@ -18,16 +19,11 @@ import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { ListItem } from '@astryxdesign/core/List';
-import { ScrollableArea } from '@astryxdesign/core/ScrollableArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Token } from '@astryxdesign/core/Token';
-import { ToggleButton, ToggleButtonGroup } from '@astryxdesign/core/ToggleButton';
 import { FormDialog } from './ui/FormDialog.tsx';
 import { PageFrame } from './ui/PageHeader.tsx';
 import { Rows, When } from './ui/Rows.tsx';
-
-type ActivityTab = 'all' | 'mentions' | 'threads' | 'dms';
-const ACTIVITY_TABS: { id: ActivityTab; label: string }[] = [{ id: 'all', label: 'All' }, { id: 'mentions', label: 'Mentions' }, { id: 'threads', label: 'Threads' }, { id: 'dms', label: 'Direct' }];
 
 // One message as a row: who, where, the first lines of it, and when. Opens it in its conversation.
 function MessageRow({ m, verb, onRemove }: { m: Message; verb: string; onRemove?: () => void }) {
@@ -52,40 +48,13 @@ function MessageRow({ m, verb, onRemove }: { m: Message; verb: string; onRemove?
   );
 }
 
-// The Inbox's Messages tab: everything people said to you, with filters.
-export function ActivityView() {
+// The Inbox's Mentions tab: messages that name this person, a group they are in, or everyone in a channel.
+export function MentionsView() {
   const { snap } = useRelayCtx();
-  const [tab, setTab] = useState<ActivityTab>('all');
-  const items = useMemo(() => {
-    const myThreads = new Set(snap.messages.filter((m) => m.userId === snap.me && !m.threadId).map((m) => m.id));
-    for (const m of snap.messages) if (m.userId === snap.me && m.threadId) myThreads.add(m.threadId);
-    const others = snap.messages.filter((m) => m.userId !== snap.me && !m.system);
-    const tagged = others.map((m) => {
-      const ch = snap.channels[m.channelId];
-      const kind: Exclude<ActivityTab, 'all'> | null = isFor(m, ch, snap.me, snap.groups)
-        ? 'mentions'
-        : m.threadId && myThreads.has(m.threadId)
-          ? 'threads'
-          : ch?.kind === 'dm'
-            ? 'dms'
-            : null;
-      return { m, kind };
-    }).filter((x): x is { m: Message; kind: Exclude<ActivityTab, 'all'> } => !!x.kind);
-    return tagged.filter((x) => tab === 'all' || x.kind === tab).reverse().slice(0, 100);
-  }, [snap.messages, tab]);
-  const verbs: Record<ActivityTab, string> = { all: '', mentions: 'mentioned you', threads: 'replied in a thread', dms: 'messaged you' };
-  return (
-    <VStack gap={2}>
-      <ScrollableArea axis="inline" label="Filters" className="pipeline-filters">
-        <ToggleButtonGroup label="Show messages" size="sm" value={tab} onChange={(v) => setTab(typeof v === 'string' ? (v as ActivityTab) : 'all')}>
-          {ACTIVITY_TABS.map((t) => <ToggleButton key={t.id} value={t.id} label={t.label} />)}
-        </ToggleButtonGroup>
-      </ScrollableArea>
-      {items.length === 0
-        ? <EmptyState headingLevel={2} icon={<Icon n="message" size={24} />} title="No messages about you yet" description="Mentions, replies to your threads and direct messages show up here." />
-        : <Rows label="Messages about you">{items.map(({ m, kind }) => <MessageRow key={m.id} m={m} verb={verbs[kind]} />)}</Rows>}
-    </VStack>
-  );
+  const items = useMemo(() => snap.messages.filter((m) => m.userId !== snap.me && !m.system && isFor(m, snap.channels[m.channelId], snap.me, snap.groups)).reverse().slice(0, 100), [snap.messages, snap.channels, snap.groups, snap.me]);
+  return items.length === 0
+    ? <EmptyState headingLevel={2} icon={<Icon n="at" size={24} />} title="Nobody has mentioned you yet" description="Messages with your name, a group you are in, or @channel show up here." />
+    : <Rows label="Mentions">{items.map((m) => <MessageRow key={m.id} m={m} verb="mentioned you" />)}</Rows>;
 }
 
 export function SavedView() {
@@ -119,7 +88,8 @@ export function DmsView({ onNew }: { onNew: () => void }) {
   const preview = (m: Message) => `${m.userId === snap.me ? 'You: ' : ''}${m.text.replace(/<@([\w-]+)>/g, (_m, id: string) => `@${snap.users[id]?.name ?? 'someone'}`).slice(0, 160) || (m.files?.length ? 'Sent a file' : '')}`;
   return (
     <PageFrame
-      title="Messages"
+      title="Inbox"
+      tabs={<InboxTabs value="dms" />}
       description="Your direct and group conversations, newest first."
       actions={<><Button label="New group" onClick={() => setGrouping(true)} /><Button variant="primary" label="New message" icon={<Icon n="plus" size={15} />} onClick={onNew} /></>}
     >
@@ -146,14 +116,14 @@ export function DmsView({ onNew }: { onNew: () => void }) {
   );
 }
 
-// Starts a group DM with some of your connections in this workspace (3 to 8 people, you included). The server
+// Starts a group DM with some of the people you may message in this workspace (3 to 8 people, you included). The server
 // checks the same rule (server/connections.ts mayGroupDM) and opens the new conversation.
 const GROUP_MAX = 8;
 function NewGroup({ onClose }: { onClose: () => void }) {
   const { snap, send, connections } = useRelayCtx();
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const mine = new Set(connections?.connected.map((p) => p.id) ?? []);
-  const people = Object.values(snap.users).filter((u) => u.id !== snap.me && !u.bot && !u.inactive && mine.has(u.id)).sort((a, b) => a.name.localeCompare(b.name));
+  const people = Object.values(snap.users).filter((u) => u.id !== snap.me && !u.bot && !u.inactive && (mine.has(u.id) || teammates(snap.users[snap.me], u, snap.channels))).sort((a, b) => a.name.localeCompare(b.name));
   const toggle = (id: string, on: boolean) => setPicked((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; });
   const ok = picked.size >= 2 && picked.size <= GROUP_MAX - 1;
   const start = () => { if (ok) { send({ t: 'openGroupDM', userIds: [...picked] }); onClose(); } };
@@ -161,10 +131,10 @@ function NewGroup({ onClose }: { onClose: () => void }) {
     <FormDialog title="New group" width={440} onClose={onClose}>
       <VStack gap={4}>
         <VStack gap={1}>
-          <Text type="supporting">Pick two to seven of your connections. Only the people you pick can read it.</Text>
+          <Text type="supporting">Pick two to seven people. Only the people you pick can read it.</Text>
         </VStack>
         {people.length < 2
-          ? <Text type="supporting">You need at least two connections in this workspace. Connect with people from the People directory.</Text>
+          ? <Text type="supporting">You need at least two other people in this workspace for a group.</Text>
           : <VStack gap={2}>{people.map((u) => <CheckboxInput key={u.id} label={u.name} value={picked.has(u.id)} isDisabled={!picked.has(u.id) && picked.size >= GROUP_MAX - 1} onChange={(on) => toggle(u.id, on)} />)}</VStack>}
         <HStack gap={2} hAlign="end">
           <Button label="Cancel" onClick={onClose} />
@@ -201,8 +171,8 @@ export function DirectoryView({ onMessage }: { onMessage: (userId: string) => vo
         <VStack gap={4}>
           <Rows label="People">
             {people.slice(0, limit).map((u) => {
-              // Colleagues are DMed once connected; until then the button asks to connect (src/connect.ts).
-              const next = personAction(connections, snap.me, u.id);
+              // Teammates are messaged at once; a guest may have to connect first (src/connect.ts).
+              const next = personAction(connections, snap.me, u.id, teammates(snap.users[snap.me], u, snap.channels));
               const role = (u.role && ROLE_NAME[u.role]) ?? snap.roles.find((r) => !r.builtIn && r.id === u.customRole)?.name;
               const status = `${u.status.emoji} ${u.status.text}`.trim();
               // Why they were found, when it wasn't for their name or title.

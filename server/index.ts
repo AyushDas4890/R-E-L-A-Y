@@ -27,7 +27,11 @@ import type {
   Workflow,
   WorkspaceSummary,
 } from '../src/types.ts';
-import { MAX_HUDDLE, MAX_WIRE_BYTES } from '../src/types.ts';
+import { MAX_HUDDLE, MAX_WIRE_BYTES, UNDO_MS } from '../src/types.ts';
+import { teammates } from '../src/connect.ts';
+import { isQuiet } from '../src/quiet.ts';
+import { parseSearch, searchFilter } from '../src/searchQuery.ts';
+import { createSlackImport } from './slackImport.ts';
 import {
   barred,
   canPost,
@@ -67,7 +71,7 @@ import { cleanProfile } from '../src/profile.ts';
 import { createPipelines } from './pipelineRuntime.ts';
 import { cleanItems, cleanPipelines, type Pipeline, type WorkItem } from '../src/pipelines.ts';
 import { cleanDecisions, type Decision } from '../src/decisions.ts';
-import { messageMatches, SEARCH_LIMITS } from '../src/findWork.ts';
+import { SEARCH_LIMITS } from '../src/findWork.ts';
 import { createDecisions } from './decisionRuntime.ts';
 import { firstUrl, openOutside, unfurl } from './unfurl.ts';
 import { createLinks } from './links.ts';
@@ -81,13 +85,13 @@ import { cleanPermissions, cleanRoles, withNewPermission, permissionsOf, roleAll
 import { answer, cleanPeople, connectExistingDMs, connectionsFor, emptyPeople, GROUP_DM_MAX, hitOf, mayDM, mayGroupDM, remove as removeConnection, request as requestConnection, search as searchPeople, setBlock, withdraw, type PeopleDoc } from './connections.ts';
 import { handleProblem, normalizeHandle, suggestHandle } from './handles.ts';
 import { factsFor, onboardingSteps } from './onboarding.ts';
-import { cleanPrefs, mergeImport, visiblePrefs, withDnd, withEmail, withLevel, withRead } from './prefs.ts';
+import { cleanPrefs, mergeImport, visiblePrefs, withDnd, withEmail, withLevel, withQuiet, withRead } from './prefs.ts';
 import { createPageRuntime } from './pageRuntime.ts';
 import { FORM_AUTHOR } from './dbRuntime.ts';
 import { buildExport } from './exportData.ts';
 import { NOT_FOUND_HTML, publishHeaders, renderPublished } from './publish.ts';
 import { toICS } from './ics.ts';
-import { addSub, cleanSub, createPusher, mayPush, pushPayload, type PushSub } from './push.ts';
+import { addSub, cleanSub, createPusher, mayPush, noKeys, pushPayload, withPushKeys, type PushSub } from './push.ts';
 import { MAX_FORM_BODY, formBusyHtml, formClosedHtml, formHeaders, parseAnswers, renderForm, renderThanks } from './publicForm.ts';
 import { createPageStore, type PagesIndex, type PageStore } from './pageStore.ts';
 import { isTrashed } from './pages.ts';
@@ -103,7 +107,7 @@ const dataDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path
 const dataFile = path.join(dataDir, 'db.json');
 const distDir = path.join(root, 'dist');
 const ice = createIce(process.env);
-const pusher = createPusher(process.env);
+const pusher = createPusher(await withPushKeys(process.env, createStore(noKeys, path.join(dataDir, 'push-keys.json'), 'push-keys')));
 if (ice.fixed.length) console.warn('TURN_USERNAME / TURN_CREDENTIAL: everyone who was ever in a huddle knows this relay password. Set TURN_SECRET, or use Cloudflare, so that each person gets one that ends.');
 // Says in the log whether the settings work, before anyone needs them in a call.
 if (ice.personal) void ice.issue().then((grant) => {
@@ -550,7 +554,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
 
   // The DM rule (server/connections.ts): a connection, "DM members", no barrier. Yourself and the bot always.
   function dmVerdict(userId: string, other: string) {
-    return mayDM(people, userId, other, { bot: BOT_ID, canDM: allowed(userId, 'dmMembers'), barred: barred(userId, other, db.groups, db.settings.barriers) });
+    return mayDM(people, userId, other, { teammates: teammates(db.users[userId], db.users[other], db.channels), bot: BOT_ID, canDM: allowed(userId, 'dmMembers'), barred: barred(userId, other, db.groups, db.settings.barriers) });
   }
 
   // Each part goes only to who looks after it, like the console's tabs (src/adminTabs.ts): a report quotes a
@@ -792,6 +796,11 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       const prefs = cleanPrefs(db.prefs[uid]);
       // Things may have changed during the wait: they came back, read it, or the message is gone.
       if (outside.isOnline(uid) || !user?.email) continue;
+      // Quiet hours only put it off: in the morning they should still hear about it.
+      if (isQuiet(prefs.quiet, now)) {
+        outbox.set(uid, { dueAt: now + 5 * 60_000, items });
+        continue;
+      }
       const lines = items.flatMap((p) => {
         const m = db.messages.find((x) => x.id === p.messageId);
         const ch = db.channels[p.channelId];
@@ -909,7 +918,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
   const isGroupDM = (ch: Channel) => ch.kind === 'dm' && ch.members.length > 2;
   function groupVerdict(ch: Channel, userId: string, creating = false) {
     return mayGroupDM(people, userId, ch.members.filter((u) => u !== DELETED_ID && !db.users[u]?.inactive), {
-      creating, canDM: allowed(userId, 'dmMembers'), barred: (a, b) => barred(a, b, db.groups, db.settings.barriers),
+      creating, teammates: (a, b) => teammates(db.users[a], db.users[b], db.channels), canDM: allowed(userId, 'dmMembers'), barred: (a, b) => barred(a, b, db.groups, db.settings.barriers),
     });
   }
 
@@ -1000,6 +1009,11 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         };
         db.users[userId] = user;
         joinDefaultChannels(userId);
+        // What they wrote in an imported Slack export is theirs from now on.
+        const ghosts = new Set(Object.keys(db.users));
+        const claimed = slack.claim(userId, email);
+        for (const cid of claimed) broadcastChannel(db.channels[cid], { t: 'channel', channel: db.channels[cid] });
+        if (ghosts.size !== Object.keys(db.users).length) for (const uid of onlineIds()) resendInit(uid);
       } else {
         // Coming back after leaving: the invite rules above already ran, so this is a fresh start.
         if (user.inactive) {
@@ -1091,6 +1105,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       }
     }
     for (const f of db.flags) if (f.by === userId) f.by = DELETED_ID;
+    for (const [id, kept] of bin) if (kept.messages.some((m) => m.userId === userId)) bin.delete(id);
     // Not "nobody": a workflow without an owner counts as built in and may post anywhere.
     for (const w of db.workflows) if (w.createdBy === userId) w.createdBy = DELETED_ID;
     for (const g of db.groups) g.members = g.members.filter((u) => u !== userId);
@@ -1264,11 +1279,37 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         if (m.userId !== userId && !(allowed(userId, 'deleteMessages') && from && canSee(from, userId))) return;
         const gone = db.messages.filter((x) => x.id === ev.id || x.threadId === ev.id);
         gone.forEach(preserve);
+        keepForUndo(userId, m.id, gone);
         db.messages = db.messages.filter((x) => !gone.includes(x));
         chat.removed(gone);
         if (m.userId !== userId) audit(userId, 'message.delete', `Removed a message by ${db.users[m.userId]?.name ?? m.userId}`);
         const ch = db.channels[m.channelId];
         if (ch) broadcastChannel(ch, { t: 'messageDeleted', id: m.id });
+        persist();
+        return;
+      }
+      case 'undelete': {
+        const kept = typeof ev.id === 'string' ? bin.get(ev.id) : undefined;
+        const home = kept && db.channels[kept.messages[0].channelId];
+        if (!kept || kept.by !== userId || !home || !canSee(home, userId) || home.archived) {
+          send(ws, { t: 'error', message: 'It is too late to bring that message back.' });
+          return;
+        }
+        clearTimeout(kept.timer);
+        bin.delete(ev.id);
+        // A reply whose thread was deleted in between has nowhere to go back to.
+        const back = kept.messages.filter((m) => !m.threadId || db.messages.some((x) => x.id === m.threadId) || kept.messages.some((x) => x.id === m.threadId));
+        db.messages = [...db.messages, ...back].sort((a, b) => a.ts - b.ts);
+        for (const [mid, votes] of Object.entries(kept.votes)) db.votes[mid] = votes;
+        for (const [mid, forwarded] of Object.entries(kept.forwards)) {
+          const copy = db.messages.find((x) => x.id === mid);
+          if (!copy) continue;
+          copy.forwarded = forwarded;
+          const ch = db.channels[copy.channelId];
+          if (ch) broadcastChannel(ch, { t: 'message', message: copy });
+        }
+        for (const message of back) broadcastChannel(home, { t: 'message', message });
+        if (kept.messages[0].userId !== userId) audit(userId, 'message.restore', `Brought back a message by ${db.users[kept.messages[0].userId]?.name ?? kept.messages[0].userId}`);
         persist();
         return;
       }
@@ -1434,7 +1475,11 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         const user = db.users[userId];
         if (typeof ev.name === 'string') user.name = ev.name.trim().slice(0, 40) || user.name;
         if (typeof ev.title === 'string') user.title = ev.title.slice(0, 80);
-        if (ev.status && typeof ev.status.emoji === 'string' && typeof ev.status.text === 'string') user.status = { emoji: ev.status.emoji.slice(0, 8), text: ev.status.text.slice(0, 80) };
+        if (ev.status && typeof ev.status.emoji === 'string' && typeof ev.status.text === 'string') {
+          const { until } = ev.status;
+          const ends = typeof until === 'number' && until > Date.now() && until < Date.now() + 366 * 86_400_000 && !!(ev.status.emoji || ev.status.text.trim());
+          user.status = { emoji: ev.status.emoji.slice(0, 8), text: ev.status.text.slice(0, 80), ...(ends ? { until } : {}) };
+        }
         Object.assign(user, cleanProfile(ev));
         broadcastUser(user);
         persist();
@@ -1918,7 +1963,8 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         if (typeof ev.q !== 'string') return;
         const q = ev.q.trim().slice(0, SEARCH_LIMITS.maxQuery);
         if (q.length < SEARCH_LIMITS.minQuery) return;
-        const lower = q.toLowerCase();
+        const tz = typeof ev.tz === 'number' && Math.abs(ev.tz) <= 840 ? ev.tz : 0;
+        const matches = searchFilter(parseSearch(q, Date.now(), tz), db.users, db.channels, userId);
         const hits: Message[] = [];
         const seen = new Map<string, boolean>();
         for (let i = db.messages.length - 1; i >= 0 && hits.length < SEARCH_LIMITS.messages; i -= 1) {
@@ -1927,7 +1973,7 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
             const ch = Object.hasOwn(db.channels, m.channelId) ? db.channels[m.channelId] : undefined;
             seen.set(m.channelId, !!ch && canSee(ch, userId));
           }
-          if (seen.get(m.channelId) && messageMatches(m, lower)) hits.push(m);
+          if (seen.get(m.channelId) && matches(m)) hits.push(m);
         }
         send(ws, { t: 'messageResults', q: ev.q, hits });
         return;
@@ -1954,6 +2000,11 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       }
       case 'setDnd': {
         const next = withDnd(cleanPrefs(db.prefs[userId]), ev.until, Date.now());
+        if (next) setPrefs(userId, next);
+        return;
+      }
+      case 'setQuiet': {
+        const next = withQuiet(cleanPrefs(db.prefs[userId]), ev.quiet);
         if (next) setPrefs(userId, next);
         return;
       }
@@ -1984,6 +2035,21 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
         send(ws, { t: 'init', snapshot: snapshotFor(userId) });
         return;
       }
+      case 'slackImport': {
+        const answer = (a: { added?: number; error?: string }) => send(ws, { t: 'slackImported', op: ev.op, ...a });
+        if (!allowed(userId, 'manageWorkspace')) return answer({ error: 'Only people who manage this workspace can import.' });
+        if (ev.op === 'start') {
+          const r = slack.start(userId, ev.people, ev.channels, Date.now());
+          return answer(typeof r === 'string' ? { error: r } : { added: r.channels });
+        }
+        if (ev.op === 'messages') {
+          const r = slack.add(userId, ev.channel, ev.messages, Date.now());
+          persist();
+          return answer(typeof r === 'string' ? { error: r } : { added: r });
+        }
+        if (ev.op === 'finish') endImport(userId);
+        return answer({});
+      }
       case 'analytics': {
         if (!allowed(userId, 'viewAnalytics')) return;
         audit(userId, 'analytics.view', 'Workspace analytics');
@@ -1999,6 +2065,39 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
       }
     }
   }
+
+  // Deleted messages wait here for a moment in case it was a mistake, with what went with them. Only in memory: a
+  // restart makes the deletion final.
+  const bin = new Map<string, { by: string; messages: Message[]; votes: Record<string, Votes>; forwards: Record<string, NonNullable<Message['forwarded']>>; timer: NodeJS.Timeout }>();
+  function keepForUndo(by: string, messageId: string, gone: Message[]): void {
+    const ids = new Set(gone.map((m) => m.id));
+    const forwards: Record<string, NonNullable<Message['forwarded']>> = {};
+    for (const m of db.messages) if (m.forwarded && (ids.has(m.forwarded.id) || (m.forwarded.note && ids.has(m.forwarded.note.id)))) forwards[m.id] = structuredClone(m.forwarded);
+    const timer = setTimeout(() => bin.delete(messageId), UNDO_MS);
+    timer.unref();
+    bin.set(messageId, { by, messages: [gone.find((m) => m.id === messageId)!, ...gone.filter((m) => m.id !== messageId)], votes: Object.fromEntries(gone.flatMap((m) => (db.votes[m.id] ? [[m.id, db.votes[m.id]]] : []))), forwards, timer });
+  }
+
+  const slack = createSlackImport({ db, color: (n) => COLORS[n % COLORS.length], maxChannels: MAX_CHANNELS, canSee });
+  // Also when the tab that was importing goes away half-way: what came in is put in order and shown.
+  function endImport(userId: string): void {
+    const done = slack.finish(userId, Date.now());
+    if (!done) return;
+    audit(userId, 'data.import', `Slack export into ${done.channels.length} ${done.channels.length === 1 ? 'channel' : 'channels'}`);
+    for (const uid of onlineIds()) resendInit(uid);
+    persist();
+  }
+
+  // Statuses with an end clear themselves.
+  timers.push(setInterval(() => {
+    const now = Date.now();
+    for (const u of Object.values(db.users)) {
+      if (!u.status.until || u.status.until > now) continue;
+      u.status = { emoji: '', text: '' };
+      broadcastUser(u);
+      persist();
+    }
+  }, 15_000));
 
   function applyRetention(): void {
     const { kept, removed } = pruneRetention(db.messages, db.settings.retentionDays, db.legalHolds, Date.now());
@@ -2198,8 +2297,10 @@ function createRuntime(id: string, db: DB, save: (db: DB) => Promise<void>, onEv
     if (!clients.has(ws)) return;
     // Drop the tab from its huddle while its user id is still known, then forget the socket.
     const left = dropFromCall(ws);
+    const gone = clients.get(ws)!;
     pages.drop(ws);
     clients.delete(ws);
+    if (!onlineIds().includes(gone)) endImport(gone);
     if (left) {
       syncCall(left);
       broadcastHuddles();

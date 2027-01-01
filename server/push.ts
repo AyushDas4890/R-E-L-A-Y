@@ -1,9 +1,11 @@
 // Push notifications: a mention or a DM reaches someone's phone or desktop while no Relay tab is open, through
-// the browser's push service (Web Push, VAPID). Off unless RELAY_VAPID_PUBLIC_KEY and RELAY_VAPID_PRIVATE_KEY
-// are set (make a pair with `npx web-push generate-vapid-keys`). The same rules as email decide who gets one
+// the browser's push service (Web Push, VAPID). The key pair comes from RELAY_VAPID_PUBLIC_KEY and
+// RELAY_VAPID_PRIVATE_KEY; without them the server makes a pair once and keeps it with its other data. The same rules as email decide who gets one
 // (server/notifications.ts), minus the email address. Tests: server/push.test.ts.
 import webpush from 'web-push';
 import { gistOf } from '../src/premium.ts';
+import { resting } from './prefs.ts';
+import type { Store } from './store.ts';
 import type { Channel, Message, User, UserPrefs } from '../src/types.ts';
 
 export interface PushSub { endpoint: string; keys: { p256dh: string; auth: string }; at: number }
@@ -30,7 +32,7 @@ export function addSub(list: PushSub[], sub: PushSub): PushSub[] {
 }
 
 export function mayPush(user: User | undefined, prefs: UserPrefs, channelId: string, now: number): boolean {
-  return !!user && !user.inactive && !user.bot && prefs.levels[channelId] !== 'mute' && prefs.dndUntil <= now;
+  return !!user && !user.inactive && !user.bot && prefs.levels[channelId] !== 'mute' && !resting(prefs, now);
 }
 
 // What the notification says. One tag per conversation, so a burst of messages shows as one notification.
@@ -51,6 +53,29 @@ export interface Pusher {
   publicKey: string;
   // Resolves to false when the subscription is gone for good (the browser unsubscribed): drop it.
   send: (sub: PushSub, payload: object) => Promise<boolean>;
+}
+
+export interface PushKeys { publicKey: string; privateKey: string }
+export const noKeys = (): PushKeys => ({ publicKey: '', privateKey: '' });
+
+// The settings createPusher reads, with a key pair of the server's own when none is set. Browsers subscribe to one
+// public key for good, so the pair has to stay the same: if it can't be kept, push stays off.
+export async function withPushKeys(env: NodeJS.ProcessEnv, store: Store<PushKeys>): Promise<NodeJS.ProcessEnv> {
+  const site = [env.RELAY_APP_URL, env.BETTER_AUTH_URL].find((u) => u?.trim().startsWith('https://'))?.trim();
+  // Push services want an address for whoever runs this; some refuse a made-up one.
+  const out = { ...env, RELAY_VAPID_SUBJECT: env.RELAY_VAPID_SUBJECT?.trim() || site };
+  if (env.RELAY_VAPID_PUBLIC_KEY?.trim() && env.RELAY_VAPID_PRIVATE_KEY?.trim()) return out;
+  try {
+    let keys = await store.load();
+    if (!keys?.publicKey || !keys.privateKey) {
+      keys = webpush.generateVAPIDKeys();
+      await store.save(keys);
+    }
+    return { ...out, RELAY_VAPID_PUBLIC_KEY: keys.publicKey, RELAY_VAPID_PRIVATE_KEY: keys.privateKey };
+  } catch (err) {
+    console.warn('Push notifications are off: the server could not keep its keys.', err instanceof Error ? err.message : err);
+    return out;
+  }
 }
 
 export function createPusher(env: NodeJS.ProcessEnv): Pusher {

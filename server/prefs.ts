@@ -1,5 +1,6 @@
 // Pure helpers for per-user settings (read state, notification levels, Do Not Disturb).
 // No I/O so they can be unit-tested in isolation.
+import { cleanQuiet, isQuiet } from '../src/quiet.ts';
 import type { ChannelLevel, ThreadPrefs, UserPrefs } from '../src/types.ts';
 
 const LEVELS: ChannelLevel[] = ['all', 'mentions', 'mute'];
@@ -24,6 +25,8 @@ export function cleanPrefs(raw: unknown): UserPrefs {
     for (const [id, ts] of Object.entries(r.threads.read ?? {})) if (typeof ts === 'number' && Number.isFinite(ts)) t.read[id] = ts;
     out.threads = t;
   }
+  const quiet = cleanQuiet(r.quiet);
+  if (quiet) out.quiet = quiet;
   return out;
 }
 
@@ -67,6 +70,17 @@ export function withDnd(p: UserPrefs, until: unknown, now: number): UserPrefs | 
   return { ...p, dndUntil: until <= now ? 0 : Math.min(until, now + MAX_DND_MS) };
 }
 
+// Quiet hours, or null to have none.
+export function withQuiet(p: UserPrefs, raw: unknown): UserPrefs | null {
+  const { quiet: _old, ...rest } = p;
+  if (raw === null) return rest;
+  const quiet = cleanQuiet(raw);
+  return quiet ? { ...rest, quiet } : null;
+}
+
+// Nothing should interrupt this person now: a pause they set, or their quiet hours.
+export const resting = (p: UserPrefs, now: number): boolean => p.dndUntil > now || isQuiet(p.quiet, now);
+
 export function withEmail(p: UserPrefs, on: unknown): UserPrefs | null {
   return typeof on === 'boolean' ? { ...p, email: on } : null;
 }
@@ -94,5 +108,5 @@ export function mergeImport(p: UserPrefs, raw: unknown, isChannel: (id: string) 
 // What a person is sent: only channels they can still see.
 export function visiblePrefs(p: UserPrefs, canSee: (channelId: string) => boolean): UserPrefs {
   const keep = <T>(m: Record<string, T>) => Object.fromEntries(Object.entries(m).filter(([id]) => canSee(id)));
-  return { lastRead: keep(p.lastRead), levels: keep(p.levels), dndUntil: p.dndUntil, email: p.email, ...(p.threads ? { threads: p.threads } : {}) };
+  return { lastRead: keep(p.lastRead), levels: keep(p.levels), dndUntil: p.dndUntil, email: p.email, ...(p.threads ? { threads: p.threads } : {}), ...(p.quiet ? { quiet: p.quiet } : {}) };
 }

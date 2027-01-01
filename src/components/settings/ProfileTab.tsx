@@ -2,7 +2,9 @@
 // words wait for "Save changes".
 import { useState } from 'react';
 import { BANNERS, cleanLink, cleanStints, linkName, PROFILE_LIMITS, type BannerKind } from '../../profile.ts';
+import { CLEAR_AFTER, clearAt, type ClearAfter } from '../../clearAfter.ts';
 import { toast } from '../../dialogs.ts';
+import { statusLine } from '../../format.tsx';
 import { useRelayCtx } from '../../ctx.ts';
 import type { Stint, User } from '../../types.ts';
 import { Avatar } from '../Avatar.tsx';
@@ -15,16 +17,16 @@ import { Pick } from './parts.tsx';
 import { SkillsEditor, StintsEditor } from './BackgroundEditor.tsx';
 import type { PictureTools } from './AccountTab.tsx';
 
-export interface Draft { name: string; title: string; emoji: string; text: string; bio: string; pronouns: string; place: string; tz: string; links: string[]; work: Stint[]; study: Stint[]; skills: string[] }
+export interface Draft { name: string; title: string; emoji: string; text: string; until: number | null; bio: string; pronouns: string; place: string; tz: string; links: string[]; work: Stint[]; study: Stint[]; skills: string[] }
 
 const PRESETS = [
-  { emoji: '🎯', text: 'Focusing' },
-  { emoji: '💻', text: 'Working remotely' },
-  { emoji: '📅', text: 'In a meeting' },
-  { emoji: '☕', text: 'Grabbing coffee' },
-  { emoji: '🌴', text: 'On vacation' },
-  { emoji: '🤒', text: 'Out sick' },
-];
+  { emoji: '🎯', text: 'Focusing', after: '1h' },
+  { emoji: '💻', text: 'Working remotely', after: 'today' },
+  { emoji: '📅', text: 'In a meeting', after: '1h' },
+  { emoji: '☕', text: 'Grabbing coffee', after: '30m' },
+  { emoji: '🌴', text: 'On vacation', after: null },
+  { emoji: '🤒', text: 'Out sick', after: 'today' },
+] as const;
 const here = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 export function ProfileTab({ me, draft: d, set, pictures }: { me: User; draft: Draft; set: (patch: Partial<Draft>) => void; pictures: PictureTools }) {
@@ -35,7 +37,7 @@ export function ProfileTab({ me, draft: d, set, pictures }: { me: User; draft: D
   const credit = current && 'by' in current ? `${current.label}: ${current.by}.` : '';
   const uploaded = !!me.cover && !me.cover.startsWith('preset:');
   const links = [...d.links, ...(d.links.length < PROFILE_LIMITS.links ? [''] : [])];
-  const seen: User = { ...me, name: d.name.trim() || me.name, title: d.title, status: { emoji: d.emoji, text: d.text }, bio: d.bio, pronouns: d.pronouns, place: d.place, tz: d.tz, links: d.links.map(cleanLink).filter(Boolean).map((href) => ({ href })), work: cleanStints(d.work, PROFILE_LIMITS.work), study: cleanStints(d.study, PROFILE_LIMITS.study), skills: d.skills };
+  const seen: User = { ...me, name: d.name.trim() || me.name, title: d.title, status: { emoji: d.emoji, text: d.text, ...(d.until ? { until: d.until } : {}) }, bio: d.bio, pronouns: d.pronouns, place: d.place, tz: d.tz, links: d.links.map(cleanLink).filter(Boolean).map((href) => ({ href })), work: cleanStints(d.work, PROFILE_LIMITS.work), study: cleanStints(d.study, PROFILE_LIMITS.study), skills: d.skills };
   const setLink = (i: number, v: string) => { const next = [...d.links]; next[i] = v; set({ links: next }); };
   return (
     <section className="st-page">
@@ -86,9 +88,19 @@ export function ProfileTab({ me, draft: d, set, pictures }: { me: User; draft: D
             <div className="st-status">
               <button type="button" className="st-emoji" aria-label={d.emoji ? `Status emoji ${d.emoji}, change it` : 'Pick a status emoji'} aria-haspopup="dialog" aria-expanded={emoji.isOpen} onClick={emoji.toggle}>{d.emoji || <Icon n="smile" size={18} />}</button>
               <input id="pf-status" value={d.text} maxLength={80} onChange={(e) => set({ text: e.target.value })} aria-label="Status text" placeholder="What are you up to?" />
-              {(d.emoji || d.text) && <button type="button" className="ghost-btn" onClick={() => set({ emoji: '', text: '' })}>Clear</button>}
+              {(d.emoji || d.text) && <button type="button" className="ghost-btn" onClick={() => set({ emoji: '', text: '', until: null })}>Clear</button>}
             </div>
-            <div className="st-chips">{PRESETS.map((p) => <button key={p.text} type="button" className="st-chip" aria-pressed={d.emoji === p.emoji && d.text === p.text} onClick={() => set(p)}><span aria-hidden>{p.emoji}</span> {p.text}</button>)}</div>
+            <div className="st-chips">{PRESETS.map((p) => <button key={p.text} type="button" className="st-chip" aria-pressed={d.emoji === p.emoji && d.text === p.text} onClick={() => set({ emoji: p.emoji, text: p.text, until: p.after ? clearAt(p.after) : null })}><span aria-hidden>{p.emoji}</span> {p.text}</button>)}</div>
+            {(d.emoji || d.text.trim()) && (
+              <label className="st-clear">
+                <span>Show it</span>
+                <select value={d.until ? 'set' : ''} onChange={(e) => set({ until: e.target.value ? clearAt(e.target.value as ClearAfter) : null })}>
+                  {d.until && <option value="set">{statusLine({ emoji: '', text: '', until: d.until })}</option>}
+                  <option value="">until I change it</option>
+                  {CLEAR_AFTER.map((c) => <option key={c.id} value={c.id}>{c.id === 'today' ? 'until the end of today' : c.id === 'week' ? 'until the end of this week' : `for ${c.label}`}</option>)}
+                </select>
+              </label>
+            )}
           </div>
 
           <label className="st-field">
