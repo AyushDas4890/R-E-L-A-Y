@@ -175,36 +175,36 @@ export function createPageRuntime(deps: PageDeps) {
   const denied = (ws: WebSocket) => deps.send(ws, { t: 'error', message: DENIED });
 
   // The page as `userId` may use it, or an error to the tab and null.
-  function need(ws: WebSocket, userId: string, id: unknown, level: PageLevel): Page | null {
+  function need(ws: WebSocket, userId: string, id: unknown, level: PageLevel, refuse = denied): Page | null {
     const page = getPage(index.pages, id);
     if (!page || !atLeast(levelOf(page, userId), level)) {
-      denied(ws);
+      refuse(ws);
       return null;
     }
     return page;
   }
 
   // Like `need`, and also understands a database row's id (`<database>.<row>`): the row inherits the database's level.
-  async function target(ws: WebSocket, userId: string, id: unknown, level: PageLevel): Promise<Target | null> {
+  async function target(ws: WebSocket, userId: string, id: unknown, level: PageLevel, refuse = denied): Promise<Target | null> {
     if (typeof id !== 'string') {
-      denied(ws);
+      refuse(ws);
       return null;
     }
     const dot = id.indexOf('.');
     if (dot < 0) {
-      const page = need(ws, userId, id, level);
+      const page = need(ws, userId, id, level, refuse);
       return page ? { page, id: page.id, meta: metaOf(page, userId), level: levelOf(page, userId) } : null;
     }
     // Rows can be edited by people who may edit a database's content.
-    const page = need(ws, userId, id.slice(0, dot), level === 'edit' ? 'edit-content' : level);
+    const page = need(ws, userId, id.slice(0, dot), level === 'edit' ? 'edit-content' : level, refuse);
     if (!page || page.kind !== 'database') {
-      if (page) denied(ws);
+      if (page) refuse(ws);
       return null;
     }
     const db = (await bodyOf(page.id)).db;
     const row = db && rowById(db, id.slice(dot + 1));
     if (!row || row.trashedAt !== undefined) {
-      denied(ws);
+      refuse(ws);
       return null;
     }
     const meta: PageMeta = {
@@ -507,13 +507,15 @@ export function createPageRuntime(deps: PageDeps) {
         return true;
       }
       case 'pageGet': {
-        const t = await target(ws, userId, ev.id, 'view');
+        // Told to the page itself, which then offers to ask for access. The same whether or not the page exists.
+        const refuse = typeof ev.id === 'string' ? () => deps.send(ws, { t: 'pageRevoked', id: ev.id }) : denied;
+        const t = await target(ws, userId, ev.id, 'view', refuse);
         if (!t) return true;
         const body = await bodyOf(t.id);
         // Access may have changed while the body loaded.
         const level = levelOf(t.page, userId);
         if (level === 'none') {
-          denied(ws);
+          refuse(ws);
           return true;
         }
         openTabs(t.id).add(ws);

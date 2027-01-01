@@ -117,6 +117,14 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc.state]);
 
+  // Shared with me while I was looking at "You don't have access": open it.
+  const [asked, setAsked] = useState('');
+  const shared = nodeById.has(pageId);
+  useEffect(() => {
+    if (shared && doc.state === 'denied' && !meta) send({ t: 'pageGet', id: pageId });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shared]);
+
   // Page created for a sub-page block I asked for.
   useEffect(
     () =>
@@ -634,7 +642,7 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
   // ---- Rendering ----
   if (doc.state === 'denied' && !meta) {
     return (
-      <div className="pg-page"><div className="empty-card pg-denied"><p><b>You don’t have access to this page.</b></p><p className="muted">Ask the people who own it to share it with you.</p><button className="primary" onClick={() => send({ t: 'pageRequestAccess', id: pageId })}>Request access</button> <button className="ghost-btn" onClick={onGone}>Go back</button></div></div>
+      <div className="pg-page"><div className="empty-card pg-denied"><p><b>You don’t have access to this page.</b></p><p className="muted" role="status">{asked === pageId ? 'If this page exists, its owners have been asked. It opens here as soon as they share it.' : 'Ask the people who own it to share it with you.'}</p><button className="primary" disabled={asked === pageId} onClick={() => { send({ t: 'pageRequestAccess', id: pageId }); setAsked(pageId); }}>{asked === pageId ? 'Request sent' : 'Request access'}</button> <button className="ghost-btn" onClick={onGone}>Go back</button></div></div>
     );
   }
   if (doc.state === 'denied') return null;

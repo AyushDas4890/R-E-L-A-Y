@@ -161,7 +161,7 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
   };
 
   // The view starts fitted to what is on the page (or with the origin near the top left of an empty one).
-  const fitTo = (list: Shape[], among = shapes) => {
+  const fitTo = (list: Shape[], among = shapes, closest = 2) => {
     const r = svgRef.current?.getBoundingClientRect();
     if (!r) return;
     if (!list.length) return setCam({ x: r.width / 2 - 300, y: r.height / 2 - 200, z: 1 });
@@ -170,13 +170,14 @@ export function WhiteboardView({ pageId, onOpen }: { pageId: string; onOpen: (id
     const y1 = Math.min(...bs.map((q) => q.y));
     const x2 = Math.max(...bs.map((q) => q.x + q.w));
     const y2 = Math.max(...bs.map((q) => q.y + q.h));
-    const z = Math.min(2, Math.max(0.1, Math.min((r.width - (r.width < 640 ? 40 : 180)) / Math.max(1, x2 - x1), (r.height - 220) / Math.max(1, y2 - y1))));
+    const z = Math.min(closest, Math.max(0.1, Math.min((r.width - (r.width < 640 ? 40 : 180)) / Math.max(1, x2 - x1), (r.height - 220) / Math.max(1, y2 - y1))));
     setCam({ x: r.width / 2 - ((x1 + x2) / 2) * z, y: r.height / 2 - ((y1 + y2) / 2) * z - 20, z });
   };
   useEffect(() => {
     if (!page || fitted.current === page.id) return;
     fitted.current = page.id;
-    fitTo(Object.values(page.shapes));
+    // A board with one note on it opens at its real size, not blown up.
+    fitTo(Object.values(page.shapes), shapes, 1);
     // Only when a page is first shown.
   }, [page?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRelayCtx } from '../../ctx.ts';
 import { emptyBlock } from '../../editor.ts';
 import { actionItems, answer, keyPoints, lines, suggestTitle, summarize } from '../../localAi.ts';
+import { commentMentions, commentName } from '../../mentions.ts';
 import type { PageDocApi } from '../../pages-store.ts';
 import type { Block, PageComment, PageLevel, PageVersion, SearchHit, Suggestion } from '../../types.ts';
 import { confirmDialog, toast } from '../../dialogs.ts';
@@ -63,14 +64,14 @@ export function CommentsPanel({ pageId, comments, suggestions, blocks, level, ab
   // `@[id]` in a comment shows as the person's name.
   const show = (t: string) => t.replace(/@\[([A-Za-z0-9_-]+)\]/g, (_m, id: string) => `@${snap.users[id]?.name ?? 'someone'}`);
   const mentionPicker = (onPick: (token: string) => void) => (
-    <select aria-label="Mention a person" value="" onChange={(e) => { if (e.target.value) onPick(`@[${e.target.value}] `); }}>
+    <select aria-label="Mention a person" value="" onChange={(e) => { if (e.target.value) onPick(`${commentName(snap.users[e.target.value], snap.users)} `); }}>
       <option value="">@ Mention…</option>
       {people.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
     </select>
   );
   const post = (body: string, parent?: string, blockId?: string) => {
     if (!body.trim()) return;
-    send({ t: 'comment', id: pageId, text: body, ...(parent ? { parent } : {}), ...(blockId ? { blockId } : {}) });
+    send({ t: 'comment', id: pageId, text: commentMentions(body, snap.users), ...(parent ? { parent } : {}), ...(blockId ? { blockId } : {}) });
   };
   const thread = (c: PageComment) => {
     const replies = comments.filter((r) => r.parent === c.id);
@@ -107,7 +108,7 @@ export function CommentsPanel({ pageId, comments, suggestions, blocks, level, ab
       {can ? (
         <form className="cm-form" onSubmit={(e) => { e.preventDefault(); post(text, undefined, aboutBlock ?? undefined); setText(''); onClearBlock(); }}>
           {aboutBlock && <p className="cm-about">About “{about(aboutBlock) || 'a block'}” <button type="button" className="icon-btn" aria-label={`Comment on the whole ${describe ? 'board' : 'page'} instead`} onClick={onClearBlock}>✕</button></p>}
-          <textarea ref={box} rows={3} aria-label="New comment" placeholder="Add a comment…" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { if (e.nativeEvent.isComposing || e.keyCode === 229) return; e.preventDefault(); post(text, undefined, aboutBlock ?? undefined); setText(''); onClearBlock(); } }} />
+          <textarea ref={box} rows={3} aria-label="New comment" placeholder="Add a comment… Type @name to mention someone" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { if (e.nativeEvent.isComposing || e.keyCode === 229) return; e.preventDefault(); post(text, undefined, aboutBlock ?? undefined); setText(''); onClearBlock(); } }} />
           <div className="cm-row">{mentionPicker((t) => setText(text + t))}<button className="primary" disabled={!text.trim()}>Comment</button></div>
         </form>
       ) : <p className="muted db-note">You can read comments but not add them.</p>}

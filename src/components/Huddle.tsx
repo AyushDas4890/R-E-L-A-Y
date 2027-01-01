@@ -63,7 +63,8 @@ function CallButtons({ calls, view, buttons }: { calls: HuddleCalls; view: CallV
     <>
       <button className="ghost-btn" onClick={() => calls.setMuted(!view.muted)}>{view.muted ? <><Icon n="micOff" /> Unmute</> : <><Icon n="mic" /> Mute</>}</button>
       <button className="ghost-btn" aria-pressed={!!view.camera} onClick={buttons.camera}><Icon n="video" /> {view.camera ? 'Stop video' : 'Start video'}</button>
-      <button className="ghost-btn" aria-pressed={!!view.screen} onClick={buttons.screen}><Icon n="monitor" /> {view.screen ? 'Stop sharing' : 'Share screen'}</button>
+      {/* Phones can't share their screen. */}
+      {navigator.mediaDevices && 'getDisplayMedia' in navigator.mediaDevices && <button className="ghost-btn" aria-pressed={!!view.screen} onClick={buttons.screen}><Icon n="monitor" /> {view.screen ? 'Stop sharing' : 'Share screen'}</button>}
       <button className="send-btn danger" onClick={() => calls.leave()}>Leave</button>
     </>
   );

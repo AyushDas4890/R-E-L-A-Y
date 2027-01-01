@@ -291,7 +291,8 @@ test('a row has its own page body that follows the database access', async () =>
   await r.say(g, { t: 'pageGet', id: key });
   assert.equal(r.last(g, 'pageBody'), undefined);
   await r.say(a, { t: 'pageGet', id: `${id}.nope` });
-  assert.ok(r.errors(a) > 0);
+  assert.ok(a.got.some((e) => e.t === 'pageRevoked' && e.id === `${id}.nope`));
+  assert.equal(r.last(a, 'pageBody')!.id, key, 'nothing was opened for it');
   await r.say(a, { t: 'pageGet', id: '../../etc.passwd' });
 });
 
@@ -682,8 +683,7 @@ test('requesting access tells the owners once and never says whether the page ex
   assert.equal(r.rt.inboxFor('ann').filter((i) => i.kind === 'request').length, 1);
   assert.ok(sent >= 1);
   await r.say(b, { t: 'pageRequestAccess', id: 'does-not-exist' });
-  const msgs = b.got.filter((x) => x.t === 'error').map((x) => (x as { message: string }).message);
-  assert.equal(new Set(msgs).size, 1);
+  assert.deepEqual(b.got.filter((x) => x.t !== 'pageNodes'), [], 'the same silence for both');
 });
 
 test('information barriers: a share across a barrier is dropped, with a generic message', async () => {
@@ -897,4 +897,22 @@ test('duplicating a database: sub-items point at the copy, repeats and the publi
   assert.equal(parent.relation!.dbId, copyId);
   const kid = copy.rows.find((x) => Array.isArray(x.props[parent.id]) && (x.props[parent.id] as string[]).length)!;
   assert.ok(copy.rows.some((x) => x.id === (kid.props[parent.id] as string[])[0]), 'the link names a row of the copy');
+});
+
+test('opening a page you may not see says so to that page, the same way as one that does not exist, and asking is quiet', async () => {
+  const r = await room();
+  const a = r.join('ann');
+  const b = r.join('bob');
+  await r.say(a, { t: 'pageCreate', parentId: null, title: 'Mine' });
+  const id = r.last(a, 'pageCreated')!.id;
+  for (const page of [id, 'nope', `${id}.row`]) {
+    b.got.length = 0;
+    await r.say(b, { t: 'pageGet', id: page });
+    assert.deepEqual(b.got, [{ t: 'pageRevoked', id: page }], page);
+  }
+  b.got.length = 0;
+  await r.say(b, { t: 'pageRequestAccess', id });
+  await r.say(b, { t: 'pageRequestAccess', id: 'nope' });
+  assert.deepEqual(b.got, [], 'nothing tells a real page from a made-up one');
+  assert.equal(r.rt.inboxFor('ann').filter((i) => i.kind === 'request').length, 1, 'the owner hears about it');
 });
