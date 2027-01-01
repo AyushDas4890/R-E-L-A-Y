@@ -235,6 +235,8 @@ export function PipelineSetup({ ctx, mode, initial, section: startSection, stage
   const useEveryoneNow = () => {
     if (everyoneValue) setStages((all) => all.map((s) => (s.team ? s : { ...s, team: everyoneValue })));
     setEveryoneForNow(true);
+    // Pressing the link is the answer the tick box further down would ask for again.
+    setEveryoneOk(true);
   };
 
   // --- Sections ---

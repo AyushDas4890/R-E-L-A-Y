@@ -1,4 +1,4 @@
-// Sign-up policy for the organisation workspace: who may join, and with which role.
+// Sign-up policy of a workspace: who may join, and with which role.
 // Pure functions only, so the rules can be tested without a server.
 
 export interface SignupInputs {

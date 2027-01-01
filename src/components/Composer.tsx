@@ -5,10 +5,12 @@ import type { FileAttachment } from '../types.ts';
 import { useRelayCtx } from '../ctx.ts';
 import { Emoji, fileSize } from '../format.tsx';
 import { callOutIn, CONFIRM_FROM } from '../callouts.ts';
+import { canStillEdit, EDIT_MESSAGE } from '../editWindow.ts';
 import { EmojiPicker, PollDialog } from '../views.tsx';
 import { emoji as emojiPart } from '../loads.ts';
 import { emojiName } from '../customEmoji.ts';
-import { applyPick, menuQuery, slashMatches } from '../composerMenu.ts';
+import { canPost } from '../premium.ts';
+import { applyPick, inOpenCode, menuQuery, slashMatches, unknownCommand } from '../composerMenu.ts';
 import { addMention, encodeMentions, type Mention } from '../mentions.ts';
 import { useDismiss } from '../dismiss.ts';
 import { Avatar } from './Avatar.tsx';
@@ -171,6 +173,13 @@ export function Composer({
   const listId = `composer-menu-${threadId ?? channelId}`;
 
   const { enterSends } = usePersonal();
+  // The up arrow in an empty composer opens this person's last message here for editing, while it still can be.
+  const editLast = (): boolean => {
+    const mine = snap.messages.findLast((m) => m.channelId === channelId && m.userId === snap.me && !m.poll && (threadId ? m.threadId === threadId : !m.threadId || !!m.inChannel));
+    if (!mine || !canStillEdit(mine, Date.now())) return false;
+    window.dispatchEvent(new CustomEvent(EDIT_MESSAGE, { detail: { id: mine.id, inThread: !!threadId } }));
+    return true;
+  };
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     // Still choosing a character in an input method: every key belongs to it.
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -193,7 +202,11 @@ export function Composer({
         return;
       }
     }
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey || (enterSends && !e.shiftKey))) {
+    if (e.key === 'ArrowUp' && !text && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && editLast()) {
+      e.preventDefault();
+      return;
+    }
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey || (enterSends && !e.shiftKey && !inOpenCode(text, e.currentTarget.selectionStart)))) {
       e.preventDefault();
       submit();
     }
@@ -289,6 +302,8 @@ export function Composer({
   // Why the text can't go out right now, or an empty string.
   const problem = () => {
     if (!online) return 'Relay is reconnecting. Your message stays here; send it again in a moment.';
+    const unknown = unknownCommand(text);
+    if (unknown) return `There is no /${unknown} command. To send it as text, put a space in front.`;
     const length = encodeMentions(text, mentions).length;
     if (length > MAX_TEXT) return `Messages can have up to ${MAX_TEXT.toLocaleString()} characters. This one has ${length.toLocaleString()}.`;
     return '';
@@ -418,7 +433,7 @@ export function Composer({
           <button className="send-btn" autoFocus onClick={() => submit(true)}>Send anyway</button>
         </div>
       )}
-      {threadId && ch && ch.kind !== 'dm' && <label className="also-channel"><input type="checkbox" checked={alsoChannel} onChange={(e) => setAlsoChannel(e.target.checked)} /> Also send to #{ch.name}</label>}
+      {threadId && ch && ch.kind !== 'dm' && canPost(ch, snap.users[snap.me]) && <label className="also-channel"><input type="checkbox" checked={alsoChannel} onChange={(e) => setAlsoChannel(e.target.checked)} /> Also send to #{ch.name}</label>}
       <div className={`composer-box ${stacked || threadId ? 'stacked' : ''} ${!text && !files.length && !recording && !picker ? 'idle' : ''}`}>
         <textarea
           ref={ref}

@@ -109,6 +109,8 @@ export interface Message {
   files?: FileAttachment[];
   preview?: LinkPreview;
   system?: boolean;
+  // Relay Bot answering one person: nobody else gets it, and it is not kept.
+  onlyYou?: boolean;
   // A Relay Bot update about a pipeline item: the message offers to open it.
   pipelineItem?: string;
   // A Relay Bot update about a decision: the message offers to open it.
@@ -238,6 +240,8 @@ export interface HuddleState {
 
 // Huddle media is a WebRTC mesh: every browser in a huddle connects to every other one.
 export const MAX_HUDDLE = 6;
+// The most one event may weigh on its way to the server; a 10 MB file is 13.4 MB as base64. Over it the connection is cut.
+export const MAX_WIRE_BYTES = 16 * 1024 * 1024;
 
 // One browser tab in a huddle. A user with two tabs open has two peers.
 export interface HuddlePeer {
@@ -829,6 +833,8 @@ export type ClientEvent =
   | { t: 'flag'; id: string; reason: string }
   | { t: 'resolveFlag'; id: string; removeMessage: boolean }
   | { t: 'role'; userId: string; role: Role }
+  // A new name, a new topic, or both.
+  | { t: 'channelEdit'; channelId: string; name?: string; topic?: string }
   | { t: 'channelPolicy'; channelId: string; postingPolicy: 'everyone' | 'admins' }
   | { t: 'addMember'; channelId: string; userId: string }
   | { t: 'settings'; settings: Partial<Omit<Settings, 'termsVersion'>> }

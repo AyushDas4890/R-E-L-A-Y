@@ -33,6 +33,15 @@ export function menuQuery(text: string, caret: number): MenuQuery | null {
 
 export const slashMatches = (query: string) => SLASH_COMMANDS.filter((c) => c.name.startsWith(query));
 
+/** The command someone meant but that doesn't exist ("/remid me…"), or null. A path like /usr/bin is only text, and so is anything after a space. */
+export function unknownCommand(text: string): string | null {
+  const word = /^\/([a-z]+)(?=\s|$)/i.exec(text)?.[1].toLowerCase();
+  return word && !SLASH_COMMANDS.some((c) => c.name === word) ? word : null;
+}
+
+/** Whether the caret is inside a ``` block that isn't closed yet, where Enter should start a new line. */
+export const inOpenCode = (text: string, caret: number): boolean => (text.slice(0, caret).match(/```/g)?.length ?? 0) % 2 === 1 && !text.slice(caret).includes('```');
+
 /** Puts `insert` where the query was, with one space after it, and says where the caret goes. */
 export function applyPick(text: string, from: number, caret: number, insert: string): { text: string; caret: number } {
   const rest = text.slice(caret).replace(/^ /, '');

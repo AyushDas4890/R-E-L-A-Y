@@ -12,6 +12,7 @@ export const SHORTCUTS: { group: string; list: Shortcut[] }[] = [
   { group: 'Write', list: [
     { what: 'Send a message', keys: [['enter']] },
     { what: 'New line', keys: [['shift'], ['enter']] },
+    { what: 'Edit your last message, from an empty box', keys: [['arrowup']] },
   ] },
   { group: 'On a whiteboard', list: [
     { what: 'Find on the board', keys: [['mod'], ['f']] },

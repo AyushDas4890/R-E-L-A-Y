@@ -15,13 +15,13 @@ export function parseSlash(input: string): Slash | null {
   if (!text.startsWith('/')) return null;
   const [cmd, ...rest] = text.slice(1).split(/\s+/);
   const arg = rest.join(' ').trim();
-  switch (cmd) {
+  switch (cmd.toLowerCase()) {
     case 'remind': {
-      const m = arg.match(/^(?:me\s+)?(.+?)\s+in\s+(\d+)\s*([smhd])$/i);
+      const m = arg.match(/^(?:me\s+)?(.+?)\s+in\s+(\d+)\s*(s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?)$/i);
       if (!m) return { kind: 'usage', text: 'Usage: /remind me <what> in <10m|2h|1d>, or /remind #channel <what> in <10m|2h|1d>' };
       const n = Number(m[2]);
       if (n <= 0 || !Number.isSafeInteger(n) || n > 100_000) return { kind: 'usage', text: 'Duration must be a positive number up to 100000' };
-      const unit = m[3].toLowerCase();
+      const unit = m[3][0].toLowerCase();
       // "/remind #launch ship notes in 2h" posts the reminder in that channel instead of a DM.
       const target = m[1].match(/^#([\w-]+)\s+(.+)$/);
       return target
@@ -44,7 +44,7 @@ export function parseSlash(input: string): Slash | null {
     case 'shrug':
       return { kind: 'say', text: `${arg} ¯\\_(ツ)_/¯`.trim() };
     case 'me':
-      return { kind: 'say', text: `_${arg}_` };
+      return arg ? { kind: 'say', text: `_${arg}_` } : { kind: 'usage', text: 'Usage: /me <what you are doing>' };
     default:
       return null;
   }

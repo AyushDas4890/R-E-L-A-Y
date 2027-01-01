@@ -170,8 +170,8 @@ Not built because they need external services: Slack Connect, SSO and SCIM, EKM,
 
 | Command | What it does |
 | --- | --- |
-| `/remind me <what> in 10m` | Relay Bot DMs you a reminder (`s`, `m`, `h` or `d`) |
-| `/topic <text>` | Sets the channel topic |
+| `/remind me <what> in 10m` | Relay Bot DMs you a reminder (`10m`, `2 hours`, `1 day`). Only you see the answer |
+| `/topic <text>` | Sets the channel topic. Channel details has this too, and renaming |
 | `/huddle` | Starts or joins the channel's huddle |
 | `/summarize` | Recaps the channel, or the thread you're in |
 | `/recap` | Your daily recap of everything you can see, sent as a DM |
@@ -286,7 +286,7 @@ Server environment variables:
 | `RELAY_AI_PER_PERSON`, `RELAY_AI_PER_DAY`, `RELAY_AI_MODEL` | Requests a day for each person (20) and for the whole server (200), and the Claude model (`claude-opus-5-6`). |
 | `PORT`, `DATA_DIR` | Listen port (default 8787) and where file state is stored. |
 
-UI variables: `VITE_SUPABASE_URL` (for pictures from storage), `VITE_WS_URL`. Who may join (allowed email domains, default role and channels, invite-only) is set in the Admin console under Invites → Sign-up policy.
+UI variables: `VITE_SUPABASE_URL` (for pictures from storage), `VITE_WS_URL`. Who may join (allowed email domains, default role and channels, invite-only) is set per workspace in its Admin console under Invites → Sign-up policy.
 
 The server also serves the built UI itself, so you can skip Vercel and use the server URL directly.
 

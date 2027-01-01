@@ -2,7 +2,9 @@ import { follows, unreadReplies } from '../threads.ts';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useRelayCtx } from '../ctx.ts';
 import { channelLabel, renderCanvas } from '../format.tsx';
-import { isAdmin, plainText } from '../premium.ts';
+import { canPost, gistOf, isAdmin } from '../premium.ts';
+import { channelSlug } from '../channelName.ts';
+import { confirmDialog, promptDialog } from '../dialogs.ts';
 import { personLabel } from '../sidebar.ts';
 import { RoleLimit } from './RolesTab.tsx';
 import { Composer } from './Composer.tsx';
@@ -172,17 +174,41 @@ export function DetailsPanel({ channelId, onClose }: { channelId: string; onClos
         channelIds: sec.id === sectionId ? [...sec.channelIds.filter((id) => id !== channelId), channelId] : sec.channelIds.filter((id) => id !== channelId),
       })),
     });
+  const mayRename = ch.kind !== 'dm' && !ch.archived && (snap.myPermissions.includes('manageWorkspace') || ch.createdBy === snap.me);
+  const mayTopic = ch.kind !== 'dm' && amMember && canPost(ch, snap.users[snap.me]);
+  const editTopic = async () => {
+    const topic = await promptDialog({ title: `Topic of #${ch.name}`, label: 'What is this channel about?', defaultValue: ch.topic, confirmLabel: 'Save' });
+    if (topic !== null) send({ t: 'channelEdit', channelId, topic });
+  };
+  const rename = async () => {
+    const taken = (v: string) => Object.values(snap.channels).some((c) => c.kind !== 'dm' && c.id !== channelId && c.name === channelSlug(v));
+    const name = await promptDialog({ title: `Rename #${ch.name}`, label: 'Channel name', defaultValue: ch.name, confirmLabel: 'Rename', validate: (v) => (!channelSlug(v) ? 'Use letters a to z or numbers.' : taken(v) ? `#${channelSlug(v)} already exists.` : '') });
+    if (name) send({ t: 'channelEdit', channelId, name });
+  };
+  // Nobody can walk back into a private channel by themselves.
+  const leave = async () => {
+    if (ch.kind === 'private' && !(await confirmDialog({ title: `Leave #${ch.name}?`, message: 'It is private: you can only come back if someone in it adds you.', confirmLabel: 'Leave', danger: true }))) return;
+    send({ t: 'leave', channelId });
+  };
   return (
     <Panel title="Details" sub={whereOf(snap, channelId)} onClose={onClose}>
       <div className="panel-scroll pad">
-        <h4>Topic</h4>
-        <p className="panel-topic">{ch.topic || <span className="muted">No topic yet. Type <code>/topic</code> and what this is about to set one.</span>}</p>
+        {ch.kind !== 'dm' && <>
+          <h4>Topic</h4>
+          <p className="panel-topic">{ch.topic || <span className="muted">No topic yet.</span>}</p>
+          {(mayTopic || mayRename) && (
+            <div className="panel-row">
+              {mayTopic && <button className="ghost-btn" onClick={() => void editTopic()}><Icon n="pencil" size={13} /> {ch.topic ? 'Edit topic' : 'Add a topic'}</button>}
+              {mayRename && <button className="ghost-btn" onClick={() => void rename()}><Icon n="hash" size={13} /> Rename channel</button>}
+            </div>
+          )}
+        </>}
         <h4>Pinned <span>{pins.length}</span></h4>
         {pins.length === 0 && <p className="muted">Nothing pinned yet.</p>}
         {pins.map((p) => (
           <button key={p.id} className="pin-item" onClick={() => openThread(p.id)}>
             <strong>{snap.users[p.userId]?.name ?? 'Unknown'}</strong>
-            <span>{plainText(p.text, snap.users) || 'Shared a file'}</span>
+            <span>{gistOf(p, snap.users) || 'Shared a file'}</span>
           </button>
         ))}
         {ch.kind !== 'dm' && (
@@ -204,7 +230,7 @@ export function DetailsPanel({ channelId, onClose }: { channelId: string; onClos
           </>
         )}
         {ch.kind !== 'dm' && snap.myPermissions.includes('manageWorkspace') && <div className="panel-group"><RoleLimit what="channel" value={ch.roles} onChange={(roles) => send({ t: 'channelRoles', channelId, roles })} /></div>}
-        <h4>Members <span>{ch.members.length}</span></h4>
+        <h4>Members <span>{ch.members.filter((id) => !snap.users[id]?.bot).length}</span></h4>
         {ch.members.map((id) => (
           <div key={id} className="member">
             <Avatar user={snap.users[id]} size={24} online={snap.online.includes(id)} /> <PersonButton user={snap.users[id]} className="member-name">{personLabel(snap.users[id], snap.users)}</PersonButton>
@@ -219,7 +245,7 @@ export function DetailsPanel({ channelId, onClose }: { channelId: string; onClos
           </select>
         )}
         {ch.kind !== 'dm' && (
-          <button className="ghost-btn danger panel-group" onClick={() => send({ t: amMember ? 'leave' : 'join', channelId })}>
+          <button className="ghost-btn danger panel-group" onClick={() => void (amMember ? leave() : send({ t: 'join', channelId }))}>
             {amMember ? 'Leave channel' : 'Join channel'}
           </button>
         )}

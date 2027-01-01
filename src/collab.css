@@ -103,6 +103,7 @@
 .home-view.cal-app { max-width: none; padding: 28px 28px 24px; display: flex; flex-direction: column; }
 .home-view.cal-app h1 { margin: 0; font-size: 1.75rem; line-height: 1.2; }
 .cal-app .cal-layout { flex: 1; min-height: 0; align-items: stretch; margin-top: 12px; }
+.cal-app .empty-card { margin-top: 16px; }
 .cal-app .db-cal-grid { grid-auto-rows: minmax(96px, 1fr); grid-template-rows: auto; align-content: stretch; min-height: 0; }
 .cal-app .cal-time { display: flex; flex-direction: column; min-height: 0; }
 .cal-app .cal-time-scroll { flex: 1; max-height: none; min-height: 320px; }

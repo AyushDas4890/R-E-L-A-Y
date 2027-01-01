@@ -176,6 +176,7 @@ export function TableView(p: ViewProps) {
             {!folded[g.key] && (nest.list ? nest.list.map((n) => n.row) : g.rows).map((row) => (
               <div
                 key={row.id}
+                data-row={row.id}
                 role="row"
                 className={`db-row ${tintOf(api, db, view, row)} ${over?.id === row.id ? (over.above ? 'over-above' : 'over') : ''}`}
                 style={{ gridTemplateColumns: cols }}

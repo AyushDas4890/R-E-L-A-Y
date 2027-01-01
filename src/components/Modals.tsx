@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { PLAN_FEATURES } from '../types.ts';
 import { useRelayCtx } from '../ctx.ts';
 import { channelLabel, timeLabel } from '../format.tsx';
+import { channelSlug } from '../channelName.ts';
 import { Icon } from './Icon.tsx';
 import { trapTab } from '../trapTab.ts';
 
@@ -61,13 +62,17 @@ export function Modal({ title, onClose, children, wide, tall, actions }: { title
 
 export { SearchPalette } from './Palette.tsx';
 
-export function NewChannelModal({ onClose }: { onClose: () => void }) {
-  const { send } = useRelayCtx();
+export function NewChannelModal({ onCreate, onClose }: { onCreate?: () => void; onClose: () => void }) {
+  const { snap, send } = useRelayCtx();
   const [name, setName] = useState('');
   const [topic, setTopic] = useState('');
   const [priv, setPriv] = useState(false);
+  // The name as the server will write it, so nobody is surprised by it, and a clash shows before the form is gone.
+  const slug = channelSlug(name);
+  const taken = Object.values(snap.channels).some((c) => c.kind !== 'dm' && c.name === slug);
   const create = () => {
-    if (!name.trim()) return;
+    if (!slug || taken) return;
+    onCreate?.();
     send({ t: 'createChannel', name, topic, kind: priv ? 'private' : 'public' });
     onClose();
   };
@@ -81,11 +86,12 @@ export function NewChannelModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Create a channel" onClose={onClose}>
       <label>Name<input autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={onEnter} placeholder="e.g. launch-plan" /></label>
+      {name.trim() && (taken || slug !== name.trim()) && <p className="muted small" role="status">{!slug ? 'Use letters a to z or numbers.' : taken ? `#${slug} already exists.` : `It will be called #${slug}.`}</p>}
       <label>Topic<input value={topic} onChange={(e) => setTopic(e.target.value)} onKeyDown={onEnter} placeholder="What is this channel about?" /></label>
       <label className="check"><input type="checkbox" checked={priv} onChange={(e) => setPriv(e.target.checked)} /> Make private</label>
       <div className="ask-actions">
         <button type="button" className="ghost-btn" onClick={onClose}>Cancel</button>
-        <button className="send-btn" disabled={!name.trim()} onClick={create}>Create</button>
+        <button className="send-btn" disabled={!slug || taken} onClick={create}>Create</button>
       </div>
     </Modal>
   );
@@ -101,6 +107,7 @@ const SHORTCUTS: [string, string][] = [
   ['Ctrl/⌘ + \\', 'Show or hide the sidebar'],
   ['Enter', 'Send a message'],
   ['Shift + Enter', 'New line in a message'],
+  ['↑ in an empty message', 'Edit your last message'],
   ['Esc', 'Close the side panel or dialog'],
   ['?', 'Show these shortcuts'],
 ];

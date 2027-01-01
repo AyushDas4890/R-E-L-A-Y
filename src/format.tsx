@@ -62,7 +62,7 @@ export function channelLabel(ch: Channel, users: Record<string, User>, me: strin
   return personLabel(users[other], users);
 }
 
-const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(_[^_\n]+_)|(~[^~\n]+~)|(<@[\w-]+>)|(<!g:[\w-]+>)|(<!(?:channel|here)>)|(:[a-z0-9_+]{2,32}:(?!\/\/))|(https?:\/\/[^\s<]+)|(#[a-z0-9_-]+)/gi;
+const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(_[^_\n]+_)|(~~[^~\n]+~~)|(~[^~\n]+~)|(<@[\w-]+>)|(<!g:[\w-]+>)|(<!(?:channel|here)>)|(:[a-z0-9_+]{2,32}:(?!\/\/))|(https?:\/\/[^\s<]+)|(#[a-z0-9_-]+)/gi;
 
 function inline(text: string, users: Record<string, User>, keyBase: string, groups: UserGroup[] = []): ReactNode[] {
   const out: ReactNode[] = [];
@@ -72,8 +72,8 @@ function inline(text: string, users: Record<string, User>, keyBase: string, grou
   for (let match = marks.exec(text); match; match = marks.exec(text)) {
     const tok = match[0];
     const at = match.index;
-    // Underscores inside a word belong to it: snake_case_name is not emphasis.
-    if (tok.startsWith('_') && (/\w/.test(text[at - 1] ?? '') || /\w/.test(text[at + tok.length] ?? ''))) {
+    // Underscores inside a word belong to it: snake_case_name is not emphasis. Nor is one after a backslash: ¯\_(ツ)_/¯.
+    if (tok.startsWith('_') && (/[\w\\]/.test(text[at - 1] ?? '') || /\w/.test(text[at + tok.length] ?? ''))) {
       marks.lastIndex = at + 1;
       continue;
     }
@@ -84,6 +84,7 @@ function inline(text: string, users: Record<string, User>, keyBase: string, grou
     else if (tok.startsWith('`')) out.push(<code key={key}>{tok.slice(1, -1)}</code>);
     else if (tok.startsWith('**')) out.push(<strong key={key}>{tok.slice(2, -2)}</strong>);
     else if (tok.startsWith('_')) out.push(<em key={key}>{tok.slice(1, -1)}</em>);
+    else if (tok.startsWith('~~')) out.push(<s key={key}>{tok.slice(2, -2)}</s>);
     else if (tok.startsWith('~')) out.push(<s key={key}>{tok.slice(1, -1)}</s>);
     else if (tok.startsWith('<!g:')) {
       const id = tok.slice(4, -1);

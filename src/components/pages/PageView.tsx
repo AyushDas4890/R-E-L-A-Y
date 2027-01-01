@@ -121,7 +121,9 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
   useEffect(
     () =>
       listen((ev) => {
-        if (ev.t === 'pageUploaded' && ev.id === pageId) {
+        // A refused upload is not still on its way.
+        if (ev.t === 'error') setUploading(null);
+        else if (ev.t === 'pageUploaded' && ev.id === pageId) {
           setUploading(null);
           doc.update(ev.blockId, { url: ev.url, name: ev.name });
         } else if (ev.t === 'pageCreated' && pendingDb.current) {
@@ -583,6 +585,16 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
         send({ t: 'dbCreate', parentId: pageId, title: '', layout: 'table' });
       } else setPopup({ kind: 'pages', blockId: id, rect: popup?.rect ?? new DOMRect(), dbOnly: true });
     };
+    // Where writing goes on: in the block itself, in its first field (a table's cell, a link box), or below a divider.
+    const goOn = (id: string) => {
+      if (TEXTY.has(c.type) || c.type === 'code' || c.type === 'equation') return focus(id, 0);
+      if (c.type === 'divider') {
+        const nb = make('text');
+        insertAfter(id, at?.parent?.id ?? null, nb);
+        return focus(nb.id, 0);
+      }
+      setTimeout(() => root.current?.querySelector<HTMLElement>(`[data-block="${CSS.escape(id)}"] input:not([type="file"])`)?.focus(), 30);
+    };
     if (emptyAfter) {
       doc.update(b.id, { type: c.type, text, ...extra });
       if (c.type === 'database') startDb(b.id);
@@ -590,7 +602,7 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
         pendingSub.current = b.id;
         send({ t: 'pageCreate', parentId: pageId, title: '' });
       } else if (c.type === 'pageLink') setPopup({ kind: 'pages', blockId: b.id, rect: popup?.rect ?? new DOMRect() });
-      else if (TEXTY.has(c.type) || c.type === 'code' || c.type === 'equation') focus(b.id, 0);
+      else goOn(b.id);
     } else {
       const nb = make(c.type, extra);
       doc.edit([{ op: 'update', id: b.id, patch: { text }, baseRev: b.rev }, { op: 'insert', parent: at?.parent?.id ?? null, after: b.id, block: nb }]);
@@ -599,7 +611,7 @@ export function PageView({ pageId, onOpen, onGone }: { pageId: string; onOpen: (
         pendingSub.current = nb.id;
         send({ t: 'pageCreate', parentId: pageId, title: '' });
       } else if (c.type === 'pageLink') setPopup({ kind: 'pages', blockId: nb.id, rect: popup?.rect ?? new DOMRect() });
-      else focus(nb.id, 0);
+      else goOn(nb.id);
     }
   }
 

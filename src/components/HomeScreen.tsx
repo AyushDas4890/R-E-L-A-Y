@@ -32,9 +32,10 @@ import { Icon } from './Icon.tsx';
 import { carriesFiles, carriesTextOrLink, classifyDrop, isTextFile, moveBefore, nudge, orderBy, useReorder, useSavedOrder, WORKSPACE_ORDER_KEY } from '../dnd.ts';
 import '../home.css';
 import '../dnd.css';
-import { confirmDialog } from '../dialogs.ts';
+import { confirmDialog, promptDialog } from '../dialogs.ts';
+import { inviteCodeFrom } from '../connect.ts';
 import { Connections } from './Connections.tsx';
-import { GetStarted } from './GetStarted.tsx';
+import { createWorkspace, GetStarted } from './GetStarted.tsx';
 
 interface Props {
   name: string;
@@ -67,8 +68,10 @@ function Field({ value, onCommit, multiline, label, placeholder, size }: { value
     : <TextInput label={label} isLabelHidden placeholder={placeholder} value={v} size={size} onChange={type} onFocus={onFocus} onBlur={onBlur} onKeyDown={(e) => { if (e.key === 'Enter') { if (e.nativeEvent.isComposing || e.keyCode === 229) return; e.currentTarget.blur(); } }} />;
 }
 
-function HomeCard({ item, send, order }: { item: HomeItem; send: Props['send']; order: ReturnType<typeof useReorder> & { nudge: (id: string, dir: -1 | 1) => void } }) {
+function HomeCard({ item, send, order, fresh }: { item: HomeItem; send: Props['send']; fresh: boolean; order: ReturnType<typeof useReorder> & { nudge: (id: string, dir: -1 | 1) => void } }) {
   const cardRef = useRef<HTMLDivElement>(null);
+  // Just added here: writing starts in it. Left on the button, the focus would take the first space for another press.
+  useEffect(() => { if (fresh) cardRef.current?.querySelector<HTMLElement>('input, textarea')?.focus(); }, [fresh]);
   const patch = (p: Partial<Pick<HomeItem, 'title' | 'text' | 'url' | 'tasks'>>) => send({ t: 'homeUpdate', id: item.id, patch: p });
   // A task without an id is new; the server gives it one.
   const setTasks = (tasks: Partial<HomeTask>[]) => patch({ tasks: tasks as HomeTask[] });
@@ -129,7 +132,13 @@ export function HomeScreen({ name, items, mine, lastWorkspace, send, onEnter, on
   const [page, setPage] = useState<'home' | 'connections'>('home');
   const waiting = connections?.incoming.length ?? 0;
   const now = new Date();
-  const add = (kind: HomeKind) => send({ t: 'homeAdd', kind });
+  // Cards there were when one was added, to know the new one when it arrives.
+  const [known, setKnown] = useState<Set<string> | null>(null);
+  const add = (kind: HomeKind) => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    setKnown(new Set(items.map((i) => i.id)));
+    send({ t: 'homeAdd', kind });
+  };
   const narrow = useMediaQuery('(max-width: 760px)');
   const first = name.trim().split(/\s+/)[0];
 
@@ -181,6 +190,11 @@ export function HomeScreen({ name, items, mine, lastWorkspace, send, onEnter, on
       : { ok: true, text: `Added ${added} to Home.` });
   };
 
+  const join = async () => {
+    const code = await promptDialog({ title: 'Join a workspace', label: 'Invite link or code', placeholder: 'Paste it here', confirmLabel: 'Join', validate: (v) => (v.trim() && !inviteCodeFrom(v) ? 'That isn’t an invite link or code.' : '') });
+    if (code && inviteCodeFrom(code)) onJoin(inviteCodeFrom(code));
+  };
+
   const workspaces = (
     <VStack gap={3}>
       <HStack gap={2} vAlign="center">
@@ -210,6 +224,13 @@ export function HomeScreen({ name, items, mine, lastWorkspace, send, onEnter, on
         ))}
       </List>
       {mine.length === 0 && <Text type="supporting">No workspaces yet.</Text>}
+      {/* Before the first workspace, the Get started card asks for both. */}
+      {mine.length > 0 && (
+        <VStack gap={1} hAlign="start">
+          <Button size="sm" variant="ghost" label="Join with an invite" icon={<Icon n="userPlus" />} onClick={() => void join()} />
+          <Button size="sm" variant="ghost" label="Create a workspace" icon={<Icon n="plus" />} onClick={() => void createWorkspace(send)} />
+        </VStack>
+      )}
       <HStack>
         <Button variant="ghost" label="Sign out" icon={<Icon n="logout" />} onClick={onSignOut} />
       </HStack>
@@ -255,7 +276,7 @@ export function HomeScreen({ name, items, mine, lastWorkspace, send, onEnter, on
             {items.length === 0 ? (
               <EmptyState headingLevel={2} title="Nothing here yet" description="Add a note, a to-do list or a link, or drop a link, some text or a text file anywhere on this page." />
             ) : (
-              <Grid columns={{ minWidth: 260, repeat: 'fit' }} gap={3} align="start">{items.map((i) => <HomeCard key={i.id} item={i} send={send} order={cards} />)}</Grid>
+              <Grid columns={{ minWidth: 260, repeat: 'fit' }} gap={3} align="start">{items.map((i) => <HomeCard key={i.id} item={i} send={send} order={cards} fresh={!!known && !known.has(i.id)} />)}</Grid>
             )}
           </VStack>
         </LayoutContent>

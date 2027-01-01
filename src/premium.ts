@@ -132,7 +132,7 @@ export function explainTerm(term: string, messages: Message[], users: Record<str
   );
   const people = [...new Set(hits.map((m) => users[m.userId]?.name ?? 'someone'))].slice(0, 4);
   const best = definition ?? hits[hits.length - 1];
-  return `**${term}** — mentioned ${hits.length}× by ${people.join(', ')}.\n> ${best.text.slice(0, 240)}\n_${definition ? 'Looks like a definition' : 'Most recent mention'} from ${users[best.userId]?.name ?? 'someone'}._`;
+  return `**${term}** — mentioned ${hits.length}× by ${people.join(', ')}.\n> ${plainText(best.text, users).slice(0, 240)}\n_${definition ? 'Looks like a definition' : 'Most recent mention'} from ${users[best.userId]?.name ?? 'someone'}._`;
 }
 
 export function searchAnswer(question: string, messages: Message[]): Message | null {
@@ -195,7 +195,7 @@ export function dailyRecap(
     .map(([cid, msgs]) => {
       const people = [...new Set(msgs.map((m) => users[m.userId]?.name ?? 'someone'))];
       const top = msgs.reduce((a, b) => (Object.keys(b.reactions).length > Object.keys(a.reactions).length ? b : a));
-      return `• **#${channels[cid].name}** — ${msgs.length} messages from ${people.slice(0, 3).join(', ')}. Highlight: ${top.text.slice(0, 90)}`;
+      return `• **#${channels[cid].name}** — ${msgs.length} ${msgs.length === 1 ? 'message' : 'messages'} from ${people.slice(0, 3).join(', ')}. Highlight: ${gistOf(top, users).slice(0, 90) || 'a file'}`;
     });
   return `**Daily recap** — ${recent.length} messages across ${byChannel.size} channels.\n${lines.join('\n')}`;
 }
@@ -222,7 +222,7 @@ export function huddleNote(
   const names = participants.map((id) => users[id]?.name ?? 'someone').join(', ');
   const parts = [`**Huddle notes** — ${mins} min with ${names}.`];
   if (during.length) parts.push(`${during.length} messages shared during the huddle.`);
-  if (actions.length) parts.push(`Action items:\n${actions.map((m) => `• ${users[m.userId]?.name ?? 'someone'}: ${m.text.slice(0, 120)}`).join('\n')}`);
+  if (actions.length) parts.push(`Action items:\n${actions.map((m) => `• ${users[m.userId]?.name ?? 'someone'}: ${plainText(m.text, users).slice(0, 120)}`).join('\n')}`);
   return parts.join('\n');
 }
 
@@ -239,7 +239,8 @@ export function computeAnalytics(
     start.setHours(0, 0, 0, 0);
     const end = start.getTime() + DAY;
     days.push({
-      day: start.toISOString().slice(5, 10),
+      // The same clock that cut the days; toISOString would name the day before in zones east of Greenwich.
+      day: `${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`,
       count: real.filter((m) => m.ts >= start.getTime() && m.ts < end).length,
     });
   }
@@ -313,7 +314,7 @@ export function plainText(text: string, users: Record<string, { name: string }>)
     .replace(/```([\s\S]*?)```/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
     // Only marks at word edges, so snake_case_names survive.
-    .replace(/(^|\W)(\*\*|__|~~|\*|_)(\S(?:[\s\S]*?\S)?)\2(?=\W|$)/g, '$1$3')
+    .replace(/(^|[^\w\\])(\*\*|__|~~|\*|_)(\S(?:[\s\S]*?\S)?)\2(?=\W|$)/g, '$1$3')
     .replace(/^>\s?/gm, '')
     .replace(/\s+/g, ' ')
     .trim();

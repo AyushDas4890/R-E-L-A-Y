@@ -90,6 +90,12 @@ export function roleAllowed(allowed: string[] | undefined, user: User | undefine
   return allowed.includes(roleIdOf(user, roles));
 }
 
+// The list without a role that is being deleted. An empty list would mean everyone, so the last one leaves admins.
+export const withoutRole = (allowed: string[], gone: string): string[] => {
+  const left = allowed.filter((r) => r !== gone);
+  return left.length ? left : ['admin'];
+};
+
 // The colours a role can have: Astryx token colours, stored as hex so the stored value stays readable on its own.
 export const ROLE_COLORS = [
   { token: 'pink', hex: '#e0577d' },

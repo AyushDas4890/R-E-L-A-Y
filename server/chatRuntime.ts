@@ -46,7 +46,7 @@ const REPLIES_SHOWN = 3;
 const MAX_REPLIES = 1000;
 const EVENTS = new Set<string>(['forward', 'openMessage', 'openThread', 'peekMessage', 'threads', 'threadFollow', 'threadRead', 'markUnread', 'pollCreate', 'vote', 'pollClose', 'emojiAdd', 'emojiRemove', 'archive']);
 // What an archived channel no longer takes. Posting is refused by canPost.
-const FROZEN = new Set<string>(['canvas', 'listItem', 'react', 'pin', 'join', 'addMember', 'channelPolicy', 'channelRoles', 'edit', 'fileSummary', 'vote', 'pollClose', 'decision']);
+const FROZEN = new Set<string>(['canvas', 'listItem', 'react', 'pin', 'join', 'addMember', 'channelEdit', 'channelPolicy', 'channelRoles', 'edit', 'fileSummary', 'vote', 'pollClose', 'decision']);
 
 // These name a message; which channel that is in is for the server to look up, never for the page to say.
 const BY_MESSAGE = new Set<string>(['react', 'pin', 'edit', 'fileSummary', 'vote', 'pollClose']);
